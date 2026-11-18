@@ -13,7 +13,7 @@ PowerPoint first; the contract and payload are format-agnostic so Word and Excel
 python -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
 uvicorn app:app --reload            # API + built UI on http://127.0.0.1:8000  (API docs: /api/docs)
-pytest -q                           # 29 tests; QA/visual tests run when LibreOffice is installed
+pytest -q                           # 42 tests; QA/visual tests run when LibreOffice is installed
 ```
 
 UI development: `cd web && npm install && npm run dev` (proxies `/api` to port 8000). `npm run build` writes the UI into `public/`, which is committed so Vercel can serve it without a Node build.
@@ -28,9 +28,12 @@ payload (JSON | Excel | SQL bindings) ──▶ validate ─▶ expand (conditio
 | Concept | What it is |
 | --- | --- |
 | **Slot** | A bindable shape: `table`, `chart`, `rich_text`/`text`, `image`. Name a shape `slot:<id>` in PowerPoint's Selection Pane, or let the analyzer detect tables and charts. |
-| **Token** | `{{path\|formatter:arg}}` anywhere in text. Formatters: `currency[:EUR]`, `number[:dp]`, `pct[:dp]`, `signed_pct`, `date[:%b %Y]`, `upper`, `lower`, `title`, `default:'n/a'`. Templates are logic-less: nothing is eval'd. |
+| **Token** | `{{path\|formatter:arg}}` anywhere in text. Formatters: `currency[:EUR]`, `number[:dp]`, `pct[:dp]`, `signed_pct`, `arrow[:band]` (▲ ▼ ▬), `date[:%b %Y]`, `upper`, `lower`, `title`, `default:'n/a'`. Templates are logic-less: nothing is eval'd. |
 | **Manifest** | The template's contract: slots + locators, row types, style maps, rules, overflow policies, repeat/conditional slides. Versioned. |
 | **Row types** | Each data row says `row_type: group0 / detail / subtotal / total`; the engine clones the matching *prototype row* from the template, so the designer owns the look. Prototype cells can hold `{{.field\|formatter}}`. Static text (e.g. "Total") survives when the data has no value for that column. |
+| **Grouped rows from a database** | Add a column that says what each row is, then map it to a row type in the binding: `row_type: {from: gid, values: {"3": total, "1": subtotal, "0": detail}}` (e.g. `GROUPING_ID()` from `GROUP BY ROLLUP`), or `group_header: {by: region}` to insert a header row whenever `region` changes. Each row type is a prototype row in the template, so the template owns the look. |
+| **Conditional formatting** | Manifest `rules`, re-evaluated against the full data set on every render: comparisons (`revenue < 0`), aggregates (`revenue >= @avg`, also `@min/@max/@median/@sum`), ranks (`"top": 1, "by": "revenue"`), colour scales (`"scale": {"stops": [[0, "#F8696B"], [0.4, "#63BE7B"]]}`). Rules can be limited to some `row_types`, target several `cells`, and compute per group (`"scope": "group", "group_by": "region"`). |
+| **Merged cells** | Horizontal spans come from the prototype row (a group header that spans all columns). Vertical merges of repeated values are data-driven: `"merge": {"columns": ["region", "product"]}` (hierarchical; `"mode": "blank"` hides repeats instead). They are planned after pagination, so a span never crosses a slide and each continuation slide shows the value again. |
 | **Style keys** | Data sends semantic keys (`"style": "highlight"`), never colours. Precedence: prototype row → style_map[row_type] → rules (`revenue < 0 → negative`) → data style keys → raw overrides (opt-in). |
 | **Rich text** | Plain string, Markdown-lite (`**bold**`, `_italic_`, `[text](url)`, `- bullets`, auto-linked emails/URLs) or an explicit run list. Base font comes from the template. |
 | **Overflow** | A font-metric estimator (bundled metric-compatible fonts) plans pagination: repeat header, keep-with-next for group headers, orphan control, continuation slides with "(cont. 2/3)" titles and an optional higher table top. Text boxes shrink or truncate. |
@@ -69,7 +72,7 @@ Set `OTPL_API_KEY` to require an `x-api-key` header on POST endpoints.
 
 - **File size:** Vercel functions accept ~4.5 MB request bodies, so files up to 4 MB go straight to the API. With a **Vercel Blob store connected** to the project (Storage → Create → Blob → private → connect to `msofficereport-prototype`; this adds `BLOB_READ_WRITE_TOKEN`), the UI uploads bigger files directly to the private store and the API reads them from there: limit **30 MB** (`OTPL_MAX_UPLOAD_MB`). Rendered decks too big to return inline are written back to the store and streamed. A daily cron (`/api/blob/cleanup`) deletes uploads and outputs older than 24 hours. Locally there's no 4 MB cap.
 - **No LibreOffice on Vercel functions:** the render-QA overflow check and the pixel diff run locally or in CI (`otpl render --qa`, `otpl diff`, and the GitHub Actions workflow). Pagination itself uses the font-metric estimator and works everywhere.
-- **Stateless:** templates, manifests and payloads live in your browser session. Persistence (Postgres), template versions/channels and batch renders are the next milestone.
+- **Stateless:** templates, manifests and payloads live in your browser session. Persistence (Vercel Blob + Postgres), template versions/channels and batch renders are the next milestone: see [`docs/persistence.md`](docs/persistence.md).
 
 ## Layout
 
@@ -85,4 +88,5 @@ docs/PLAN.md    the architecture plan; docs/spikes/ the original feasibility scr
 ## Status against the plan
 
 Built: M0–M3 (engine, analyzer, row types + style keys + rules, rich text, native charts with series styles and point highlights, images, repeat/conditional slides, estimator + pagination, Excel/DuckDB data layer), the stateless parts of M4 (API, contract, validate, diff) and an M5 test UI.
-Next: persistence and template versions/channels, batch render per client, MCP server, Snowflake adapter test against a real account (`pip install -e ".[warehouse]"`, source `type: sqlalchemy, url_env: SNOWFLAKE_URL`), Word/Excel adapters.
+Since then: conditional formatting (aggregates, ranks, colour scales, per-group) and vertical cell merging.
+Next: persistence and template versions/channels ([`docs/persistence.md`](docs/persistence.md)), batch render per client, MCP server, Snowflake adapter test against a real account (`pip install -e ".[warehouse]"`, source `type: sqlalchemy, url_env: SNOWFLAKE_URL`), Word/Excel adapters.

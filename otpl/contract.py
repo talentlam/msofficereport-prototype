@@ -128,7 +128,7 @@ def _sample_scalar(path: str, fmt: str | None = None) -> Any:
     last = path.split(".")[-1].lower()
     if fmt == "date" or any(k in last for k in ("date", "period_end", "as_of")):
         return "2026-10-31"
-    if fmt in ("pct", "signed_pct"):
+    if fmt in ("pct", "signed_pct", "arrow"):
         return 0.12
     if fmt in ("currency", "number") or any(k in last for k in ("revenue", "amount", "total", "count", "units", "users")):
         return 1234

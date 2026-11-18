@@ -63,3 +63,38 @@ def plan_pages(
 
 def fits(heights: list[float], capacity: float) -> bool:
     return sum(heights) <= capacity + 1e-6
+
+
+def plan_merges(
+    values: list[list[str | None]],
+    row_types: list[str],
+    merge_cols: list[int],
+    allowed: set[str],
+) -> list[tuple[int, int, int]]:
+    """Plan vertical merges of repeated values for the rows of one page.
+
+    values[r][c] is the displayed text of row r, column c (None = the cell can't merge, e.g. part of a
+    horizontal span). merge_cols are hierarchical: a run in a later column never crosses a run boundary of an
+    earlier one. Only rows whose type is in `allowed` and whose text is non-empty take part.
+    Returns (column, first row, row count) for every run of 2+ rows.
+    """
+    spans: list[tuple[int, int, int]] = []
+    parent = [0] * len(values)  # run id per row in the previous merge column (all equal = no constraint yet)
+    for c in merge_cols:
+        run_id = [0] * len(values)
+        start: int | None = None
+        nxt = 0
+        for r in range(len(values) + 1):
+            ok = r < len(values) and row_types[r] in allowed and values[r][c] not in (None, "")
+            same = ok and start is not None and parent[r] == parent[start] and values[r][c] == values[start][c]
+            if same:
+                run_id[r] = run_id[start]
+                continue
+            if start is not None and r - start >= 2:
+                spans.append((c, start, r - start))
+            start = r if ok else None
+            if r < len(values):
+                nxt += 1
+                run_id[r] = nxt
+        parent = run_id
+    return spans

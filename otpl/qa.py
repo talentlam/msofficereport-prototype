@@ -115,4 +115,28 @@ def structural_check(pptx: bytes) -> list[str]:
             dupes = {i for i in ids if ids.count(i) > 1}
             if dupes:
                 problems.append(f"{n}: duplicate shape ids {sorted(dupes)}")
+            problems += [f"{n}: {p}" for p in _table_merge_problems(root)]
     return problems
+
+
+def _table_merge_problems(root) -> list[str]:
+    """Every rowSpan anchor must be followed by rowSpan-1 vMerge cells in its column, and every vMerge cell covered."""
+    a = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    out = []
+    for t, tbl in enumerate(root.iter(f"{a}tbl")):
+        trs = tbl.findall(f"{a}tr")
+        grid = [tr.findall(f"{a}tc") for tr in trs]
+        covered: set[tuple[int, int]] = set()
+        for r, row in enumerate(grid):
+            for c, tc in enumerate(row):
+                n = int(tc.get("rowSpan", "1"))
+                for k in range(1, n):
+                    if r + k >= len(grid) or c >= len(grid[r + k]) or grid[r + k][c].get("vMerge") not in ("1", "true"):
+                        out.append(f"table {t + 1}: rowSpan={n} at row {r}, col {c} is not followed by vMerge cells")
+                        break
+                    covered.add((r + k, c))
+        for r, row in enumerate(grid):
+            for c, tc in enumerate(row):
+                if tc.get("vMerge") in ("1", "true") and (r, c) not in covered:
+                    out.append(f"table {t + 1}: vMerge cell at row {r}, col {c} has no rowSpan anchor above it")
+    return out

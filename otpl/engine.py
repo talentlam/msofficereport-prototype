@@ -20,7 +20,7 @@ from .fonts import FontResolver, row_heights_pt
 from .layout import plan_pages
 from .models import EMU_PER_INCH, EMU_PER_PT, ChartSlot, ImageSlot, Manifest, RenderReport, SlotReport, TableSlot, TextSlot
 from .ooxml import clone_slide, delete_slide, find_shape, iter_shapes, remove_shape, slide_index
-from .render import apply_font_scale, fill_chart, fill_image, fill_table, fill_text_slot, table_font_bases
+from .render import apply_font_scale, apply_merges, fill_chart, fill_image, fill_table, fill_text_slot, table_font_bases
 
 
 def _sha(b: bytes) -> str:
@@ -120,6 +120,17 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
     paginated: set[int] = set()
     for slide, src_id, sh, slot, types, sr in table_jobs:
         _layout_table(prs, slide, src_id, sh, slot, types, sr, resolver, report, slot_by_slide, paginated)
+        if slot.merge and slot.merge.columns:
+            # ---- 4. merges: per page, after pagination, so spans never cross a slide
+            pages = sr.pages or [list(range(len(types)))]
+            shapes = _page_shapes(prs, slide, sh, slot, len(pages))
+            n = 0
+            for tsh, rows in zip(shapes, pages):
+                page_types = [types[i] for i in rows if i < len(types)]
+                if sr.details.get("hidden_rows"):
+                    page_types = page_types[:sr.rows] + (["__note__"] if sr.rows else [])
+                n += apply_merges(tsh, slot, page_types)
+            sr.details["merged_spans"] = n
 
     out = io.BytesIO()
     prs.save(out)
@@ -134,6 +145,17 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
 
         report.qa = qa_check(data, report)
     return data, report
+
+
+def _page_shapes(prs, slide, sh, slot, n_pages: int) -> list:
+    """The table shape on the first slide and on each continuation slide that follows it."""
+    if n_pages <= 1:
+        return [sh]
+    start = slide_index(prs, slide)
+    out = [sh]
+    for k in range(1, n_pages):
+        out.append(find_shape(prs.slides[start + k], slot.locator.shape_id, slot.locator.shape_name))
+    return out
 
 
 # ------------------------------------------------------------------ tables: overflow policies
