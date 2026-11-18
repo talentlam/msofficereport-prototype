@@ -99,7 +99,7 @@ export default function App() {
           )}
 
           {manifest && step === "template" && (
-            <TemplateStep analysis={analysis} manifest={manifest} setManifest={setManifest} run={run} />
+            <TemplateStep analysis={analysis} manifest={manifest} setManifest={setManifest} run={run} file={template} />
           )}
           {manifest && step === "data" && (
             <DataStep manifest={manifest} payload={payload} setPayload={setPayload} bindings={bindings} setBindings={setBindings}
@@ -127,7 +127,7 @@ export default function App() {
 type Run = <T>(label: string, fn: () => Promise<T>) => Promise<T | undefined>;
 
 // ====================================================================== 1. Template
-function TemplateStep({ analysis, manifest, setManifest, run }: { analysis: Json; manifest: Json; setManifest: (m: Json) => void; run: Run }) {
+function TemplateStep({ analysis, manifest, setManifest, run, file }: { analysis: Json; manifest: Json; setManifest: (m: Json) => void; run: Run; file: File | null }) {
   const [selected, setSelected] = useState<string | null>(manifest.slots[0]?.id ?? null);
   const [contract, setContract] = useState<Json>(null);
   const [showJson, setShowJson] = useState(false);
@@ -157,8 +157,8 @@ function TemplateStep({ analysis, manifest, setManifest, run }: { analysis: Json
           <h2>Slides and slots</h2>
           <div className="legend">{Object.entries({ table: "table", chart: "chart", rich_text: "text", image: "image" }).map(([k, v]) => <span key={k}><i style={{ background: SLOT_COLORS[k] }} />{v}</span>)}</div>
         </div>
-        <p className="muted small">Click a coloured box to edit that slot. Dashed boxes are static shapes (their <code>{"{{tokens}}"}</code> are still filled).</p>
-        {analysis && <SlideView slides={slides} size={analysis.slide_size} manifest={manifest} selected={selected} onSelect={setSelected} />}
+        <p className="muted small">Click a coloured box to edit that slot. In the wireframe, dashed boxes are static shapes (their <code>{"{{tokens}}"}</code> are still filled).</p>
+        {analysis && <SlideView slides={slides} size={analysis.slide_size} manifest={manifest} selected={selected} onSelect={setSelected} file={file} />}
       </section>
 
       <div className="two-col">
@@ -394,7 +394,16 @@ function DataStep({ manifest, payload, setPayload, bindings, setBindings, dataWb
 function RenderStep({ template, manifest, payload, health, run }: Json) {
   const [result, setResult] = useState<Json>(null);
   const [preview, setPreview] = useState<Json>(null);
+  const [outFile, setOutFile] = useState<Blob | null>(null);
   const report = result?.report;
+  // The rendered deck, for the in-browser preview (inline base64, or the Blob-store download for big decks)
+  useEffect(() => {
+    let cancelled = false;
+    setOutFile(null);
+    if (result?.file_b64) setOutFile(b64ToFile(result.file_b64, result.filename, PPTX));
+    else if (result?.download) fetch(result.download).then((r) => (r.ok ? r.blob() : null)).then((b) => { if (!cancelled && b) setOutFile(b); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [result]);
   const form = () => ({ template, manifest: JSON.stringify(manifest), payload: JSON.stringify(payload) });
 
   return (
@@ -437,9 +446,9 @@ function RenderStep({ template, manifest, payload, health, run }: Json) {
       </section>
       {preview && (
         <section className="card">
-          <h2>Output preview <span className="muted small">(wireframe of the rendered deck: shape positions and text)</span></h2>
-          {!health?.libreoffice && <p className="muted small">Pixel-accurate thumbnails and the LibreOffice overflow check run locally (<code>otpl render --qa</code>); this hosted API has no LibreOffice.</p>}
-          <SlideView slides={preview.slides} size={preview.slide_size} compact />
+          <h2>Output preview</h2>
+          {!health?.libreoffice && <p className="muted small">The LibreOffice overflow check runs locally (<code>otpl render --qa</code>); this hosted API has no LibreOffice.</p>}
+          <SlideView slides={preview.slides} size={preview.slide_size} compact file={outFile} />
         </section>
       )}
     </>

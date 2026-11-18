@@ -302,6 +302,12 @@ For a short-lived prototype that needs little space, **Vercel Blob** is the pick
 
 **UI:** `/` on the deployment, or `uvicorn app:app --reload` locally. The steps are Template → Data → Render → Compare.
 
+**Slide previews:** the Template step shows your uploaded deck, and the Render step shows the output deck.
+- **How it works:** slides are rendered in the browser with [PptxViewJS](https://github.com/gptsci/pptxviewjs) (MIT, canvas, charts via Chart.js). Nothing is sent anywhere, so it works on Vercel.
+- **Template step:** the slot boxes are drawn on top of the rendered slides; click one to edit that slot.
+- **Wireframe:** switch to it for the analyzer's raw view: every shape, including static ones.
+- **Accuracy:** the rendering is approximate. Fonts, line breaks and chart styling can differ from PowerPoint. Use it to spot layout problems, not as the final check. Package validity is covered by §13a, and exact rendering by LibreOffice locally or in CI.
+
 **CLI:**
 
 ```bash

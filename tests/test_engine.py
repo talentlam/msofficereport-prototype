@@ -69,3 +69,19 @@ def test_render_is_deterministic(t1, m1, payload):
     b, _ = render(t1, m1, payload)
     pa, pb = Presentation(io.BytesIO(a)), Presentation(io.BytesIO(b))
     assert [ _texts(pa, i) for i in range(len(pa.slides))] == [_texts(pb, i) for i in range(len(pb.slides))]
+
+
+def test_slide_parts_follow_presentation_order(t1, m1, payload):
+    """Repeats and pagination clone slides; part names must still run slide1..slideN in order."""
+    import re
+    import zipfile
+
+    data, rep = render(t1, m1, payload)
+    z = zipfile.ZipFile(io.BytesIO(data))
+    pres = z.read("ppt/presentation.xml").decode()
+    rels = z.read("ppt/_rels/presentation.xml.rels").decode()
+    targets = {m.group(1): m.group(2) for m in re.finditer(r'Id="(rId\d+)"[^>]*Target="([^"]+)"', rels)}
+    targets.update({m.group(2): m.group(1) for m in re.finditer(r'Target="([^"]+)"[^>]*Id="(rId\d+)"', rels)})
+    order = [targets[r] for r in re.findall(r'<p:sldId [^>]*r:id="(rId\d+)"', pres)]
+    assert order == [f"slides/slide{i}.xml" for i in range(1, rep.slides_out + 1)]
+    assert structural_check(data) == []
