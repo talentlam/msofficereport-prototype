@@ -1,0 +1,58 @@
+# Handoff: msofficereport-prototype (context from a previous Claude session)
+
+## Goal
+Reuse an Office file (PowerPoint first; Word/Excel later) as a data-driven template: detect its
+"slots", publish a data contract, render a new deck per month/client from JSON, Excel or SQL,
+spill overflowing tables onto continuation slides, and regression-test template changes against
+the same data. Users: report designers, PMs/clients tweaking templates, data engineers, agents.
+
+## Where things are
+- Repo: github.com/talentlam/msofficereport-prototype (main). Read CLAUDE.md, README.md, docs/PLAN.md first.
+- Live: https://msofficereport-prototype.vercel.app (API docs: /api/docs). Push to main = deploy.
+- Vercel: project prj_2BuZQrj1GE0sBHubQ0uNpcFjTGZ0, team team_tUD3F24eISFO3OUS3TMr9J97, FastAPI preset, entry app.py.
+- CI: .github/workflows/ci.yml runs pytest with LibreOffice + uploads a sample regression.html.
+- Plan doc (Claude Docs): https://claude.ai/artifact/SQTNggDd9Gxvd56uwrR4Fe (also in docs/PLAN.md).
+
+## Decisions (keep these)
+- Python engine `otpl` + stateless FastAPI + React/Vite test UI (built into public/, committed).
+  The UI only calls public /api/*; agents/citizen devs use the same API.
+- render() is pure: (template bytes, manifest, payload) -> (pptx bytes, report).
+- Manifest = slots (table/chart/rich_text/text/image) with locators (slide_id + shape_id),
+  row types -> prototype rows, style_map, rules, overflow options, repeat/include_if slides.
+  Contract (JSON Schema) is derived from it. Templates are logic-less: {{path|formatter}} only.
+- Styles: data sends semantic keys (row_type, style: "highlight"), never colours. Precedence:
+  prototype row -> style_map[row_type] -> rules -> data style keys -> raw overrides (opt-in).
+- Overflow: font-metric estimator (bundled Carlito/Caladea/Liberation fonts) + pure pagination
+  (repeat header, keep-with-next, orphan control, continuation slides). LibreOffice is QA only.
+- Data: SQL bindings everywhere; prototype loads an uploaded workbook into DuckDB.
+  Push mode = payload JSON or Excel payload convention.
+- Change management: otpl diff / POST /api/diff -> contract diff (none/additive/breaking),
+  payload validation, layout diff (gates publish), visual diff (review only, needs LibreOffice).
+  Re-uploaded templates carry settings over by id / shape id / position; renames -> REVIEW.
+
+## State
+- 29 tests pass (pytest -q). Local: pip install -e ".[dev]"; uvicorn app:app.
+- Verified live: sample renders 4 -> 8 slides (table 12/13/6 rows), v1->v2 diff = REVIEW
+  (revenue_trend renamed), pull mode with client_id=GLOBEX works.
+
+## Gotchas already hit
+- python-pptx names new slides from the slide count -> duplicate part names after a delete;
+  fixed in ooxml._ensure_unique_partname. structural_check runs on every render.
+- YAML 1.1 parses a bare `on:` key as True (use `by:` in group_header).
+- SVG wireframes must use points, not EMU (Chrome won't draw huge font sizes).
+- Vercel limits: ~4.5 MB request/response bodies; no LibreOffice in functions.
+- blobstore.client_token is a port of @vercel/blob's generateClientTokenFromReadWriteToken and is
+  test-locked byte-for-byte (tests/test_blob.py). Keep it identical.
+
+## Open items / next steps
+1. 30 MB uploads: code deployed but OFF until a Vercel Blob store (private) is connected to the
+   project (adds BLOB_READ_WRITE_TOKEN), then redeploy. Then test a >4 MB upload end to end and
+   confirm streaming downloads >4.5 MB via /api/blob/download (untested).
+2. Persistence: Postgres + blob for templates, manifest versions, channels/pinning, golden payload
+   sets, render history (payload hash + versions).
+3. Batch render per client (POST /api/renders:batch, zipped output).
+4. MCP server (list_templates, get_contract, validate_payload, render, get_render).
+5. Snowflake: sqlalchemy source exists (sources: {x: {type: sqlalchemy, url_env: SNOWFLAKE_URL}});
+   test against a real account.
+6. Hosted LibreOffice QA (Vercel Sandbox or a Gotenberg-style worker) behind an env var.
+7. Word adapter, then Excel adapter, behind the same contract/payload.
