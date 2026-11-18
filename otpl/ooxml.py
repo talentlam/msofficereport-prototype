@@ -105,6 +105,16 @@ def _ensure_unique_partname(prs, new_slide) -> None:
     new_slide.part.partname = PackURI(f"/ppt/slides/slide{n}.xml")
 
 
+def renumber_slide_parts(prs) -> None:
+    """Name slide parts slide1.xml, slide2.xml, ... in presentation order, as PowerPoint does on save.
+
+    Clones get the next free number, so after repeats and pagination the names drift from the order
+    (e.g. slide7.xml shown second). That's valid OOXML, but some consumers (e.g. the in-browser
+    PptxViewJS preview) assume the names follow the order and attach charts to the wrong slides.
+    """
+    prs.part.rename_slide_parts([el.get(qn("r:id")) for el in prs.slides._sldIdLst])
+
+
 def move_slide(prs, slide, new_index: int) -> None:
     lst = prs.slides._sldIdLst
     el = next(e for e in lst if int(e.get("id")) == slide.slide_id)

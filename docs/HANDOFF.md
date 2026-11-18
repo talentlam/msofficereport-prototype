@@ -40,6 +40,9 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
   fixed in ooxml._ensure_unique_partname. structural_check runs on every render.
 - YAML 1.1 parses a bare `on:` key as True (use `by:` in group_header).
 - SVG wireframes must use points, not EMU (Chrome won't draw huge font sizes).
+- Slide previews in the UI use PptxViewJS (web/src/slideRender.ts, lazy chunk). It attaches charts to slides by part
+  name, so render() renumbers slide parts into presentation order (ooxml.renumber_slide_parts); otherwise cloned
+  slides showed the wrong charts. Use a fresh canvas per slide and autoChartRerenderDelayMs: 0.
 - Vercel limits: ~4.5 MB request/response bodies; no LibreOffice in functions.
 - blobstore.client_token is a port of @vercel/blob's generateClientTokenFromReadWriteToken (read-write-token
   stores) and blobstore.presign a port of its presign() (token-less OIDC stores, BLOB_STORE_ID). Both are

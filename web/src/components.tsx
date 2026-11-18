@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Json } from "./api";
+import { useSlideImages } from "./slideRender";
 
 export const SLOT_COLORS: Record<string, string> = {
   table: "#2563eb",
@@ -14,10 +15,15 @@ export function Badge({ tone = "neutral", children }: { tone?: "neutral" | "good
 }
 
 export function SlideView({
-  slides, size, manifest, selected, onSelect, compact = false,
+  slides, size, manifest, selected, onSelect, compact = false, file,
 }: {
   slides: Json[]; size: [number, number]; manifest?: Json; selected?: string | null; onSelect?: (id: string) => void; compact?: boolean;
+  /** The .pptx itself: when given, slides are rendered in the browser and the slot boxes are drawn on top. */
+  file?: Blob | null;
 }) {
+  const [mode, setMode] = useState<"rendered" | "wireframe">("rendered");
+  const rendered = useSlideImages(file && mode === "rendered" ? file : null, size, compact ? 640 : 960);
+  const images = mode === "rendered" ? rendered.images : null;
   // EMU -> points so SVG font sizes stay in a range browsers render
   const K = 12700;
   const [w, h] = [size[0] / K, size[1] / K];
@@ -26,9 +32,24 @@ export function SlideView({
   const slideSpec: Record<number, Json> = {};
   for (const s of manifest?.slides ?? []) slideSpec[s.slide_id] = s;
   return (
+    <>
+    {file && (
+      <div className="view-toggle row small">
+        <div className="segmented" role="group" aria-label="Slide view">
+          <button className={mode === "rendered" ? "on" : ""} onClick={() => setMode("rendered")}>Rendered</button>
+          <button className={mode === "wireframe" ? "on" : ""} onClick={() => setMode("wireframe")}>Wireframe</button>
+        </div>
+        {mode === "rendered" && <span className="muted">
+          {rendered.status === "rendering" && "Rendering slides in your browser…"}
+          {rendered.status === "ready" && "Approximate in-browser rendering (PptxViewJS). PowerPoint may differ slightly; the file itself is checked against the Open XML schemas."}
+          {rendered.status === "failed" && <>Could not render in the browser ({rendered.error}); showing the wireframe.</>}
+        </span>}
+      </div>
+    )}
     <div className={compact ? "slides compact" : "slides"}>
       {slides.map((s) => {
         const spec = slideSpec[s.slide_id];
+        const img = images?.[s.index];
         return (
           <figure key={`${s.slide_id}-${s.index}`} className="slide">
             <figcaption>
@@ -38,12 +59,27 @@ export function SlideView({
             </figcaption>
             <svg viewBox={`0 0 ${w} ${h}`} role="img" aria-label={`Slide ${s.index + 1} wireframe`}>
               <rect x={0} y={0} width={w} height={h} fill="#fff" />
+              {img && <image href={img} x={0} y={0} width={w} height={h} preserveAspectRatio="none" />}
               {s.shapes.map((raw: Json) => {
                 const sh = { ...raw, left: raw.left / K, top: raw.top / K, width: raw.width / K, height: raw.height / K };
                 const sid = manifest && sh.slot_id && slotType[sh.slot_id] ? sh.slot_id : null;
                 const color = sid ? SLOT_COLORS[slotType[sid]] ?? "#64748b" : "#94a3b8";
                 const isSel = sid && sid === selected;
                 const fs = Math.max(h / 40, Math.min(h / 24, sh.height * 0.4));
+                if (img) {
+                  if (!sid) return null;
+                  const label = `${sid} · ${slotType[sid]}`;
+                  const lh = h / 26;
+                  return (
+                    <g key={sh.shape_id} onClick={() => onSelect?.(sid)} style={{ cursor: "pointer" }}>
+                      <rect x={sh.left} y={sh.top} width={Math.max(sh.width, 1)} height={Math.max(sh.height, 1)}
+                        fill={color} fillOpacity={isSel ? 0.16 : 0.04} stroke={color} strokeWidth={isSel ? h / 140 : h / 300} rx={h / 200} />
+                      <rect x={sh.left} y={Math.max(0, sh.top - lh)} width={Math.min(label.length * lh * 0.5 + lh * 0.6, w - sh.left)} height={lh}
+                        fill={color} rx={h / 300} />
+                      <text x={sh.left + lh * 0.3} y={Math.max(0, sh.top - lh) + lh * 0.72} fontSize={lh * 0.68} fill="#fff" fontWeight={700}>{label}</text>
+                    </g>
+                  );
+                }
                 return (
                   <g key={sh.shape_id} onClick={() => sid && onSelect?.(sid)} style={{ cursor: sid ? "pointer" : "default" }}>
                     <rect x={sh.left} y={sh.top} width={Math.max(sh.width, 1)} height={Math.max(sh.height, 1)}
@@ -68,6 +104,7 @@ export function SlideView({
         );
       })}
     </div>
+    </>
   );
 }
 

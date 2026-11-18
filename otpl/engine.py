@@ -19,7 +19,7 @@ from .contract import validate_payload
 from .fonts import FontResolver, row_heights_pt
 from .layout import plan_pages
 from .models import EMU_PER_INCH, EMU_PER_PT, ChartSlot, ImageSlot, Manifest, RenderReport, SlotReport, TableSlot, TextSlot
-from .ooxml import clone_slide, delete_slide, find_shape, iter_shapes, remove_shape, slide_index
+from .ooxml import clone_slide, delete_slide, find_shape, iter_shapes, remove_shape, renumber_slide_parts, slide_index
 from .render import apply_font_scale, apply_merges, normalize_chart_ids, fill_chart, fill_image, fill_table, fill_text_slot, table_font_bases
 
 
@@ -138,6 +138,7 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
                 n += apply_merges(tsh, slot, page_types)
             sr.details["merged_spans"] = n
 
+    renumber_slide_parts(prs)
     out = io.BytesIO()
     prs.save(out)
     data = out.getvalue()
