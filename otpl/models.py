@@ -4,9 +4,10 @@ The manifest is format-specific (locators point into PPTX XML); the payload/cont
 """
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 EMU_PER_INCH = 914400
 EMU_PER_PT = 12700
@@ -32,12 +33,73 @@ class StyleSpec(_Model):
     underline: Optional[bool] = None
 
 
-class Rule(_Model):
-    """Engine-side conditional style, e.g. {"when": "revenue < 0", "cell": "revenue", "style": "negative"}."""
+class ColorScale(_Model):
+    """Colour scale over a numeric column: values are interpolated between sorted stops (clamped at the ends)."""
 
-    when: str
-    style: str
-    cell: Optional[str] = Field(default=None, description="Column to style; omit to style the whole row")
+    stops: list[tuple[float, str]] = Field(min_length=2, description="[[value, '#RRGGBB'], ...] in ascending value order")
+    target: Literal["fill", "font_color"] = "fill"
+
+    @model_validator(mode="after")
+    def _check(self):
+        vals = [v for v, _ in self.stops]
+        if vals != sorted(vals):
+            raise ValueError("colour scale stops must be in ascending value order")
+        for _, c in self.stops:
+            if not re.fullmatch(r"#?[0-9a-fA-F]{6}", c):
+                raise ValueError(f"colour scale stop '{c}' must be #RRGGBB (theme colours cannot be interpolated)")
+        return self
+
+
+class Rule(_Model):
+    """Engine-side conditional format, re-evaluated against the data on every render.
+
+    Examples:
+      {"when": "revenue < 0", "cell": "revenue", "style": "negative"}
+      {"when": "revenue >= @avg", "cells": ["product", "revenue"], "style": "highlight", "row_types": ["detail"]}
+      {"top": 1, "by": "revenue", "scope": "group", "group_by": "region", "style": "best"}
+      {"cell": "margin", "scale": {"stops": [[0, "#F8696B"], [0.2, "#FFEB84"], [0.4, "#63BE7B"]]}}
+    `@avg/@min/@max/@median/@sum` on the right of a comparison are computed over the rows the rule applies to
+    (its row_types, within the table or within each group).
+    """
+
+    when: Optional[str] = Field(default=None, description="'field op value' joined by and/or; value may be @avg, @min, @max, @median, @sum")
+    style: Optional[str] = Field(default=None, description="Style key to apply (from the style map)")
+    cell: Optional[str] = Field(default=None, description="Column to style; omit (and omit cells) to style the whole row")
+    cells: list[str] = Field(default_factory=list, description="Several columns to style")
+    row_types: list[str] = Field(default_factory=list, description="Only rows of these types; default: all rows, or 'detail' for aggregates/ranks/scales")
+    scope: Literal["table", "group"] = Field(default="table", description="'group': aggregates and ranks are computed per group instead of over the whole table")
+    group_by: Optional[str] = Field(default=None, description="With scope 'group': a new group starts when this field changes (flat tables). Without it, groups are runs of matching rows between other row types (e.g. between group0 headers)")
+    top: Optional[int] = Field(default=None, ge=1, description="Match the N rows with the highest `by` value (ties included)")
+    bottom: Optional[int] = Field(default=None, ge=1, description="Match the N rows with the lowest `by` value (ties included)")
+    by: Optional[str] = Field(default=None, description="Field ranked by top/bottom; default: cell")
+    scale: Optional[ColorScale] = None
+
+    @model_validator(mode="after")
+    def _check(self):
+        if (self.style is None) == (self.scale is None):
+            raise ValueError("a rule needs exactly one of 'style' or 'scale'")
+        if self.scale is not None and not (self.cell or len(self.cells) == 1):
+            raise ValueError("a colour-scale rule needs a single 'cell'")
+        if (self.top or self.bottom) and not (self.by or self.cell):
+            raise ValueError("top/bottom rules need 'by' (or 'cell')")
+        return self
+
+    def target_cells(self) -> list[str] | None:
+        """Columns to style, or None for the whole row."""
+        cols = ([self.cell] if self.cell else []) + [c for c in self.cells if c != self.cell]
+        return cols or None
+
+
+class MergeSpec(_Model):
+    """Vertical merging of repeated values, recomputed after pagination on every render.
+
+    Columns are hierarchical in list order: a run in a later column also breaks when an earlier one changes.
+    Runs never cross a slide, so a continuation slide shows the value again at its top.
+    """
+
+    columns: list[str] = Field(default_factory=list)
+    row_types: list[str] = Field(default_factory=lambda: ["detail"], description="Only rows of these types merge; any other row breaks the run")
+    mode: Literal["merge", "blank"] = Field(default="merge", description="'merge' spans the cells (rowSpan); 'blank' keeps the cells and hides the repeats")
 
 
 class RowTypeSpec(_Model):
@@ -85,6 +147,7 @@ class TableSlot(_SlotBase):
     style_map: dict[str, StyleSpec] = Field(default_factory=dict)
     rules: list[Rule] = Field(default_factory=list)
     allow_inline_style: bool = False
+    merge: Optional[MergeSpec] = None
     options: TableOptions = Field(default_factory=TableOptions)
 
 

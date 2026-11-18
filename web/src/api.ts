@@ -1,14 +1,14 @@
 // Thin client over the public API. The UI uses nothing the API doesn't expose to agents.
-import { upload } from "@vercel/blob/client";
+import { upload, uploadPresigned } from "@vercel/blob/client";
 
 export type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 const MB = 1024 * 1024;
-let limits = { blob: false, directBytes: 4 * MB, maxBytes: 4 * MB, hosted: true };
+let limits = { blob: false, presigned: false, directBytes: 4 * MB, maxBytes: 4 * MB, hosted: true };
 
 /** Called with /api/health: decides whether big files go straight to Vercel Blob. */
 export function setLimits(h: Json) {
-  limits = { blob: !!h?.blob, directBytes: (h?.direct_upload_mb ?? 4) * MB, maxBytes: (h?.max_upload_mb ?? 4) * MB, hosted: !!h?.hosted };
+  limits = { blob: !!h?.blob, presigned: h?.blob_mode === "oidc", directBytes: (h?.direct_upload_mb ?? 4) * MB, maxBytes: (h?.max_upload_mb ?? 4) * MB, hosted: !!h?.hosted };
 }
 export function uploadLimitLabel(): string {
   if (!limits.hosted) return `${Math.round(limits.maxBytes / MB)} MB (local)`;
@@ -20,7 +20,9 @@ async function toBlobRef(file: Blob, field: string): Promise<string> {
   const cached = uploaded.get(file);
   if (cached) return cached;
   const name = ((file as File).name || `${field}.pptx`).replace(/[^A-Za-z0-9._-]+/g, "-");
-  const res = await upload(`uploads/${name}`, file, {
+  // Stores connected with a read-write token use client tokens; newer token-less (OIDC) stores use presigned URLs.
+  const send = limits.presigned ? uploadPresigned : upload;
+  const res = await send(`uploads/${name}`, file, {
     access: "private", handleUploadUrl: "/api/blob/upload", multipart: file.size > 8 * MB, contentType: file.type || undefined,
   });
   uploaded.set(file, res.pathname);

@@ -14,8 +14,18 @@ from pptx.table import _Cell
 
 from . import text as T
 from .fonts import FontResolver, text_frame_height_pt
-from .models import EMU_PER_PT, ChartSlot, ImageSlot, RenderReport, SlotReport, StyleSpec, TableSlot, TextSlot
-from .styles import apply_cell_style, apply_font, eval_rule, parse_rule, raw_style, set_color
+from .layout import plan_merges
+from .models import (
+    EMU_PER_PT,
+    ChartSlot,
+    ImageSlot,
+    RenderReport,
+    SlotReport,
+    StyleSpec,
+    TableSlot,
+    TextSlot,
+)
+from .styles import apply_cell_style, apply_font, evaluate_rules, raw_style, set_color
 
 DOT_TOKEN = re.compile(r"\{\{\s*\.([\w.]+)\s*((?:\|[^|}]*)*)\}\}")
 ROW_MARKER = re.compile(r"\{\{\s*@row\s+[\w-]+\s*\}\}")
@@ -183,13 +193,20 @@ def fill_table(gframe, slot: TableSlot, value: Any, global_styles: dict[str, Sty
     for tr in trs[slot.header_rows:]:
         tbl.remove(tr)
     styles = {**global_styles, **slot.style_map}
-    rules = []
-    for r in slot.rules:
-        try:
-            rules.append((parse_rule(r.when), r))
-        except ValueError as exc:
-            report.add("error", "bad_rule", str(exc), slot.id)
+    col_index = {name: k for k, name in enumerate(slot.columns)}
     default_rt = "detail" if "detail" in protos else next(iter(protos), None)
+    # Rules see the whole data set (aggregates, ranks, colour scales), so evaluate them before filling rows.
+    kept = [(i, row) for i, row in enumerate(rows) if (row.get("row_type") or default_rt) in protos]
+    rule_rows = [(row.get("row_type") or default_rt, row.get("cells") if isinstance(row.get("cells"), dict) else {})
+                 for _, row in kept]
+    rule_actions, rule_errors = evaluate_rules(slot.rules, rule_rows, set(protos))
+    for e in rule_errors:
+        report.add("error", "bad_rule", e, slot.id)
+    for r in slot.rules:
+        for col in r.target_cells() or []:
+            if col not in col_index:
+                report.add("warning", "unknown_rule_column", f"rule targets column '{col}', which is not in the table's columns", slot.id)
+    actions_by_row = {i: acts for (i, _), acts in zip(kept, rule_actions)}
     table = gframe.table
     types: list[str] = []
     for i, row in enumerate(rows):
@@ -220,7 +237,6 @@ def fill_table(gframe, slot: TableSlot, value: Any, global_styles: dict[str, Sty
             # else: no data for this column -> keep the prototype's static text (e.g. a 'Total' label)
         # styles, in precedence order
         ncols = len(tr.findall(qn("a:tc")))
-        col_index = {name: k for k, name in enumerate(slot.columns)}
 
         def style_cells(spec: StyleSpec, col: str | None):
             targets = range(ncols) if col is None else [col_index[col]] if col in col_index else []
@@ -229,13 +245,13 @@ def fill_table(gframe, slot: TableSlot, value: Any, global_styles: dict[str, Sty
 
         if rt in styles:
             style_cells(styles[rt], None)
-        scope = {**cells, "row_type": rt}
-        for parsed, rule in rules:
-            if eval_rule(parsed, scope):
-                if rule.style in styles:
-                    style_cells(styles[rule.style], rule.cell)
-                else:
-                    report.add("warning", "unknown_style", f"rule style '{rule.style}' not in style map", slot.id)
+        for cols, what in actions_by_row.get(i, []):
+            spec = what if isinstance(what, StyleSpec) else styles.get(what)
+            if spec is None:
+                report.add("warning", "unknown_style", f"rule style '{what}' not in style map", slot.id)
+                continue
+            for col in cols or [None]:
+                style_cells(spec, col)
         ds = row.get("style")
         if isinstance(ds, str):
             ds = {None: ds}
@@ -254,6 +270,46 @@ def fill_table(gframe, slot: TableSlot, value: Any, global_styles: dict[str, Sty
                     style_cells(raw_style(spec), col)
                     report.inline_overrides += 1
     return SlotReport(slot=slot.id, type="table", rows=len(types)), types
+
+
+def _cell_text(tc) -> str:
+    return "".join(t.text or "" for t in tc.iter(qn("a:t")))
+
+
+def apply_merges(gframe, slot: TableSlot, row_types: list[str]) -> int:
+    """Merge (or blank) repeated values in the data rows currently in this table. Returns the number of spans.
+
+    Runs after pagination, once per page, so a span never crosses a slide and every continuation slide
+    shows the value again at its top. Only the anchor keeps its text; covered cells are emptied.
+    """
+    spec = slot.merge
+    if spec is None or not spec.columns:
+        return 0
+    tbl = gframe.table._tbl
+    data_trs = list(tbl.tr_lst)[slot.header_rows:]
+    if len(data_trs) != len(row_types):
+        return 0
+    cols = [slot.columns.index(c) for c in spec.columns if c in slot.columns]
+    grid = []
+    for tr in data_trs:
+        tcs = tr.findall(qn("a:tc"))
+        row = []
+        for c in range(len(slot.columns)):
+            tc = tcs[c] if c < len(tcs) else None
+            spanned = tc is None or tc.get("hMerge") in ("1", "true") or int(tc.get("gridSpan", "1")) > 1
+            row.append(None if spanned else _cell_text(tc).strip())
+        grid.append(row)
+    spans = plan_merges(grid, row_types, cols, set(spec.row_types))
+    for c, start, n in spans:
+        anchor = data_trs[start].findall(qn("a:tc"))[c]
+        if spec.mode == "merge":
+            anchor.set("rowSpan", str(n))
+        for tr in data_trs[start + 1:start + n]:
+            tc = tr.findall(qn("a:tc"))[c]
+            _write_cell_text(tc, "")
+            if spec.mode == "merge":
+                tc.set("vMerge", "1")
+    return len(spans)
 
 
 # ================================================================== charts
@@ -424,4 +480,4 @@ def apply_font_scale(bases: list[tuple[Any, float]], scale: float) -> None:
         rPr.set("sz", str(int(round(size * scale * 100))))
 
 
-__all__ = ["fill_text_slot", "fill_table", "fill_chart", "fill_image", "table_font_bases", "apply_font_scale", "set_color", "EMU_PER_PT"]
+__all__ = ["fill_text_slot", "fill_table", "apply_merges", "fill_chart", "fill_image", "table_font_bases", "apply_font_scale", "set_color", "EMU_PER_PT"]

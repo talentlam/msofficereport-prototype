@@ -92,6 +92,9 @@ def apply_filters(value: Any, filters: list[tuple[str, str | None]], locale: str
         elif name == "signed_pct":
             n = _num(value) * 100
             value = ("+" if n > 0 else "") + _group(n, int(arg or 0), locale) + "%"
+        elif name == "arrow":  # icon-set style trend marker: ▲ above, ▼ below, ▬ within ±arg of zero
+            n, band = _num(value), float(arg or 0)
+            value = "▲" if n > band else "▼" if n < -band else "▬"
         elif name == "date":
             d = value if isinstance(value, (dt.date, dt.datetime)) else dt.date.fromisoformat(str(value)[:10])
             value = d.strftime(arg or "%b %d, %Y")
@@ -110,7 +113,7 @@ def apply_filters(value: Any, filters: list[tuple[str, str | None]], locale: str
     return str(value)
 
 
-KNOWN_FILTERS = {"default", "currency", "number", "pct", "signed_pct", "date", "upper", "lower", "title"}
+KNOWN_FILTERS = {"default", "currency", "number", "pct", "signed_pct", "arrow", "date", "upper", "lower", "title"}
 
 
 def find_tokens(text: str) -> list[tuple[str, str]]:

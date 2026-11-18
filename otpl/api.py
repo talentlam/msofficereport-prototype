@@ -39,6 +39,23 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
                    expose_headers=["X-Render-Ok", "X-Render-Errors", "X-Render-Slides"])
 
 
+class _VercelHeaders:
+    """Expose each request's headers to the vercel SDK, which reads the OIDC token (x-vercel-oidc-token) from them."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            from vercel.headers import set_headers
+
+            set_headers({k.decode("latin-1"): v.decode("latin-1") for k, v in scope.get("headers", [])})
+        await self.inner(scope, receive, send)
+
+
+app.add_middleware(_VercelHeaders)
+
+
 def require_key(x_api_key: Optional[str] = Header(default=None)) -> None:
     expected = os.environ.get("OTPL_API_KEY")
     if expected and x_api_key != expected:
@@ -99,7 +116,7 @@ def health():
     from .qa import soffice
 
     return {"ok": True, "version": __version__, "libreoffice": bool(soffice()), "hosted": HOSTED,
-            "blob": blobstore.enabled(), "direct_upload_mb": MAX_UPLOAD // 1024 // 1024,
+            "blob": blobstore.enabled(), "blob_mode": blobstore.mode(), "direct_upload_mb": MAX_UPLOAD // 1024 // 1024,
             "max_upload_mb": (blobstore.MAX_BLOB_BYTES if blobstore.enabled() or not HOSTED else MAX_UPLOAD) // 1024 // 1024}
 
 
@@ -266,9 +283,11 @@ async def blob_upload(body: dict):
     if not blobstore.enabled():
         raise HTTPException(400, "Blob storage is not connected to this deployment")
     try:
-        return blobstore.handle_upload_event(body)
+        return await blobstore.handle_upload_event(body)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc)) from exc
 
 
 @app.get("/api/blob/download")

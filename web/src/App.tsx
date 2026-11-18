@@ -299,8 +299,16 @@ function SlotEditor({ slot, update }: { slot: Json; update: (p: Json) => void })
         <label>Title suffix on continuation slides<input value={o.continuation_title ?? ""} onChange={(e) => setOpt({ continuation_title: e.target.value || null })} /></label>
         <span className="label">Style map (semantic key → formatting; colours #RRGGBB or theme names like accent2)</span>
         <JsonEditor label="Style map" value={slot.style_map} onChange={(v) => update({ style_map: v })} rows={6} />
-        <span className="label">Rules (computed by the engine, e.g. revenue &lt; 0 → negative)</span>
+        <span className="label">Rules, re-evaluated on every render: <code>{`{"when": "revenue < 0", "cell": "revenue", "style": "negative"}`}</code>, aggregates (<code>revenue &gt;= @avg</code>), ranks (<code>{`"top": 1, "by": "revenue", "scope": "group", "group_by": "region"`}</code>) and colour scales (<code>{`"cell": "margin", "scale": {"stops": [[0, "#F8696B"], [0.4, "#63BE7B"]]}`}</code>)</span>
         <JsonEditor label="Rules" value={slot.rules} onChange={(v) => update({ rules: v })} rows={5} />
+        <div className="form-row">
+          <label>Merge repeated values in columns (in order, e.g. region, product)<input value={csv(slot.merge?.columns)} onChange={(e) => {
+            const cols = parseCsv(e.target.value);
+            update({ merge: cols.length ? { row_types: ["detail"], mode: "merge", ...(slot.merge ?? {}), columns: cols } : null });
+          }} /></label>
+          <label>Repeated values<select value={slot.merge?.mode ?? "merge"} disabled={!slot.merge} onChange={(e) => update({ merge: { ...slot.merge, mode: e.target.value } })}>
+            <option value="merge">merge cells</option><option value="blank">blank the repeats</option></select></label>
+        </div>
         <label className="inline"><input type="checkbox" checked={!!slot.allow_inline_style} onChange={(e) => update({ allow_inline_style: e.target.checked })} /> allow raw colours in data (escape hatch)</label>
       </>)}
       {slot.type === "chart" && (<>
