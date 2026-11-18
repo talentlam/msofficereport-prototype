@@ -43,12 +43,38 @@ def test_merged_paginated_table_is_schema_valid():
     assert rep.slides_out > 1 and rep.ooxml_validation["valid"], rep.ooxml_validation["errors"][:5]
 
 
-def test_chart_axis_ids_are_unsigned(t1, m1, payload):
+def test_chart_axis_ids_in_schema_range(t1, m1, payload):
+    """Microsoft's Open XML SDK allows 0..2147483647 (openxml-audit only checks the lower bound)."""
+    import re
+
     data, _ = render(t1, m1, payload)
     z = zipfile.ZipFile(io.BytesIO(data))
-    for n in z.namelist():
-        if n.startswith("ppt/charts/chart") and n.endswith(".xml"):
-            assert b'axId val="-' not in z.read(n) and b'crossAx val="-' not in z.read(n), n
+    charts = [n for n in z.namelist() if n.startswith("ppt/charts/chart") and n.endswith(".xml")]
+    assert charts
+    for n in charts:
+        xml = z.read(n).decode()
+        ax = re.findall(r'<c:axId val="(-?\d+)"', xml)
+        cross = re.findall(r'<c:crossAx val="(-?\d+)"', xml)
+        vals = [int(v) for v in ax + cross]
+        assert vals and all(0 <= v <= 2147483647 for v in vals), (n, vals)
+        assert set(cross) <= set(ax), "every crossAx must still point at an axis"
+
+
+def test_normalize_chart_ids_avoids_collisions():
+    from lxml import etree
+
+    from otpl.render import C, normalize_chart_ids
+
+    xml = (f'<c:chartSpace xmlns:c="{C[1:-1]}"><c:axId val="-5"/><c:axId val="{2**31 - 5}"/>'
+           f'<c:crossAx val="-5"/><c:axId val="-7"/></c:chartSpace>')
+
+    class FakeChart:
+        _chartSpace = etree.fromstring(xml)
+
+    normalize_chart_ids(FakeChart)
+    vals = [int(e.get("val")) for e in FakeChart._chartSpace]
+    assert vals[0] == vals[2] and vals[0] != vals[1] and len({vals[0], vals[1], vals[3]}) == 3
+    assert all(0 <= v <= 2147483647 for v in vals)
 
 
 def test_validator_catches_corruption(t1, m1, payload):

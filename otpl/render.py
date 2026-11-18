@@ -370,17 +370,29 @@ def fill_chart(gframe, slot: ChartSlot, value: dict, styles: dict[str, StyleSpec
 
 
 def normalize_chart_ids(chart) -> int:
-    """Rewrite negative axis ids (python-pptx writes e.g. -2068027336) as the same unsigned 32-bit value.
+    """Rewrite negative axis ids (python-pptx writes e.g. -2068027336) into the schema's range.
 
-    The schema types c:axId/c:crossAx as unsignedInt; PowerPoint tolerates negatives but the Open XML
-    validator rejects them. Every occurrence maps the same way, so axis references stay consistent.
+    Microsoft's Open XML SDK accepts c:axId/c:crossAx values 0..2147483647; PowerPoint tolerates negatives
+    but the validator rejects them. Each negative id maps to id + 2**31 (distinct negatives stay distinct),
+    bumped past any id already in use, and every occurrence maps the same way so axis references hold.
     """
+    els = list(chart._chartSpace.iter(f"{C}axId", f"{C}crossAx"))
+    used = {int(el.get("val")) for el in els if el.get("val") and not el.get("val").startswith("-")}
+    mapping: dict[int, int] = {}
     n = 0
-    for el in chart._chartSpace.iter(f"{C}axId", f"{C}crossAx"):
+    for el in els:
         v = el.get("val")
-        if v and v.startswith("-"):
-            el.set("val", str(int(v) & 0xFFFFFFFF))
-            n += 1
+        if not v or not v.startswith("-"):
+            continue
+        old = int(v)
+        if old not in mapping:
+            new = (old + 2**31) % 2**31
+            while new in used:
+                new = (new + 1) % 2**31
+            used.add(new)
+            mapping[old] = new
+        el.set("val", str(mapping[old]))
+        n += 1
     return n
 
 

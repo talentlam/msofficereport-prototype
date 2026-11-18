@@ -263,7 +263,7 @@ The check that matters most, "will PowerPoint open this without a repair prompt?
 - **API:** `/api/validate` and `/api/render` always run it, including on Vercel. The report gets `ooxml_validation` (`valid`, `errors[]` with part, XPath and message), plus an `ooxml_invalid` warning when something fails.
 - **CLI:** `otpl render` / `otpl validate` run it by default; pass `--no-validate-ooxml` to skip it.
 - **Regression:** `otpl diff` / `/api/diff` fail a candidate template whose output doesn't validate.
-- **CI:** cross-checks the sample decks with Microsoft's own validator (`tools/ooxml-validate`, .NET). This catches any drift between openxml-audit and the official SDK.
+- **CI:** cross-checks the sample decks with Microsoft's own validator (`tools/ooxml-validate`, .NET). This catches any drift between openxml-audit and the official SDK. It has already found one: openxml-audit 0.8.0 checks only the lower bound of chart axis ids, while the SDK also enforces the 2,147,483,647 maximum.
 - **Python:** `otpl.qa.ooxml_validate(pptx_bytes)`.
 - **Cost:** about 0.3–0.5 s per deck.
 
