@@ -1,0 +1,27 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: LibreOffice (render QA + visual diffs)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-impress poppler-utils
+      - run: pip install -e ".[dev]"
+      - run: pytest -q
+      - name: Regression report for the sample v1 -> v2 tweak
+        run: |
+          otpl sample -o sample
+          otpl diff --base-template sample/template_v1.pptx --base-manifest sample/manifest.json \
+                    --cand-template sample/template_v2.pptx -p sample/payload.json -o regression.html || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: regression-report
+          path: regression.html
