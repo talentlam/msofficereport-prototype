@@ -1,0 +1,87 @@
+# msofficereport-prototype
+
+Reuse an Office file as a data-driven template. Upload a PowerPoint deck, confirm the **slots** the engine finds (tables, charts, rich text, images, `{{tokens}}`), get a **data contract** (JSON Schema), and render a fresh deck for a new month or a different client from JSON, an Excel workbook or SQL. Tables that overflow spill onto continuation slides. Template tweaks are **regression-tested** against the same data before they're published.
+
+PowerPoint first; the contract and payload are format-agnostic so Word and Excel renderers can plug in later. The full design is in [`docs/PLAN.md`](docs/PLAN.md).
+
+## Try it
+
+- **Hosted:** see the Vercel deployment linked in the repo's About section. Click **Load sample**, then walk the four steps.
+- **Local:**
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -e ".[dev]"
+uvicorn app:app --reload            # API + built UI on http://127.0.0.1:8000  (API docs: /api/docs)
+pytest -q                           # 25 tests; QA/visual tests run when LibreOffice is installed
+```
+
+UI development: `cd web && npm install && npm run dev` (proxies `/api` to port 8000). `npm run build` writes the UI into `public/`, which is committed so Vercel can serve it without a Node build.
+
+## How it works
+
+```text
+template.pptx + manifest.json ──▶ contract (JSON Schema)
+payload (JSON | Excel | SQL bindings) ──▶ validate ─▶ expand (conditionals, repeats) ─▶ fill ─▶ measure ─▶ paginate ─▶ (QA) ─▶ output.pptx + report
+```
+
+| Concept | What it is |
+| --- | --- |
+| **Slot** | A bindable shape: `table`, `chart`, `rich_text`/`text`, `image`. Name a shape `slot:<id>` in PowerPoint's Selection Pane, or let the analyzer detect tables and charts. |
+| **Token** | `{{path\|formatter:arg}}` anywhere in text. Formatters: `currency[:EUR]`, `number[:dp]`, `pct[:dp]`, `signed_pct`, `date[:%b %Y]`, `upper`, `lower`, `title`, `default:'n/a'`. Templates are logic-less: nothing is eval'd. |
+| **Manifest** | The template's contract: slots + locators, row types, style maps, rules, overflow policies, repeat/conditional slides. Versioned. |
+| **Row types** | Each data row says `row_type: group0 / detail / subtotal / total`; the engine clones the matching *prototype row* from the template, so the designer owns the look. Prototype cells can hold `{{.field\|formatter}}`. Static text (e.g. "Total") survives when the data has no value for that column. |
+| **Style keys** | Data sends semantic keys (`"style": "highlight"`), never colours. Precedence: prototype row → style_map[row_type] → rules (`revenue < 0 → negative`) → data style keys → raw overrides (opt-in). |
+| **Rich text** | Plain string, Markdown-lite (`**bold**`, `_italic_`, `[text](url)`, `- bullets`, auto-linked emails/URLs) or an explicit run list. Base font comes from the template. |
+| **Overflow** | A font-metric estimator (bundled metric-compatible fonts) plans pagination: repeat header, keep-with-next for group headers, orphan control, continuation slides with "(cont. 2/3)" titles and an optional higher table top. Text boxes shrink or truncate. |
+| **Change management** | `otpl diff` / `POST /api/diff`: contract diff (none / additive / breaking), payload validation, layout diff (gates publishing), visual pixel diff (review only). A re-uploaded template's slots are matched to the old version and its settings carried over. |
+
+## CLI
+
+```bash
+otpl sample -o sample/                                   # template v1/v2, manifest, payload, data.xlsx, bindings.yaml
+otpl analyze deck.pptx -o manifest.json                  # draft manifest (+ --base old.json to carry settings over)
+otpl contract manifest.json                              # JSON Schema
+otpl sample-payload manifest.json --xlsx payload.xlsx    # Excel payload workbook to fill in
+otpl render -t sample/template_v1.pptx -m sample/manifest.json -p sample/payload.json -o out.pptx --qa
+otpl render -t sample/template_v1.pptx -m sample/manifest.json --bindings sample/bindings.yaml --data sample/data.xlsx --param client_id=GLOBEX -o globex.pptx
+otpl diff --base-template sample/template_v1.pptx --base-manifest sample/manifest.json --cand-template sample/template_v2.pptx -p sample/payload.json -o regression.html
+```
+
+## API (stateless; files travel with each request)
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/health`, `GET /api/sample`, `GET /api/sample/{file}` | Status and the demo bundle |
+| `POST /api/analyze` | Detect slots → draft manifest, slide geometry, warnings (`base_manifest` to carry settings over) |
+| `POST /api/contract` | JSON Schema + summary for a manifest |
+| `POST /api/sample-payload?format=json\|xlsx` | Sample payload or Excel payload workbook |
+| `POST /api/payload/from-excel` | Excel payload workbook → payload + validation errors |
+| `POST /api/resolve` | Pull mode: run SQL bindings against an uploaded workbook (DuckDB) |
+| `POST /api/validate` | Dry run: full render in memory, report only |
+| `POST /api/render?format=json\|pptx` | Render; JSON returns `{report, file_b64}` |
+| `POST /api/diff` | Regression report for a candidate template |
+
+Set `OTPL_API_KEY` to require an `x-api-key` header on POST endpoints.
+
+## Hosted limits (Vercel)
+
+- Request bodies ≤ ~4.5 MB, so the API rejects files over 4 MB. Run locally for bigger decks.
+- No LibreOffice on Vercel functions: the render-QA overflow check and the pixel diff run locally or in CI (`otpl render --qa`, `otpl diff`). Everything else runs hosted.
+- Stateless: templates, manifests and payloads live in your browser session. Persistence (Postgres + blob storage), versions/channels and batch renders are the next milestone.
+
+## Layout
+
+```text
+otpl/           engine (models, analyze, contract, text, styles, fonts, layout, render, engine, ooxml, data, diff, qa, cli, api, sample)
+otpl/fonts/     Carlito / Caladea / Liberation Sans (OFL) for text measurement
+web/            React + Vite test harness → builds into public/
+app.py          Vercel FastAPI entrypoint
+tests/          pytest suite (pagination properties, engine, data, contract, diff, API, LibreOffice QA)
+docs/PLAN.md    the architecture plan; docs/spikes/ the original feasibility scripts
+```
+
+## Status against the plan
+
+Built: M0–M3 (engine, analyzer, row types + style keys + rules, rich text, native charts with series styles and point highlights, images, repeat/conditional slides, estimator + pagination, Excel/DuckDB data layer), the stateless parts of M4 (API, contract, validate, diff) and an M5 test UI.
+Next: persistence and template versions/channels, batch render per client, MCP server, Snowflake adapter test against a real account (`pip install -e ".[warehouse]"`, source `type: sqlalchemy, url_env: SNOWFLAKE_URL`), Word/Excel adapters.

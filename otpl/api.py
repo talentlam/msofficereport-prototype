@@ -258,6 +258,14 @@ async def bad_zip(_, exc: Exception):
     return JSONResponse(status_code=400, content={"detail": "that file is not a valid Office (.pptx/.xlsx) file"})
 
 
+@app.get("/", include_in_schema=False)
+def root():
+    # On Vercel the CDN serves public/index.html; this only runs if a request for "/" reaches the function.
+    from fastapi.responses import RedirectResponse
+
+    return RedirectResponse("/index.html", status_code=307)
+
+
 # Local dev convenience: serve the built web UI. On Vercel, public/ is served by the CDN instead.
 if not os.environ.get("VERCEL"):
     from pathlib import Path

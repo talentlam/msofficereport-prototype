@@ -169,7 +169,8 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
                 text_preview = " | ".join(_cell_text(tc) for tc in sh.table._tbl.tr_lst[0].findall(qn("a:tc")))[:160]
             info = {"shape_id": sh.shape_id, "name": sh.name, "kind": kind, "left": sh.left or 0, "top": sh.top or 0,
                     "width": sh.width or 0, "height": sh.height or 0, "text": text_preview, "slot_id": None,
-                    "title": _title_like(sh) if kind == "text" else False}
+                    "title": _title_like(sh) if kind == "text" else False,
+                    "rows": len(sh.table._tbl.tr_lst) if kind == "table" else None}
             # inline tokens
             frames = []
             if kind == "text":

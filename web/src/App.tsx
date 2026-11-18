@@ -1,0 +1,523 @@
+import { useEffect, useMemo, useState } from "react";
+import { b64ToFile, download, getJson, Json, postForm, postJson, postJsonBlob, PPTX, XLSX } from "./api";
+import { Badge, FilePick, Findings, JsonEditor, SlideView, SLOT_COLORS } from "./components";
+
+type Step = "template" | "data" | "render" | "compare";
+const STEPS: { id: Step; label: string; hint: string }[] = [
+  { id: "template", label: "1 · Template", hint: "Upload a deck, confirm its slots" },
+  { id: "data", label: "2 · Data", hint: "JSON, Excel or SQL bindings" },
+  { id: "render", label: "3 · Render", hint: "Validate, render, download" },
+  { id: "compare", label: "4 · Compare versions", hint: "Regression-test a tweak" },
+];
+const LOCALES = ["en-US", "en-GB", "en-CA", "fr-CA", "fr-FR", "de-DE", "es-ES"];
+
+export default function App() {
+  const [step, setStep] = useState<Step>("template");
+  const [health, setHealth] = useState<Json>(null);
+  const [template, setTemplate] = useState<File | null>(null);
+  const [analysis, setAnalysis] = useState<Json>(null);
+  const [manifest, setManifest] = useState<Json>(null);
+  const [payload, setPayload] = useState<Json>(null);
+  const [bindings, setBindings] = useState("");
+  const [dataWb, setDataWb] = useState<File | null>(null);
+  const [sampleV2, setSampleV2] = useState<File | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => { getJson("/api/health").then(setHealth).catch(() => setHealth({ ok: false })); }, []);
+
+  async function run<T>(label: string, fn: () => Promise<T>): Promise<T | undefined> {
+    setBusy(label); setError(null); setNotice(null);
+    try { return await fn(); } catch (e) { setError(String((e as Error).message ?? e)); } finally { setBusy(null); }
+  }
+
+  async function loadSample() {
+    await run("Loading sample", async () => {
+      const s = await getJson("/api/sample");
+      const t1 = b64ToFile(s.files.template_v1, "monthly-client-review-v1.pptx", PPTX);
+      const a = await postForm("/api/analyze", { template: t1, name: "monthly-client-review" });
+      setTemplate(t1); setAnalysis(a); setManifest(s.manifest); setPayload(s.payload); setBindings(s.bindings);
+      setDataWb(b64ToFile(s.files.data, "sample-data.xlsx", XLSX));
+      setSampleV2(b64ToFile(s.files.template_v2, "monthly-client-review-v2.pptx", PPTX));
+      setNotice("Sample loaded: a 4-slide monthly client review, an author-configured manifest (repeat + conditional slides, row types, rules), a payload, a data workbook and SQL bindings.");
+    });
+  }
+
+  async function uploadTemplate(f: File) {
+    await run("Analyzing template", async () => {
+      const a = await postForm("/api/analyze", { template: f });
+      setTemplate(f); setAnalysis(a); setManifest(a.manifest); setPayload(null);
+      setNotice(`Detected ${a.manifest.slots.length} slots and ${a.manifest.tokens.length} inline tokens. Review them below, then generate or load data.`);
+    });
+  }
+
+  const ready = { template: !!manifest, data: !!payload };
+
+  return (
+    <div className="app">
+      <header className="top">
+        <div className="brand">
+          <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden><rect width="32" height="32" rx="6" fill="#1F3A5F" /><rect x="7" y="8" width="18" height="4" rx="1" fill="#fff" /><rect x="7" y="15" width="11" height="9" rx="1" fill="#E8A33D" /><rect x="20" y="15" width="5" height="9" rx="1" fill="#fff" /></svg>
+          <div><strong>MS Office Report</strong><span className="muted"> · template engine prototype</span></div>
+        </div>
+        <nav className="links">
+          <a href="/api/docs" target="_blank" rel="noreferrer">API docs</a>
+          <a href="https://github.com/talentlam/msofficereport-prototype" target="_blank" rel="noreferrer">GitHub</a>
+          {health && <Badge tone={health.ok ? "good" : "bad"}>{health.ok ? `API ${health.version}` : "API offline"}</Badge>}
+        </nav>
+      </header>
+
+      <div className="layout">
+        <aside className="steps">
+          {STEPS.map((s) => (
+            <button key={s.id} className={`step ${step === s.id ? "active" : ""}`} onClick={() => setStep(s.id)}
+              disabled={(s.id === "render" && !(ready.template && ready.data)) || (s.id === "data" && !ready.template) || (s.id === "compare" && !(ready.template && ready.data))}>
+              <span>{s.label}</span><small>{s.hint}</small>
+            </button>
+          ))}
+          <div className="side-actions">
+            <button onClick={loadSample} disabled={!!busy}>Load sample</button>
+            <FilePick label="Upload .pptx" accept=".pptx" onFile={uploadTemplate} />
+            {template && <p className="muted small">Template: {template.name}</p>}
+          </div>
+        </aside>
+
+        <main>
+          {busy && <div className="banner info">{busy}…</div>}
+          {error && <div className="banner bad"><pre>{error}</pre><button className="link" onClick={() => setError(null)}>dismiss</button></div>}
+          {notice && !error && <div className="banner good">{notice}</div>}
+
+          {!manifest && step === "template" && (
+            <section className="card hero">
+              <h1>Reuse an Office file as a data-driven template</h1>
+              <p>Upload a PowerPoint deck: the engine finds the slots (tables, charts, text, tokens like <code>{"{{client.name}}"}</code>), publishes a data contract, and renders new decks from JSON, Excel or SQL. Tables that overflow spill onto continuation slides. Template tweaks are regression-tested against the same data.</p>
+              <div className="row"><button onClick={loadSample}>Load the sample deck</button><FilePick label="Upload your own .pptx" accept=".pptx" onFile={uploadTemplate} /></div>
+              <p className="muted small">Tip: name shapes <code>slot:&lt;id&gt;</code> in PowerPoint's Selection Pane to bind them, put <code>{"{{.field|currency}}"}</code> in a table's prototype rows, and <code>{"{{path|formatter}}"}</code> anywhere in text. Files stay in your browser; the hosted API is stateless.</p>
+            </section>
+          )}
+
+          {manifest && step === "template" && (
+            <TemplateStep analysis={analysis} manifest={manifest} setManifest={setManifest} run={run} />
+          )}
+          {manifest && step === "data" && (
+            <DataStep manifest={manifest} payload={payload} setPayload={setPayload} bindings={bindings} setBindings={setBindings}
+              dataWb={dataWb} setDataWb={setDataWb} run={run} />
+          )}
+          {manifest && payload && step === "render" && template && (
+            <RenderStep template={template} manifest={manifest} payload={payload} health={health} run={run} />
+          )}
+          {manifest && payload && step === "compare" && template && (
+            <CompareStep template={template} manifest={manifest} payload={payload} sampleV2={sampleV2} health={health} run={run}
+              adopt={async (f: File, m: Json) => {
+                await run("Adopting candidate", async () => {
+                  const a = await postForm("/api/analyze", { template: f, name: m.template });
+                  setTemplate(f); setAnalysis(a); setManifest(m); setStep("template");
+                  setNotice(`Candidate adopted as version ${m.version}. Renders now use this template and manifest.`);
+                });
+              }} />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+type Run = <T>(label: string, fn: () => Promise<T>) => Promise<T | undefined>;
+
+// ====================================================================== 1. Template
+function TemplateStep({ analysis, manifest, setManifest, run }: { analysis: Json; manifest: Json; setManifest: (m: Json) => void; run: Run }) {
+  const [selected, setSelected] = useState<string | null>(manifest.slots[0]?.id ?? null);
+  const [contract, setContract] = useState<Json>(null);
+  const [showJson, setShowJson] = useState(false);
+  const slot = manifest.slots.find((s: Json) => s.id === selected);
+
+  // map analysis shapes to the current manifest's slot ids (ids may have been renamed in the editor)
+  const slides = useMemo(() => {
+    const byLoc: Record<string, string> = {};
+    for (const s of manifest.slots) byLoc[`${s.locator.slide_id}:${s.locator.shape_id}`] = s.id;
+    return (analysis?.slides ?? []).map((sl: Json) => ({
+      ...sl, shapes: sl.shapes.map((sh: Json) => ({ ...sh, slot_id: byLoc[`${sl.slide_id}:${sh.shape_id}`] ?? null })),
+    }));
+  }, [analysis, manifest]);
+
+  function updateSlot(id: string, patch: Json) {
+    setManifest({ ...manifest, slots: manifest.slots.map((s: Json) => (s.id === id ? { ...s, ...patch } : s)) });
+    if (patch.id && patch.id !== id) setSelected(patch.id);
+  }
+  function updateSlide(slideId: number, patch: Json) {
+    setManifest({ ...manifest, slides: manifest.slides.map((s: Json) => (s.slide_id === slideId ? { ...s, ...patch } : s)) });
+  }
+
+  return (
+    <>
+      <section className="card">
+        <div className="card-head">
+          <h2>Slides and slots</h2>
+          <div className="legend">{Object.entries({ table: "table", chart: "chart", rich_text: "text", image: "image" }).map(([k, v]) => <span key={k}><i style={{ background: SLOT_COLORS[k] }} />{v}</span>)}</div>
+        </div>
+        <p className="muted small">Click a coloured box to edit that slot. Dashed boxes are static shapes (their <code>{"{{tokens}}"}</code> are still filled).</p>
+        {analysis && <SlideView slides={slides} size={analysis.slide_size} manifest={manifest} selected={selected} onSelect={setSelected} />}
+      </section>
+
+      <div className="two-col">
+        <section className="card">
+          <h2>Slot settings</h2>
+          <div className="chips">
+            {manifest.slots.map((s: Json) => (
+              <button key={s.id} className={`chip ${s.id === selected ? "on" : ""}`} style={{ borderColor: SLOT_COLORS[s.type] }} onClick={() => setSelected(s.id)}>{s.id}</button>
+            ))}
+          </div>
+          {slot ? <SlotEditor key={slot.id} slot={slot} update={(p) => updateSlot(slot.id, p)} /> : <p className="muted">No slots detected. Name shapes slot:&lt;id&gt; in PowerPoint and re-upload.</p>}
+        </section>
+
+        <section className="card">
+          <h2>Template settings</h2>
+          <div className="form">
+            <label>Template name<input value={manifest.template} onChange={(e) => setManifest({ ...manifest, template: e.target.value })} /></label>
+            <label>Version<input type="number" value={manifest.version} onChange={(e) => setManifest({ ...manifest, version: Number(e.target.value) })} /></label>
+            <label>Locale (number & currency format)
+              <select value={manifest.locale} onChange={(e) => setManifest({ ...manifest, locale: e.target.value })}>{LOCALES.map((l) => <option key={l}>{l}</option>)}</select>
+            </label>
+          </div>
+          <h3>Slide structure</h3>
+          <table className="grid">
+            <thead><tr><th>Slide</th><th>Repeat for each item in…</th><th>Include only if…</th></tr></thead>
+            <tbody>
+              {manifest.slides.map((s: Json, i: number) => (
+                <tr key={s.slide_id}>
+                  <td>{i + 1}</td>
+                  <td><input placeholder="e.g. regions" value={s.repeat ?? ""} onChange={(e) => updateSlide(s.slide_id, { repeat: e.target.value || null })} /></td>
+                  <td><input placeholder="e.g. incidents.rows" value={s.include_if ?? ""} onChange={(e) => updateSlide(s.slide_id, { include_if: e.target.value || null })} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <h3>Inline tokens</h3>
+          <p className="small">{manifest.tokens.length ? manifest.tokens.map((t: string) => <code key={t} className="tok">{t}{manifest.token_formats?.[t] ? ` | ${manifest.token_formats[t]}` : ""}</code>) : <span className="muted">none</span>}</p>
+          <div className="row">
+            <button className="secondary" onClick={() => run("Building contract", async () => setContract(await postJson("/api/contract", { manifest })))}>Show data contract</button>
+            <button className="secondary" onClick={() => download(new Blob([JSON.stringify(manifest, null, 2)], { type: "application/json" }), `${manifest.template}.manifest.json`)}>Download manifest</button>
+            <button className="link" onClick={() => setShowJson(!showJson)}>{showJson ? "Hide" : "Edit"} manifest JSON</button>
+          </div>
+          {showJson && <JsonEditor label="Manifest JSON" value={manifest} onChange={setManifest} rows={22} />}
+        </section>
+      </div>
+
+      {contract && (
+        <section className="card">
+          <div className="card-head"><h2>Data contract</h2><button className="link" onClick={() => setContract(null)}>close</button></div>
+          <p className="muted small">What a data producer, citizen developer or agent must send. Generated from the manifest; agents fetch it via <code>POST /api/contract</code>.</p>
+          <table className="grid">
+            <thead><tr><th>Path</th><th>Kind</th><th>Required</th><th>Details</th></tr></thead>
+            <tbody>
+              {Object.entries(contract.summary).map(([p, v]: [string, Json]) => (
+                <tr key={p}><td><code>{p}</code></td><td>{v.kind}</td><td>{v.required ? "yes" : "no"}</td>
+                  <td className="small">{v.row_types && <>row types: {v.row_types.join(", ")}; columns: {v.columns.join(", ")}</>}{v.series_styles?.length ? <>series styles: {v.series_styles.join(", ")}</> : null}</td></tr>
+              ))}
+            </tbody>
+          </table>
+          <details><summary>JSON Schema</summary><pre className="code">{JSON.stringify(contract.schema, null, 2)}</pre></details>
+        </section>
+      )}
+
+      {analysis && (analysis.warnings?.length > 0 || analysis.candidates?.length > 0) && (
+        <section className="card">
+          <h2>Analyzer notes</h2>
+          <Findings items={analysis.warnings} />
+          {analysis.candidates?.length > 0 && (<>
+            <h3>Possible slots not bound yet</h3>
+            <ul className="small">{analysis.candidates.map((c: Json, i: number) => <li key={i}>Slide {c.slide}, “{c.name}” ({c.kind}): {c.reason}</li>)}</ul>
+          </>)}
+        </section>
+      )}
+    </>
+  );
+}
+
+function AddRowType({ onAdd }: { onAdd: (name: string) => void }) {
+  const [name, setName] = useState("");
+  return (
+    <div className="row">
+      <input style={{ width: 180 }} placeholder="new row type, e.g. subtotal" value={name} onChange={(e) => setName(e.target.value)} />
+      <button className="link" disabled={!name.trim()} onClick={() => { onAdd(name.trim()); setName(""); }}>+ add</button>
+    </div>
+  );
+}
+
+function csv(list: string[] | undefined) { return (list ?? []).join(", "); }
+function parseCsv(s: string) { return s.split(",").map((x) => x.trim()).filter(Boolean); }
+
+function SlotEditor({ slot, update }: { slot: Json; update: (p: Json) => void }) {
+  const [id, setId] = useState(slot.id);
+  const o = slot.options ?? {};
+  const setOpt = (p: Json) => update({ options: { ...o, ...p } });
+  return (
+    <div className="form">
+      <label>Slot id (the payload key)
+        <input value={id} onChange={(e) => setId(e.target.value)} onBlur={() => id && id !== slot.id && update({ id: id.trim() })} />
+      </label>
+      <div className="row">
+        <Badge tone="info">{slot.type}</Badge>
+        <span className="muted small">shape “{slot.locator.shape_name}”</span>
+        <label className="inline"><input type="checkbox" checked={!!slot.optional} onChange={(e) => update({ optional: e.target.checked })} /> optional</label>
+      </div>
+      {(slot.type === "rich_text" || slot.type === "text") && (<>
+        <label>Kind<select value={slot.type} onChange={(e) => update({ type: e.target.value })}><option value="rich_text">rich text (Markdown-lite, links)</option><option value="text">plain text</option></select></label>
+        <label>If the text doesn't fit<select value={o.overflow} onChange={(e) => setOpt({ overflow: e.target.value })}><option value="shrink">shrink the font</option><option value="truncate">truncate with …</option><option value="none">leave it</option></select></label>
+        <label>Minimum font (pt)<input type="number" value={o.min_font_pt} onChange={(e) => setOpt({ min_font_pt: Number(e.target.value) })} /></label>
+      </>)}
+      {slot.type === "table" && (<>
+        <label>Columns (payload field per table column, left to right)<input value={csv(slot.columns)} onChange={(e) => update({ columns: parseCsv(e.target.value) })} /></label>
+        <div>
+          <span className="label">Row types → prototype row in the template (0 = header)</span>
+          <table className="grid compact">
+            <tbody>
+              {Object.entries(slot.row_types).map(([name, spec]: [string, Json]) => (
+                <tr key={name}>
+                  <td><code>{name}</code></td>
+                  <td><input type="number" min={0} value={spec.proto_row} onChange={(e) => update({ row_types: { ...slot.row_types, [name]: { proto_row: Number(e.target.value) } } })} /></td>
+                  <td><button className="link" onClick={() => { const r = { ...slot.row_types }; delete r[name]; update({ row_types: r }); }}>remove</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <AddRowType onAdd={(n) => update({ row_types: { ...slot.row_types, [n]: { proto_row: 1 } } })} />
+        </div>
+        <label>If rows don't fit<select value={o.overflow} onChange={(e) => setOpt({ overflow: e.target.value })}>
+          <option value="paginate">spill onto continuation slides</option><option value="shrink">shrink fonts, then spill</option>
+          <option value="truncate">truncate with “+ n more rows”</option><option value="error">fail the render</option><option value="none">ignore</option></select></label>
+        <div className="form-row">
+          <label>Keep with next row (never end a slide)<input value={csv(o.keep_with_next)} onChange={(e) => setOpt({ keep_with_next: parseCsv(e.target.value) })} /></label>
+          <label>Min rows on last slide<input type="number" value={o.min_rows_last_page} onChange={(e) => setOpt({ min_rows_last_page: Number(e.target.value) })} /></label>
+        </div>
+        <div className="form-row">
+          <label>Continuation slides: table top (in)<input type="number" step="0.1" placeholder="same as page 1" value={o.continuation_top_in ?? ""} onChange={(e) => setOpt({ continuation_top_in: e.target.value === "" ? null : Number(e.target.value) })} /></label>
+          <label>Lowest table edge (in)<input type="number" step="0.1" placeholder="slide height − 0.5" value={o.max_bottom_in ?? ""} onChange={(e) => setOpt({ max_bottom_in: e.target.value === "" ? null : Number(e.target.value) })} /></label>
+        </div>
+        <label>Title suffix on continuation slides<input value={o.continuation_title ?? ""} onChange={(e) => setOpt({ continuation_title: e.target.value || null })} /></label>
+        <span className="label">Style map (semantic key → formatting; colours #RRGGBB or theme names like accent2)</span>
+        <JsonEditor label="Style map" value={slot.style_map} onChange={(v) => update({ style_map: v })} rows={6} />
+        <span className="label">Rules (computed by the engine, e.g. revenue &lt; 0 → negative)</span>
+        <JsonEditor label="Rules" value={slot.rules} onChange={(v) => update({ rules: v })} rows={5} />
+        <label className="inline"><input type="checkbox" checked={!!slot.allow_inline_style} onChange={(e) => update({ allow_inline_style: e.target.checked })} /> allow raw colours in data (escape hatch)</label>
+      </>)}
+      {slot.type === "chart" && (<>
+        <p className="small">Chart kind: <b>{slot.chart_kind}</b>. Data rewrites the native chart, so “Edit Data” still works in PowerPoint.</p>
+        <span className="label">Series styles (style key → template series index to copy formatting from)</span>
+        <JsonEditor label="Series styles" value={slot.series_styles} onChange={(v) => update({ series_styles: v })} rows={4} />
+        <label>Number format<input placeholder="General" value={slot.number_format ?? ""} onChange={(e) => update({ number_format: e.target.value || null })} /></label>
+      </>)}
+      {slot.type === "image" && (
+        <label>Fit<select value={slot.fit} onChange={(e) => update({ fit: e.target.value })}><option>contain</option><option>cover</option><option>stretch</option></select></label>
+      )}
+      <label>Description (shown in the contract)<input value={slot.description ?? ""} onChange={(e) => update({ description: e.target.value })} /></label>
+    </div>
+  );
+}
+
+// ====================================================================== 2. Data
+function DataStep({ manifest, payload, setPayload, bindings, setBindings, dataWb, setDataWb, run }: Json) {
+  const [mode, setMode] = useState<"json" | "excel" | "pull">("json");
+  const [errors, setErrors] = useState<Json[] | null>(null);
+  const [log, setLog] = useState<Json[] | null>(null);
+  const [params, setParams] = useState('{"client_id": "ACME", "period": "2026-10"}');
+
+  return (
+    <section className="card">
+      <div className="card-head"><h2>Data</h2>
+        <div className="tabs">
+          {([["json", "Push · JSON"], ["excel", "Push · Excel"], ["pull", "Pull · SQL bindings"]] as const).map(([k, l]) => (
+            <button key={k} className={mode === k ? "tab on" : "tab"} onClick={() => setMode(k)}>{l}</button>
+          ))}
+        </div>
+      </div>
+
+      {mode === "json" && (<>
+        <p className="muted small">The payload agents and services send. Rich text accepts Markdown-lite (<code>**bold**</code>, <code>[link](url)</code>, emails, <code>- bullets</code>); table rows carry a <code>row_type</code>, cell values stay typed.</p>
+        <div className="row">
+          <button className="secondary" onClick={() => run("Generating sample", async () => { setPayload(await postJson("/api/sample-payload", { manifest })); setErrors(null); })}>Generate sample payload from contract</button>
+          {payload && <button className="secondary" onClick={() => download(new Blob([JSON.stringify(payload, null, 2)]), "payload.json")}>Download payload.json</button>}
+          <FilePick label="Load payload.json" accept=".json" onFile={async (f) => { try { setPayload(JSON.parse(await f.text())); } catch (e) { setErrors([{ path: f.name, message: String(e) }]); } }} />
+        </div>
+        {payload ? <JsonEditor label="Payload" value={payload} onChange={setPayload} rows={26} /> : <p className="muted">No payload yet.</p>}
+      </>)}
+
+      {mode === "excel" && (<>
+        <p className="small">For citizen developers: a workbook with a <code>fields</code> sheet (path | value), one sheet per table or chart slot, and one per repeated slide list.</p>
+        <div className="row">
+          <button className="secondary" onClick={() => run("Building workbook", async () => download(await postJsonBlob("/api/sample-payload?format=xlsx", { manifest }), `${manifest.template}-payload.xlsx`))}>Download Excel payload template</button>
+          <FilePick label="Upload filled workbook" accept=".xlsx" onFile={(f) => run("Reading workbook", async () => {
+            const r = await postForm("/api/payload/from-excel", { manifest: JSON.stringify(manifest), file: f });
+            setPayload(r.payload); setErrors(r.errors);
+          })} />
+        </div>
+      </>)}
+
+      {mode === "pull" && (<>
+        <p className="small">Pull mode: every field is a SQL query. Here the sheets of the data workbook become tables (DuckDB); in production the same queries run on Snowflake/Postgres. Use <code>:param</code> placeholders.</p>
+        <div className="row">
+          <FilePick label={dataWb ? `Data workbook: ${dataWb.name}` : "Upload data workbook (.xlsx)"} accept=".xlsx" onFile={setDataWb} />
+          <a className="button secondary" href="/api/sample/data.xlsx">Download sample data</a>
+          <label className="inline">Params <input className="mono" style={{ width: 320 }} value={params} onChange={(e) => setParams(e.target.value)} /></label>
+          <button className="link" onClick={() => setParams('{"client_id": "ACME", "period": "2026-10"}')}>ACME</button>
+          <button className="link" onClick={() => setParams('{"client_id": "GLOBEX", "period": "2026-10"}')}>GLOBEX</button>
+        </div>
+        <textarea aria-label="Bindings YAML" className="mono" rows={22} value={bindings} spellCheck={false} onChange={(e) => setBindings(e.target.value)} placeholder="fields:\n  client:\n    query: SELECT name FROM clients WHERE client_id = :client_id\n    shape: row" />
+        <div className="row">
+          <button onClick={() => run("Running bindings", async () => {
+            const r = await postForm("/api/resolve", { bindings, params, data: dataWb ?? undefined, manifest: JSON.stringify(manifest) });
+            setPayload(r.payload); setLog(r.log); setErrors(r.errors);
+          })} disabled={!bindings}>Run bindings → payload</button>
+        </div>
+        {log && <p className="small muted">{log.length} queries: {log.map((l) => `${l.field} (${l.rows} rows)`).join(", ")}</p>}
+      </>)}
+
+      {errors && (errors.length ? (
+        <div className="banner bad"><b>{errors.length} contract error(s)</b><ul>{errors.map((e, i) => <li key={i}><code>{e.path}</code>: {e.message}</li>)}</ul></div>
+      ) : <div className="banner good">Payload matches the contract.</div>)}
+      {payload && mode !== "json" && <details><summary>Resulting payload</summary><pre className="code">{JSON.stringify(payload, null, 2)}</pre></details>}
+    </section>
+  );
+}
+
+// ====================================================================== 3. Render
+function RenderStep({ template, manifest, payload, health, run }: Json) {
+  const [result, setResult] = useState<Json>(null);
+  const [preview, setPreview] = useState<Json>(null);
+  const report = result?.report;
+  const form = () => ({ template, manifest: JSON.stringify(manifest), payload: JSON.stringify(payload) });
+
+  return (
+    <>
+      <section className="card">
+        <div className="card-head"><h2>Render</h2>
+          <div className="row">
+            <button className="secondary" onClick={() => run("Validating", async () => { setResult({ report: await postForm("/api/validate", form()) }); setPreview(null); })}>Validate (dry run)</button>
+            <button onClick={() => run("Rendering", async () => {
+              const r = await postForm("/api/render", form());
+              setResult(r);
+              const out = b64ToFile(r.file_b64, r.filename, PPTX);
+              setPreview(await postForm("/api/analyze", { template: out }));
+            })}>Render deck</button>
+            {result?.file_b64 && <button className="good" onClick={() => download(b64ToFile(result.file_b64, result.filename, PPTX), result.filename)}>Download .pptx</button>}
+          </div>
+        </div>
+        {!report && <p className="muted">Validate runs the full pipeline in memory and returns the page plan without a file. Render returns the deck.</p>}
+        {report && (<>
+          <div className="stats">
+            <div><span>Status</span><b>{report.ok ? <Badge tone="good">OK</Badge> : <Badge tone="bad">errors</Badge>}</b></div>
+            <div><span>Slides</span><b>{report.slides_in} → {report.slides_out}</b></div>
+            <div><span>Findings</span><b>{report.findings.filter((f: Json) => f.level !== "info").length} to review</b></div>
+            <div><span>Payload hash</span><b className="mono small">{report.payload_sha256.slice(0, 12)}</b></div>
+          </div>
+          <h3>Slots</h3>
+          <table className="grid">
+            <thead><tr><th>Slot</th><th>Type</th><th>Status</th><th>Rows</th><th>Slides used (rows per slide)</th><th>Font scale</th></tr></thead>
+            <tbody>{report.slots.map((s: Json, i: number) => (
+              <tr key={i}><td>{s.slot}</td><td>{s.type}</td><td><Badge tone={s.status === "filled" ? "good" : s.status === "error" ? "bad" : "neutral"}>{s.status}</Badge></td>
+                <td>{s.rows ?? ""}</td><td>{s.pages ? s.pages.map((p: number[]) => p.length).join(" · ") : ""}</td><td>{s.font_scale ? `${Math.round(s.font_scale * 100)}%` : ""}</td></tr>))}</tbody>
+          </table>
+          <h3>Findings</h3>
+          <Findings items={report.findings} />
+        </>)}
+      </section>
+      {preview && (
+        <section className="card">
+          <h2>Output preview <span className="muted small">(wireframe of the rendered deck: shape positions and text)</span></h2>
+          {!health?.libreoffice && <p className="muted small">Pixel-accurate thumbnails and the LibreOffice overflow check run locally (<code>otpl render --qa</code>); this hosted API has no LibreOffice.</p>}
+          <SlideView slides={preview.slides} size={preview.slide_size} compact />
+        </section>
+      )}
+    </>
+  );
+}
+
+// ====================================================================== 4. Compare
+function CompareStep({ template, manifest, payload, sampleV2, health, run, adopt }: Json) {
+  const [cand, setCand] = useState<File | null>(null);
+  const [extra, setExtra] = useState("[]");
+  const [result, setResult] = useState<Json>(null);
+  const [ack, setAck] = useState<Record<string, boolean>>({});
+  const key = (c: Json) => `${c.kind}|${c.slot}`;
+
+  async function go(acknowledged: Json[] = []) {
+    if (!cand) return;
+    await run("Rendering both versions against the golden payloads", async () => {
+      let more: Json[] = [];
+      try { more = JSON.parse(extra || "[]"); } catch { throw new Error("Extra golden payloads must be a JSON array"); }
+      const r = await postForm(`/api/diff?visual=${health?.libreoffice ? "true" : "false"}`, {
+        base_template: template, base_manifest: JSON.stringify(manifest), cand_template: cand,
+        payloads: JSON.stringify([payload, ...more]), acknowledged: JSON.stringify(acknowledged),
+      });
+      setResult(r);
+    });
+  }
+  const tone = (v: string) => (v === "pass" ? "good" : v === "review" ? "warn" : "bad");
+
+  return (
+    <>
+      <section className="card">
+        <h2>Compare a template change against the same data</h2>
+        <p className="small">Upload the tweaked deck (the version a product manager or client edited). Its slots are matched to the current version, settings carry over, and both are rendered against the golden payloads. Layout changes gate publishing; colour/font tweaks are reported but never block.</p>
+        <div className="row">
+          <span className="small">Baseline: <b>{template.name}</b> · v{manifest.version}</span>
+          <FilePick label={cand ? `Candidate: ${cand.name}` : "Upload candidate .pptx"} accept=".pptx" onFile={(f) => { setCand(f); setResult(null); }} />
+          {sampleV2 && <button className="secondary" onClick={() => { setCand(sampleV2); setResult(null); }}>Use sample v2 (green rows, wider table, renamed chart)</button>}
+        </div>
+        <details><summary>Extra golden payloads (JSON array; the current payload is always included)</summary>
+          <textarea className="mono" rows={6} value={extra} onChange={(e) => setExtra(e.target.value)} />
+        </details>
+        <div className="row"><button disabled={!cand} onClick={() => { setAck({}); go(); }}>Run regression</button></div>
+      </section>
+
+      {result && (<>
+        <section className="card">
+          <div className="card-head">
+            <h2>Verdict: <Badge tone={tone(result.verdict)}>{result.verdict.toUpperCase()}</Badge></h2>
+            <button className="good" disabled={result.verdict === "fail"} onClick={() => adopt(cand, result.candidate_manifest)}>
+              {result.verdict === "pass" ? "Publish candidate" : "Approve & publish candidate"}
+            </button>
+          </div>
+          <ul>{result.reasons.length ? result.reasons.map((r: string, i: number) => <li key={i}>{r}</li>) : <li>No blocking changes.</li>}</ul>
+          <p className="muted small">{result.cosmetic_note}</p>
+          {result.mapping && (<>
+            <h3>Slot mapping (old → new)</h3>
+            <table className="grid"><thead><tr><th>New slot</th><th>Matched from</th><th>By</th></tr></thead>
+              <tbody>{result.mapping.matched.map((m: Json) => <tr key={m.slot}><td>{m.slot}</td><td>{m.base_slot}</td><td>{m.by}</td></tr>)}
+                {result.mapping.new.map((n: string) => <tr key={n}><td>{n}</td><td colSpan={2}><Badge tone="info">new</Badge></td></tr>)}
+                {result.mapping.missing.map((n: string) => <tr key={n}><td colSpan={2}>{n}</td><td><Badge tone="bad">missing</Badge></td></tr>)}</tbody></table>
+          </>)}
+          <h3>Contract: <Badge tone={result.contract.level === "breaking" ? "bad" : result.contract.level === "additive" ? "info" : "good"}>{result.contract.level}</Badge></h3>
+          {result.contract.changes.length > 0 && (
+            <table className="grid"><thead><tr><th>Path</th><th>Change</th><th>Level</th><th>Detail</th></tr></thead>
+              <tbody>{result.contract.changes.map((c: Json, i: number) => <tr key={i}><td><code>{c.path}</code></td><td>{c.change}</td><td>{c.level}</td><td>{c.detail}</td></tr>)}</tbody></table>
+          )}
+        </section>
+        {result.runs.map((r: Json) => (
+          <section className="card" key={r.payload}>
+            <h2>Golden payload {r.payload + 1} <span className="muted small">slides {r.base.slides} → {r.candidate.slides}</span></h2>
+            {r.validation_errors.length > 0 && <div className="banner bad">This payload no longer validates: {r.validation_errors.map((e: Json) => `${e.path}: ${e.message}`).join("; ")}</div>}
+            {r.changes.length === 0 ? <p className="muted">Identical layout.</p> : (
+              <table className="grid">
+                <thead><tr><th>Change</th><th>Slot</th><th>Before</th><th>After</th><th>Gates publishing</th></tr></thead>
+                <tbody>{r.changes.map((c: Json, i: number) => (
+                  <tr key={i}><td>{c.kind}</td><td>{c.slot ?? ""}</td><td className="small">{JSON.stringify(c.before)}</td><td className="small">{JSON.stringify(c.after)}</td>
+                    <td>{c.gate ? (c.acknowledged ? <Badge tone="good">acknowledged</Badge> :
+                      <label className="inline"><input type="checkbox" checked={!!ack[key(c)]} onChange={(e) => setAck({ ...ack, [key(c)]: e.target.checked })} /> expected</label>) : <span className="muted">no</span>}</td></tr>))}</tbody>
+              </table>
+            )}
+            {r.visual?.available && r.visual.slides.filter((s: Json) => s.image_png_b64).map((s: Json) => (
+              <figure key={s.slide} className="visual"><figcaption>Slide {s.slide}: {s.changed_pct}% of pixels changed (baseline · candidate · changes in red)</figcaption><img alt={`Visual diff slide ${s.slide}`} src={`data:image/png;base64,${s.image_png_b64}`} /></figure>
+            ))}
+            {r.visual && !r.visual.available && <p className="muted small">Visual diff: {r.visual.reason}</p>}
+            {!r.visual && <p className="muted small">Visual (pixel) diff runs where LibreOffice is installed: <code>otpl diff …</code> locally or in CI.</p>}
+          </section>
+        ))}
+        {Object.values(ack).some(Boolean) && (
+          <div className="row"><button onClick={() => go(Object.entries(ack).filter(([, v]) => v).map(([k]) => { const [kind, slot] = k.split("|"); return { kind, slot: slot === "null" ? null : slot }; }))}>Re-run with acknowledged changes</button></div>
+        )}
+      </>)}
+    </>
+  );
+}
