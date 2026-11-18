@@ -1,6 +1,6 @@
 # msofficereport-prototype
 
-Read docs/PLAN.md for the architecture and README.md for the current status before changing anything.
+Read docs/HANDOFF.md (decisions, state, gotchas, next steps), docs/PLAN.md (architecture) and README.md before changing anything.
 
 ## Rules
 - `otpl.engine.render()` stays pure: (template bytes, manifest, payload) -> (bytes, report). No I/O, network or DB inside it.
