@@ -1,0 +1,118 @@
+"""Optional render QA with LibreOffice: convert to PDF, look for content past the slide edge, make thumbnails.
+
+LibreOffice is not available on Vercel functions; everything here degrades to {"available": False}.
+"""
+from __future__ import annotations
+
+import base64
+import io
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+
+def soffice() -> str | None:
+    return shutil.which("soffice") or shutil.which("libreoffice")
+
+
+def to_pdf(pptx: bytes, timeout: int = 120) -> bytes | None:
+    exe = soffice()
+    if not exe:
+        return None
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / "deck.pptx"
+        src.write_bytes(pptx)
+        profile = Path(d) / "profile"
+        subprocess.run([exe, f"-env:UserInstallation=file://{profile}", "--headless", "--convert-to", "pdf", "--outdir", d, str(src)],
+                       check=True, capture_output=True, timeout=timeout)
+        return (Path(d) / "deck.pdf").read_bytes()
+
+
+def thumbnails(pdf: bytes, dpi: int = 50) -> list[bytes]:
+    try:
+        import pypdfium2 as pdfium
+    except ImportError:
+        pdfium = None
+    out = []
+    if pdfium is not None:
+        doc = pdfium.PdfDocument(pdf)
+        for page in doc:
+            img = page.render(scale=dpi / 72).to_pil()
+            buf = io.BytesIO()
+            img.save(buf, "PNG")
+            out.append(buf.getvalue())
+        return out
+    if shutil.which("pdftoppm"):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "x.pdf").write_bytes(pdf)
+            subprocess.run(["pdftoppm", "-r", str(dpi), "-png", str(Path(d) / "x.pdf"), str(Path(d) / "p")], check=True)
+            for f in sorted(Path(d).glob("p-*.png"), key=lambda p: int(p.stem.split("-")[-1])):
+                out.append(f.read_bytes())
+    return out
+
+
+def qa_check(pptx: bytes, report=None, with_thumbs: bool = False) -> dict:
+    if not soffice():
+        return {"available": False, "reason": "LibreOffice (soffice) not installed here; run QA locally or in CI"}
+    pdf = to_pdf(pptx)
+    import pdfplumber
+
+    overflow = []
+    with pdfplumber.open(io.BytesIO(pdf)) as doc:
+        pages = len(doc.pages)
+        for i, pg in enumerate(doc.pages):
+            bottom = max([c["bottom"] for c in pg.chars] + [r["bottom"] for r in pg.rects] + [0])
+            right = max([c["x1"] for c in pg.chars] + [0])
+            if bottom > pg.height + 1 or right > pg.width + 1:
+                overflow.append({"slide": i + 1, "bottom_pt": round(bottom, 1), "page_height_pt": round(pg.height, 1)})
+    res = {"available": True, "pages": pages, "overflow": overflow}
+    if report is not None:
+        for o in overflow:
+            report.add("warning", "qa_overflow", f"rendered content runs past the slide edge (bottom {o['bottom_pt']}pt > {o['page_height_pt']}pt)", slide=o["slide"])
+    if with_thumbs:
+        res["thumbnails"] = [base64.b64encode(t).decode() for t in thumbnails(pdf)]
+    return res
+
+
+def structural_check(pptx: bytes) -> list[str]:
+    """Cheap checks for the usual causes of PowerPoint's 'repair' prompt. Returns a list of problems."""
+    import posixpath
+    import zipfile
+
+    from lxml import etree
+
+    problems: list[str] = []
+    z = zipfile.ZipFile(io.BytesIO(pptx))
+    names = z.namelist()
+    if len(names) != len(set(names)):
+        problems.append("duplicate part names in the package")
+    present = set(names)
+    ct = etree.fromstring(z.read("[Content_Types].xml"))
+    ns_ct = "{http://schemas.openxmlformats.org/package/2006/content-types}"
+    defaults = {d.get("Extension").lower() for d in ct.iter(f"{ns_ct}Default")}
+    overrides = {o.get("PartName").lstrip("/") for o in ct.iter(f"{ns_ct}Override")}
+    for n in names:
+        if n.endswith("/") or n == "[Content_Types].xml":
+            continue
+        if n not in overrides and n.rsplit(".", 1)[-1].lower() not in defaults:
+            problems.append(f"no content type for {n}")
+    for n in names:
+        if not n.endswith(".rels"):
+            continue
+        base = posixpath.dirname(posixpath.dirname(n))
+        for rel in etree.fromstring(z.read(n)):
+            if rel.get("TargetMode") == "External":
+                continue
+            target = rel.get("Target")
+            path = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join(base, target))
+            if path not in present:
+                problems.append(f"{n}: relationship {rel.get('Id')} points at missing part {path}")
+    for n in names:
+        if n.startswith("ppt/slides/slide") and n.endswith(".xml"):
+            root = etree.fromstring(z.read(n))
+            ids = [e.get("id") for e in root.iter("{http://schemas.openxmlformats.org/presentationml/2006/main}cNvPr")]
+            dupes = {i for i in ids if ids.count(i) > 1}
+            if dupes:
+                problems.append(f"{n}: duplicate shape ids {sorted(dupes)}")
+    return problems

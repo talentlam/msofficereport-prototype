@@ -307,12 +307,27 @@ def fill_rich_text(text_frame, paras: list[Para], style_lookup=None) -> None:
         if proto_pPr is not None:
             pPr = copy.deepcopy(proto_pPr)
             p_el.append(pPr)
-        if para.level:
+        if para.level or para.bullet:
             pPr = p_el.find(qn("a:pPr"))
             if pPr is None:
                 pPr = p_el.makeelement(qn("a:pPr"), {})
                 p_el.insert(0, pPr)
-            pPr.set("lvl", str(para.level))
+            if para.level:
+                pPr.set("lvl", str(para.level))
+            if para.bullet and pPr.find(qn("a:buChar")) is None and pPr.find(qn("a:buAutoNum")) is None:
+                indent = 228600
+                pPr.set("marL", str(indent * (para.level + 1)))
+                pPr.set("indent", str(-indent))
+                for tag in ("a:buNone",):
+                    for el in pPr.findall(qn(tag)):
+                        pPr.remove(el)
+                bu = pPr.makeelement(qn("a:buChar"), {"char": "•"})
+                # buChar must come after lnSpc/spcBef/spcAft/buClr/buSzX/buFont and before tabLst/defRPr/extLst
+                tail = next((ch for ch in pPr if ch.tag in (qn("a:tabLst"), qn("a:defRPr"), qn("a:extLst"))), None)
+                if tail is not None:
+                    tail.addprevious(bu)
+                else:
+                    pPr.append(bu)
         for run in para.runs:
             r_el = p_el.makeelement(qn("a:r"), {})
             if proto_rPr is not None:

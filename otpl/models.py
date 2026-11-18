@@ -115,6 +115,7 @@ class Manifest(_Model):
     locale: str = "en-US"
     tokens: list[str] = Field(default_factory=list, description="Inline token paths found in the template (derived)")
     optional_tokens: list[str] = Field(default_factory=list)
+    token_formats: dict[str, str] = Field(default_factory=dict, description="token path -> first formatter used (type hint for samples)")
     slides: list[SlideSpec] = Field(default_factory=list)
     slots: list[Slot] = Field(default_factory=list)
     style_map: dict[str, StyleSpec] = Field(default_factory=dict, description="Global style keys, merged under each table's style_map")

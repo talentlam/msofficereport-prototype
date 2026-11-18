@@ -66,12 +66,15 @@ def analyze_table(gframe, slot_id: str, locator: Locator) -> tuple[TableSlot, li
     for k, tc in enumerate(trs[0].findall(qn("a:tc"))):
         name = slugify(_cell_text(tc)) if header_rows and _cell_text(tc).strip() else f"col{k + 1}"
         columns.append(name)
-    # dot tokens override column names
+    # dot tokens override column names and hint at types
+    column_formats: dict[str, str] = {}
     for tr in trs[header_rows:]:
         for k, tc in enumerate(tr.findall(qn("a:tc"))):
-            for path, _ in T.find_tokens(_cell_text(tc)):
+            for path, filters in T.find_tokens(_cell_text(tc)):
                 if path.startswith(".") and k < len(columns):
                     columns[k] = path[1:]
+                    if filters.strip("| ") and path[1:] not in column_formats:
+                        column_formats[path[1:]] = filters.strip("| ")
     seen = Counter()
     columns = [c if not seen.update([c]) and seen[c] == 1 else f"{c}_{seen[c]}" for c in columns]
     data_rows = trs[header_rows:]
@@ -89,7 +92,7 @@ def analyze_table(gframe, slot_id: str, locator: Locator) -> tuple[TableSlot, li
             if any("total" in _cell_text(trs[i].findall(qn("a:tc"))[0]).lower() for i in idxs):
                 total_sig = sig
         rest = [s for s in sig_rows if s != total_sig]
-        detail_sig = max(rest, key=lambda s: (len(sig_rows[s]), list(sig_rows).index(s))) if rest else None
+        detail_sig = max(rest, key=lambda s: (len(sig_rows[s]), (s[0] is None) + (s[1] not in ("1", "true")), -list(sig_rows).index(s))) if rest else None
         g = 0
         for sig, idxs in sig_rows.items():
             if sig == total_sig:
@@ -115,6 +118,7 @@ def analyze_table(gframe, slot_id: str, locator: Locator) -> tuple[TableSlot, li
     order = ["group0", "group1", "group2", "detail", "total"]
     ordered = OrderedDict(sorted(row_types.items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else 99))
     slot = TableSlot(id=slot_id, locator=locator, columns=columns, header_rows=header_rows, row_types=dict(ordered),
+                     column_formats=column_formats,
                      style_map={"negative": {"font_color": "#C00000"}, "highlight": {"fill": "#FFF2CC", "bold": True}})
     return slot, notes
 
@@ -133,6 +137,7 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
     resolver = FontResolver(prs)
     slides_out, slots, warnings, candidates = [], [], [], []
     tokens: dict[str, bool] = {}
+    token_formats: dict[str, str] = {}
     used_ids: set[str] = set()
     name_counts = Counter()
     split_tokens = 0
@@ -179,6 +184,9 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
                         if path.startswith((".", "@")):
                             continue
                         tokens[path] = tokens.get(path, False) or T.token_has_default(filters)
+                        first = next((n for n, _ in T.parse_filters(filters) if n != "default"), None)
+                        if first and path not in token_formats:
+                            token_formats[path] = first
                         for fname, _ in T.parse_filters(filters):
                             if fname not in T.KNOWN_FILTERS:
                                 warnings.append({"level": "error", "code": "unknown_formatter", "message": f"slide {idx + 1}, '{sh.name}': unknown formatter '{fname}' in {m.group(0)}"})
@@ -246,10 +254,16 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
         warnings.append({"level": "info", "code": "split_tokens", "message": f"{split_tokens} token(s) are split across text runs by PowerPoint; the engine handles this"})
 
     manifest = Manifest(template=template_name, tokens=sorted(tokens), optional_tokens=sorted(p for p, d in tokens.items() if d),
+                        token_formats=token_formats,
                         slides=[SlideSpec(slide_id=s["slide_id"]) for s in slides_out], slots=slots)
     mapping = None
     if base is not None:
-        manifest, mapping = carry_over(base, manifest, slides_out)
+        table_rows = {}
+        for slide in prs.slides:
+            for sh in iter_shapes(slide.shapes):
+                if getattr(sh, "has_table", False) and sh.has_table:
+                    table_rows[(slide.slide_id, sh.shape_id)] = len(sh.table._tbl.tr_lst)
+        manifest, mapping = carry_over(base, manifest, slides_out, table_rows)
     return {
         "manifest": manifest.model_dump(mode="json"),
         "slides": slides_out,
@@ -260,7 +274,7 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
     }
 
 
-def carry_over(base: Manifest, cand: Manifest, cand_slides: list[dict]) -> tuple[Manifest, dict]:
+def carry_over(base: Manifest, cand: Manifest, cand_slides: list[dict], table_rows: dict | None = None) -> tuple[Manifest, dict]:
     """Carry slot configuration from a previous version onto a re-uploaded template.
 
     Match order: same slot id -> same shape id and type on the slide at the same position -> only slot of that type on that slide.
@@ -292,9 +306,10 @@ def carry_over(base: Manifest, cand: Manifest, cand_slides: list[dict]) -> tuple
             merged.locator = cs.locator
             merged.id = cs.id
             if isinstance(merged, TableSlot) and isinstance(cs, TableSlot):
-                n_rows = max(spec.proto_row for spec in cs.row_types.values()) + 1
-                if any(spec.proto_row >= n_rows for spec in merged.row_types.values()) or set(merged.row_types) - set(cs.row_types):
-                    merged.row_types = cs.row_types
+                n_rows = (table_rows or {}).get((cs.locator.slide_id, cs.locator.shape_id),
+                                                max(spec.proto_row for spec in cs.row_types.values()) + 1)
+                if any(spec.proto_row >= n_rows for spec in merged.row_types.values()):
+                    merged.row_types = cs.row_types  # prototype rows were removed: fall back to detection
                 if len(cs.columns) != len(merged.columns):
                     merged.columns = cs.columns
             out_slots.append(merged)

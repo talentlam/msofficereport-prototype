@@ -84,6 +84,7 @@ def contract_schema(m: Manifest) -> dict:
     root: dict[str, Any] = {"$schema": "https://json-schema.org/draft/2020-12/schema", "title": f"{m.template} v{m.version} payload",
                             "type": "object", "properties": {}, "required": []}
     repeats = repeat_slide_ids(m)
+    conditional = {s.slide_id for s in m.slides if s.include_if}
     items: dict[str, dict] = {r: {"type": "object", "properties": {}, "required": []} for r in set(repeats.values())}
     for path in m.tokens:
         if path.startswith("item."):
@@ -102,7 +103,7 @@ def contract_schema(m: Manifest) -> dict:
                 it["required"].append(slot.id)
         else:
             root["properties"][slot.id] = sch
-            if not slot.optional:
+            if not slot.optional and slot.locator.slide_id not in conditional:
                 root["required"].append(slot.id)
     for path, it in items.items():
         _put(root, path, {"type": "array", "items": it}, True)
@@ -122,13 +123,18 @@ def validate_payload(m: Manifest, payload: Any) -> list[dict]:
 
 
 # ------------------------------------------------------------------ sample payloads
-def _sample_scalar(path: str) -> Any:
+def _sample_scalar(path: str, fmt: str | None = None) -> Any:
+    fmt = (fmt or "").split("|")[0].split(":")[0].strip()
     last = path.split(".")[-1].lower()
-    if any(k in last for k in ("date", "period_end", "as_of")):
+    if fmt == "date" or any(k in last for k in ("date", "period_end", "as_of")):
         return "2026-10-31"
-    if any(k in last for k in ("revenue", "amount", "total", "value", "count", "units", "pct", "rate", "delta")):
-        return 0.12 if any(k in last for k in ("pct", "rate", "delta")) else 1234
-    return f"<{path}>"
+    if fmt in ("pct", "signed_pct"):
+        return 0.12
+    if fmt in ("currency", "number") or any(k in last for k in ("revenue", "amount", "total", "count", "units", "users")):
+        return 1234
+    if any(k in last for k in ("pct", "rate", "delta", "mom")):
+        return 0.12
+    return f"Sample {last.replace('_', ' ')}"
 
 
 def _sample_slot(slot) -> Any:
@@ -137,7 +143,11 @@ def _sample_slot(slot) -> Any:
     if isinstance(slot, TableSlot):
         rows = []
         for rt in slot.row_types:
-            rows.append({"row_type": rt, "cells": {c: (f"{rt} {c}" if k == 0 else 100 + k) for k, c in enumerate(slot.columns)}})
+            cells = {}
+            for k, c in enumerate(slot.columns):
+                fmt = slot.column_formats.get(c)
+                cells[c] = _sample_scalar(c, fmt) if fmt else (f"{rt} {c}" if k == 0 else f"Sample {c}")
+            rows.append({"row_type": rt, "cells": cells})
         return {"rows": rows}
     if isinstance(slot, ChartSlot):
         if slot.chart_kind == "xy":
@@ -162,7 +172,7 @@ def sample_payload(m: Manifest) -> dict:
     repeats = repeat_slide_ids(m)
     for path in m.tokens:
         if not path.startswith("item."):
-            put(out, path, _sample_scalar(path))
+            put(out, path, _sample_scalar(path, m.token_formats.get(path)))
     for slot in m.slots:
         if slot.locator.slide_id not in repeats:
             out[slot.id] = _sample_slot(slot)
@@ -170,7 +180,7 @@ def sample_payload(m: Manifest) -> dict:
         item = {}
         for path in m.tokens:
             if path.startswith("item."):
-                put(item, path[5:], _sample_scalar(path[5:]))
+                put(item, path[5:], _sample_scalar(path[5:], m.token_formats.get(path)))
         for slot in m.slots:
             if slot.locator.slide_id == sid:
                 item[slot.id] = _sample_slot(slot)
@@ -181,12 +191,13 @@ def sample_payload(m: Manifest) -> dict:
 # ------------------------------------------------------------------ contract diff
 def contract_summary(m: Manifest) -> dict[str, dict]:
     repeats = repeat_slide_ids(m)
+    conditional = {s.slide_id for s in m.slides if s.include_if}
     out: dict[str, dict] = {}
     for path in m.tokens:
         out[path] = {"kind": "scalar", "required": path not in m.optional_tokens}
     for s in m.slots:
         key = f"{repeats[s.locator.slide_id]}[].{s.id}" if s.locator.slide_id in repeats else s.id
-        info: dict[str, Any] = {"kind": s.type, "required": not s.optional}
+        info: dict[str, Any] = {"kind": s.type, "required": not s.optional and s.locator.slide_id not in conditional}
         if isinstance(s, TableSlot):
             info["row_types"] = sorted(s.row_types)
             info["columns"] = list(s.columns)

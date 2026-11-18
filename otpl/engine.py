@@ -125,6 +125,10 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
     prs.save(out)
     data = out.getvalue()
     report.slides_out = len(prs.slides)
+    from .qa import structural_check
+
+    for problem in structural_check(data):
+        report.add("error", "package_structure", problem)
     if qa:
         from .qa import qa_check
 

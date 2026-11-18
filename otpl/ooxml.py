@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 
 from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+from pptx.opc.packuri import PackURI
 from pptx.oxml.ns import qn
 from pptx.parts.chart import ChartPart
 
@@ -62,6 +63,7 @@ def _copy_chart_part(prs, src_part):
 def clone_slide(prs, src, insert_at: int | None = None):
     """Duplicate `src` (same layout), returning the new slide placed at insert_at (default: right after src)."""
     dst = prs.slides.add_slide(src.slide_layout)
+    _ensure_unique_partname(prs, dst)
     for shp in list(dst.shapes):
         remove_shape(shp)
     rid_map: dict[str, str] = {}
@@ -90,6 +92,17 @@ def clone_slide(prs, src, insert_at: int | None = None):
                 el.set(k, rid_map[v])
     move_slide(prs, dst, (slide_index(prs, src) + 1) if insert_at is None else insert_at)
     return dst
+
+
+def _ensure_unique_partname(prs, new_slide) -> None:
+    """python-pptx names a new slide slide{N+1}.xml from the slide *count*, which collides after a delete."""
+    taken = {str(p.partname) for p in prs.part.package.iter_parts() if p is not new_slide.part}
+    if str(new_slide.part.partname) not in taken:
+        return
+    n = 1
+    while f"/ppt/slides/slide{n}.xml" in taken:
+        n += 1
+    new_slide.part.partname = PackURI(f"/ppt/slides/slide{n}.xml")
 
 
 def move_slide(prs, slide, new_index: int) -> None:

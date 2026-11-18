@@ -147,14 +147,20 @@ def _write_cell_text(tc, value_text: str) -> None:
             p.append(r)
 
 
-def _replace_dot_tokens(tc, row_cells: dict, locale: str) -> None:
+def _replace_dot_tokens(tc, row_cells: dict, locale: str, errors: list) -> None:
     for p in tc.iter(qn("a:p")):
         from pptx.text.text import _Paragraph
 
         para = _Paragraph(p, None)
-        T.replace_tokens_in_paragraph(
-            para, lambda path, f: T.apply_filters(T.lookup(row_cells, path, None), T.parse_filters(f), locale), dot=True
-        )
+        def resolve(path, f):
+            v = T.lookup(row_cells, path, None)
+            try:
+                return T.apply_filters(v, T.parse_filters(f), locale)
+            except (ValueError, TypeError) as exc:
+                errors.append(f"{path}: {exc}")
+                return "" if v is None else str(v)
+
+        T.replace_tokens_in_paragraph(para, resolve, dot=True)
         for r in p.findall(qn("a:r")):
             t = r.find(qn("a:t"))
             if t is not None and t.text and ROW_MARKER.search(t.text):
@@ -200,14 +206,18 @@ def fill_table(gframe, slot: TableSlot, value: Any, global_styles: dict[str, Sty
                 continue
             field, filters, tokens = bindings[rt][c]
             if tokens:
-                _replace_dot_tokens(tc, cells, locale)
-            else:
-                v = cells.get(field) if field else None
+                errs: list[str] = []
+                _replace_dot_tokens(tc, cells, locale, errs)
+                for e in errs:
+                    report.add("warning", "format_error", f"row {i}: {e}", slot.id)
+            elif field and field in cells:
+                v = cells.get(field)
                 try:
                     _write_cell_text(tc, T.apply_filters(v, T.parse_filters(filters), locale) if v is not None else "")
                 except (ValueError, TypeError) as exc:
                     report.add("warning", "format_error", f"row {i} column {field}: {exc}", slot.id)
                     _write_cell_text(tc, str(v))
+            # else: no data for this column -> keep the prototype's static text (e.g. a 'Total' label)
         # styles, in precedence order
         ncols = len(tr.findall(qn("a:tc")))
         col_index = {name: k for k, name in enumerate(slot.columns)}
