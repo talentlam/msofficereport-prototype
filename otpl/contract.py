@@ -1,0 +1,257 @@
+"""Data contract: JSON Schema derived from the manifest, payload validation, sample payloads and contract diffs."""
+from __future__ import annotations
+
+from typing import Any
+
+from jsonschema import Draft202012Validator
+
+from .models import ChartSlot, ImageSlot, Manifest, TableSlot, TextSlot
+
+SCALAR = {"type": ["string", "number", "integer", "boolean", "null"]}
+RUN = {
+    "type": "object", "required": ["text"], "additionalProperties": False,
+    "properties": {"text": {"type": "string"}, "bold": {"type": "boolean"}, "italic": {"type": "boolean"},
+                   "underline": {"type": "boolean"}, "link": {"type": "string"}, "style": {"type": "string"}},
+}
+RICH_TEXT = {"anyOf": [{"type": ["string", "number"]}, {"type": "array", "items": RUN},
+                       {"type": "object", "required": ["paragraphs"], "properties": {"paragraphs": {"type": "array"}}}]}
+
+
+def repeat_slide_ids(m: Manifest) -> dict[int, str]:
+    return {s.slide_id: s.repeat for s in m.slides if s.repeat}
+
+
+def _slot_schema(slot, m: Manifest) -> dict:
+    if isinstance(slot, TextSlot):
+        return {"type": ["string", "number"]} if slot.type == "text" else RICH_TEXT
+    if isinstance(slot, TableSlot):
+        style_keys = sorted({*slot.style_map, *m.style_map})
+        cell_props = {c: SCALAR for c in slot.columns}
+        return {
+            "type": "object", "required": ["rows"], "additionalProperties": False,
+            "properties": {"rows": {"type": "array", "items": {
+                "type": "object", "required": ["cells"], "additionalProperties": False,
+                "properties": {
+                    "row_type": {"enum": list(slot.row_types)},
+                    "cells": {"type": "object", "properties": cell_props, "additionalProperties": False},
+                    "style": {"anyOf": [{"enum": style_keys}, {"type": "object", "additionalProperties": {"enum": style_keys}}]} if style_keys else {"type": ["string", "object"]},
+                    "raw_style": {"type": "object"},
+                }}}},
+        }
+    if isinstance(slot, ChartSlot):
+        if slot.chart_kind == "xy":
+            ser = {"type": "object", "required": ["name", "points"], "properties": {
+                "name": {"type": "string"}, "points": {"type": "array", "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}},
+                "style": {"enum": list(slot.series_styles)} if slot.series_styles else {"type": "string"}}}
+            return {"type": "object", "required": ["series"], "properties": {"series": {"type": "array", "items": ser}}}
+        ser = {"type": "object", "required": ["name", "values"], "additionalProperties": False, "properties": {
+            "name": {"type": "string"}, "values": {"type": "array", "items": {"type": ["number", "null"]}},
+            "style": {"enum": list(slot.series_styles)} if slot.series_styles else {"type": "string"}}}
+        return {"type": "object", "required": ["categories", "series"], "additionalProperties": False, "properties": {
+            "categories": {"type": "array", "items": {"type": ["string", "number"]}},
+            "series": {"type": "array", "minItems": 1, "items": ser},
+            "number_format": {"type": "string"},
+            "highlight": {"type": "array", "items": {"type": "object", "required": ["category"], "properties": {
+                "category": {"type": ["string", "number"]}, "style": {"type": "string"}, "series": {"type": "integer"}}}},
+        }}
+    if isinstance(slot, ImageSlot):
+        return {"anyOf": [{"type": "string"}, {"type": "object", "properties": {
+            "data_uri": {"type": "string"}, "base64": {"type": "string"}, "fit": {"enum": ["contain", "cover", "stretch"]}}}]}
+    return {}
+
+
+def _put(tree: dict, path: str, schema: dict, required: bool) -> None:
+    parts = [p for p in path.replace("]", "").replace("[", ".").split(".") if p]
+    node = tree
+    for k, part in enumerate(parts):
+        last = k == len(parts) - 1
+        if part.isdigit():  # list index: treat parent as array of objects
+            continue
+        node.setdefault("type", "object")
+        props = node.setdefault("properties", {})
+        if last:
+            props[part] = schema
+        else:
+            props.setdefault(part, {"type": "object"})
+        if required:
+            req = node.setdefault("required", [])
+            if part not in req:
+                req.append(part)
+        node = props[part]
+
+
+def contract_schema(m: Manifest) -> dict:
+    root: dict[str, Any] = {"$schema": "https://json-schema.org/draft/2020-12/schema", "title": f"{m.template} v{m.version} payload",
+                            "type": "object", "properties": {}, "required": []}
+    repeats = repeat_slide_ids(m)
+    items: dict[str, dict] = {r: {"type": "object", "properties": {}, "required": []} for r in set(repeats.values())}
+    for path in m.tokens:
+        if path.startswith("item."):
+            for it in items.values():
+                _put(it, path[5:], SCALAR, path not in m.optional_tokens)
+        else:
+            _put(root, path, SCALAR, path not in m.optional_tokens)
+    for slot in m.slots:
+        sch = _slot_schema(slot, m)
+        if slot.description:
+            sch = {**sch, "description": slot.description}
+        if slot.locator.slide_id in repeats:
+            it = items[repeats[slot.locator.slide_id]]
+            it["properties"][slot.id] = sch
+            if not slot.optional:
+                it["required"].append(slot.id)
+        else:
+            root["properties"][slot.id] = sch
+            if not slot.optional:
+                root["required"].append(slot.id)
+    for path, it in items.items():
+        _put(root, path, {"type": "array", "items": it}, True)
+    for s in m.slides:
+        if s.include_if and s.include_if.split(".")[0] not in root["properties"]:
+            _put(root, s.include_if, {"description": "slide is included when this is truthy / non-empty"}, False)
+    return root
+
+
+def validate_payload(m: Manifest, payload: Any) -> list[dict]:
+    v = Draft202012Validator(contract_schema(m))
+    out = []
+    for e in sorted(v.iter_errors(payload), key=lambda e: list(e.absolute_path)):
+        path = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in e.absolute_path).lstrip(".") or "(root)"
+        out.append({"path": path, "message": e.message})
+    return out
+
+
+# ------------------------------------------------------------------ sample payloads
+def _sample_scalar(path: str) -> Any:
+    last = path.split(".")[-1].lower()
+    if any(k in last for k in ("date", "period_end", "as_of")):
+        return "2026-10-31"
+    if any(k in last for k in ("revenue", "amount", "total", "value", "count", "units", "pct", "rate", "delta")):
+        return 0.12 if any(k in last for k in ("pct", "rate", "delta")) else 1234
+    return f"<{path}>"
+
+
+def _sample_slot(slot) -> Any:
+    if isinstance(slot, TextSlot):
+        return "Revenue grew **12%** month over month. Questions: ops@example.com" if slot.type == "rich_text" else "Sample text"
+    if isinstance(slot, TableSlot):
+        rows = []
+        for rt in slot.row_types:
+            rows.append({"row_type": rt, "cells": {c: (f"{rt} {c}" if k == 0 else 100 + k) for k, c in enumerate(slot.columns)}})
+        return {"rows": rows}
+    if isinstance(slot, ChartSlot):
+        if slot.chart_kind == "xy":
+            return {"series": [{"name": "Series 1", "points": [[1, 2], [2, 3], [3, 5]]}]}
+        names = list(slot.series_styles) or ["series_1"]
+        return {"categories": ["Aug", "Sep", "Oct"], "series": [{"name": n.replace("_", " ").title(), "values": [10 + k, 12 + k, 13 + k], **({"style": n} if slot.series_styles else {})} for k, n in enumerate(names)]}
+    if isinstance(slot, ImageSlot):
+        # 1x1 transparent PNG
+        return {"data_uri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "fit": "contain"}
+    return None
+
+
+def sample_payload(m: Manifest) -> dict:
+    out: dict[str, Any] = {}
+
+    def put(d, path, val):
+        parts = path.split(".")
+        for p in parts[:-1]:
+            d = d.setdefault(p, {})
+        d[parts[-1]] = val
+
+    repeats = repeat_slide_ids(m)
+    for path in m.tokens:
+        if not path.startswith("item."):
+            put(out, path, _sample_scalar(path))
+    for slot in m.slots:
+        if slot.locator.slide_id not in repeats:
+            out[slot.id] = _sample_slot(slot)
+    for sid, rpath in repeats.items():
+        item = {}
+        for path in m.tokens:
+            if path.startswith("item."):
+                put(item, path[5:], _sample_scalar(path[5:]))
+        for slot in m.slots:
+            if slot.locator.slide_id == sid:
+                item[slot.id] = _sample_slot(slot)
+        put(out, rpath, [item, item])
+    return out
+
+
+# ------------------------------------------------------------------ contract diff
+def contract_summary(m: Manifest) -> dict[str, dict]:
+    repeats = repeat_slide_ids(m)
+    out: dict[str, dict] = {}
+    for path in m.tokens:
+        out[path] = {"kind": "scalar", "required": path not in m.optional_tokens}
+    for s in m.slots:
+        key = f"{repeats[s.locator.slide_id]}[].{s.id}" if s.locator.slide_id in repeats else s.id
+        info: dict[str, Any] = {"kind": s.type, "required": not s.optional}
+        if isinstance(s, TableSlot):
+            info["row_types"] = sorted(s.row_types)
+            info["columns"] = list(s.columns)
+            info["style_keys"] = sorted({*s.style_map, *m.style_map})
+        if isinstance(s, ChartSlot):
+            info["chart_kind"] = s.chart_kind
+            info["series_styles"] = sorted(s.series_styles)
+        out[key] = info
+    for path in set(repeats.values()):
+        out[f"{path}[]"] = {"kind": "list", "required": True}
+    return out
+
+
+def diff_contracts(base: Manifest, cand: Manifest, renames: dict[str, str] | None = None) -> dict:
+    """Classify a template change: none / cosmetic-compatible ('none'), additive, or breaking."""
+    renames = renames or {}
+    a, b = contract_summary(base), contract_summary(cand)
+    changes = []
+
+    def add(path, change, level, detail=""):
+        changes.append({"path": path, "change": change, "level": level, "detail": detail})
+
+    for path, info in a.items():
+        new_path = renames.get(path, path)
+        if new_path not in b:
+            add(path, "removed", "breaking", f"{info['kind']} no longer in the template")
+            continue
+        if new_path != path:
+            add(path, "renamed", "breaking", f"renamed to '{new_path}'; migrate payloads/bindings with the rename map")
+        nb = b[new_path]
+        if nb["kind"] != info["kind"]:
+            add(new_path, "type_changed", "breaking", f"{info['kind']} -> {nb['kind']}")
+            continue
+        if nb["required"] and not info["required"]:
+            add(new_path, "now_required", "breaking")
+        if info["kind"] == "table":
+            gone = set(info["row_types"]) - set(nb["row_types"])
+            added = set(nb["row_types"]) - set(info["row_types"])
+            if gone:
+                add(new_path, "row_types_removed", "breaking", ", ".join(sorted(gone)))
+            if added:
+                add(new_path, "row_types_added", "additive", ", ".join(sorted(added)))
+            cg = [c for c in info["columns"] if c not in nb["columns"]]
+            ca = [c for c in nb["columns"] if c not in info["columns"]]
+            if cg:
+                add(new_path, "columns_removed", "breaking", ", ".join(cg))
+            if ca:
+                add(new_path, "columns_added", "additive", ", ".join(ca))
+            sk = set(info["style_keys"]) - set(nb["style_keys"])
+            if sk:
+                add(new_path, "style_keys_removed", "breaking", ", ".join(sorted(sk)))
+        if info["kind"] == "chart" and set(info["series_styles"]) - set(nb["series_styles"]):
+            add(new_path, "series_styles_removed", "breaking", ", ".join(sorted(set(info["series_styles"]) - set(nb["series_styles"]))))
+    inverse = {v: k for k, v in renames.items()}
+    for path, info in b.items():
+        if path not in a and path not in inverse:
+            add(path, "added", "breaking" if info["required"] else "additive",
+                "new required field: existing payloads will fail" if info["required"] else "new optional field")
+    level = "breaking" if any(c["level"] == "breaking" for c in changes) else "additive" if changes else "none"
+    return {"level": level, "changes": changes}
+
+
+def migrate_payload(payload: dict, renames: dict[str, str]) -> dict:
+    out = dict(payload)
+    for old, new in renames.items():
+        if old in out and new not in out:
+            out[new] = out.pop(old)
+    return out

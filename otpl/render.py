@@ -1,0 +1,417 @@
+"""Per-slot fillers for PPTX: rich text, tables (prototype rows + style keys + rules), charts, images."""
+from __future__ import annotations
+
+import base64
+import copy
+import io
+import re
+from typing import Any
+
+from pptx.chart.data import CategoryChartData, XyChartData
+from pptx.enum.chart import XL_CHART_TYPE
+from pptx.oxml.ns import qn
+from pptx.table import _Cell
+
+from . import text as T
+from .fonts import FontResolver, text_frame_height_pt
+from .models import EMU_PER_PT, ChartSlot, ImageSlot, RenderReport, SlotReport, StyleSpec, TableSlot, TextSlot
+from .styles import apply_cell_style, apply_font, eval_rule, parse_rule, raw_style, set_color
+
+DOT_TOKEN = re.compile(r"\{\{\s*\.([\w.]+)\s*((?:\|[^|}]*)*)\}\}")
+ROW_MARKER = re.compile(r"\{\{\s*@row\s+[\w-]+\s*\}\}")
+
+
+# ================================================================== text slots
+def fill_text_slot(shape, slot: TextSlot, value: Any, style_map: dict[str, StyleSpec], resolver: FontResolver,
+                   report: RenderReport) -> SlotReport:
+    paras = T.to_paragraphs(value, autolink=slot.options.autolink)
+    if slot.type == "text":
+        paras = [T.Para([T.Run(T.plain_text(paras))])]
+
+    def style_lookup(key, font):
+        if key in style_map:
+            apply_font(font, style_map[key])
+        else:
+            report.add("warning", "unknown_style", f"style key '{key}' is not in the style map", slot.id)
+
+    T.fill_rich_text(shape.text_frame, paras, style_lookup)
+    sr = SlotReport(slot=slot.id, type=slot.type)
+    need, avail = text_frame_height_pt(shape, resolver)
+    if need > avail + 0.5 and slot.options.overflow != "none":
+        if slot.options.overflow == "shrink":
+            scale = shrink_text(shape, resolver, slot.options.min_font_pt)
+            sr.font_scale = round(scale, 3)
+            need, avail = text_frame_height_pt(shape, resolver)
+            if need > avail + 0.5:
+                report.add("warning", "text_overflow", f"text still overflows at minimum font size ({need:.0f}pt > {avail:.0f}pt)", slot.id)
+            else:
+                report.add("info", "text_shrunk", f"font scaled to {scale:.0%} to fit", slot.id)
+        else:
+            truncate_text(shape, resolver)
+            report.add("warning", "text_truncated", "text truncated to fit its box", slot.id)
+    return sr
+
+
+def _runs_with_sizes(shape, resolver: FontResolver):
+    body = shape.text_frame._txBody
+    for p in body.findall(qn("a:p")):
+        for r in p.findall(qn("a:r")):
+            yield r, resolver.resolve(r, p, body).size
+
+
+def shrink_text(shape, resolver: FontResolver, min_pt: float) -> float:
+    base = list(_runs_with_sizes(shape, resolver))
+    if not base:
+        return 1.0
+    smallest = min(s for _, s in base)
+    scale = 1.0
+    while True:
+        need, avail = text_frame_height_pt(shape, resolver, 1.0)
+        if need <= avail + 0.5:
+            return scale
+        nxt = scale - 0.05
+        if smallest * nxt < min_pt:
+            nxt = min_pt / smallest
+            if nxt >= scale - 1e-6:
+                return scale
+        scale = nxt
+        for r, size in base:
+            rPr = r.find(qn("a:rPr"))
+            rPr.set("sz", str(int(round(size * scale * 100))))
+
+
+def truncate_text(shape, resolver: FontResolver) -> None:
+    body = shape.text_frame._txBody
+    while True:
+        need, avail = text_frame_height_pt(shape, resolver)
+        if need <= avail + 0.5:
+            return
+        ps = body.findall(qn("a:p"))
+        runs = ps[-1].findall(qn("a:r"))
+        if len(ps) > 1 and (not runs or len("".join(r.findtext(qn("a:t")) or "" for r in runs)) < 4):
+            body.remove(ps[-1])
+            continue
+        if not runs:
+            return
+        t = runs[-1].find(qn("a:t"))
+        words = (t.text or "").rstrip("…").split(" ")
+        if len(words) <= 1:
+            if len(runs) > 1:
+                ps[-1].remove(runs[-1])
+                continue
+            t.text = "…"
+            return
+        t.text = " ".join(words[:-1]) + "…"
+
+
+# ================================================================== tables
+def _cell_bindings(proto_tr, slot: TableSlot) -> list[tuple[str, str, bool]]:
+    """Per cell: (field, filter chain, uses_tokens)."""
+    out = []
+    for c, tc in enumerate(proto_tr.findall(qn("a:tc"))):
+        txt = "".join(t.text or "" for t in tc.iter(qn("a:t")))
+        m = DOT_TOKEN.search(txt)
+        if m:
+            out.append((m.group(1), m.group(2) or "", True))
+        else:
+            field = slot.columns[c] if c < len(slot.columns) else ""
+            out.append((field, slot.column_formats.get(field, ""), False))
+    return out
+
+
+def _write_cell_text(tc, value_text: str) -> None:
+    body = tc.find(qn("a:txBody"))
+    ps = body.findall(qn("a:p"))
+    for p in ps[1:]:
+        body.remove(p)
+    p = ps[0]
+    runs = p.findall(qn("a:r"))
+    for r in runs[1:]:
+        p.remove(r)
+    for br in p.findall(qn("a:br")):
+        p.remove(br)
+    if runs:
+        runs[0].find(qn("a:t")).text = value_text
+    else:
+        r = p.makeelement(qn("a:r"), {})
+        end = p.find(qn("a:endParaRPr"))
+        rPr = copy.deepcopy(end) if end is not None else p.makeelement(qn("a:rPr"), {"lang": "en-US"})
+        rPr.tag = qn("a:rPr")
+        r.append(rPr)
+        t = r.makeelement(qn("a:t"), {})
+        t.text = value_text
+        r.append(t)
+        if end is not None:
+            end.addprevious(r)
+        else:
+            p.append(r)
+
+
+def _replace_dot_tokens(tc, row_cells: dict, locale: str) -> None:
+    for p in tc.iter(qn("a:p")):
+        from pptx.text.text import _Paragraph
+
+        para = _Paragraph(p, None)
+        T.replace_tokens_in_paragraph(
+            para, lambda path, f: T.apply_filters(T.lookup(row_cells, path, None), T.parse_filters(f), locale), dot=True
+        )
+        for r in p.findall(qn("a:r")):
+            t = r.find(qn("a:t"))
+            if t is not None and t.text and ROW_MARKER.search(t.text):
+                t.text = ROW_MARKER.sub("", t.text)
+
+
+def fill_table(gframe, slot: TableSlot, value: Any, global_styles: dict[str, StyleSpec], locale: str,
+               report: RenderReport) -> tuple[SlotReport, list[str]]:
+    """Fill the table with data rows cloned from prototype rows. Returns (report, row_types of data rows)."""
+    tbl = gframe.table._tbl
+    trs = list(tbl.tr_lst)
+    rows = (value or {}).get("rows", []) if isinstance(value, dict) else (value or [])
+    protos, bindings = {}, {}
+    for rt, spec in slot.row_types.items():
+        if spec.proto_row >= len(trs):
+            report.add("error", "bad_proto_row", f"row type '{rt}' points at row {spec.proto_row}, table has {len(trs)} rows", slot.id)
+            continue
+        protos[rt] = copy.deepcopy(trs[spec.proto_row])
+        bindings[rt] = _cell_bindings(protos[rt], slot)
+    for tr in trs[slot.header_rows:]:
+        tbl.remove(tr)
+    styles = {**global_styles, **slot.style_map}
+    rules = []
+    for r in slot.rules:
+        try:
+            rules.append((parse_rule(r.when), r))
+        except ValueError as exc:
+            report.add("error", "bad_rule", str(exc), slot.id)
+    default_rt = "detail" if "detail" in protos else next(iter(protos), None)
+    table = gframe.table
+    types: list[str] = []
+    for i, row in enumerate(rows):
+        rt = row.get("row_type") or default_rt
+        if rt not in protos:
+            report.add("error", "unknown_row_type", f"row {i}: row_type '{rt}' is not declared (known: {', '.join(protos)})", slot.id)
+            continue
+        cells = row.get("cells", {}) if isinstance(row.get("cells"), dict) else {}
+        tr = copy.deepcopy(protos[rt])
+        tbl.append(tr)
+        types.append(rt)
+        for c, tc in enumerate(tr.findall(qn("a:tc"))):
+            if tc.get("hMerge") in ("1", "true"):
+                continue
+            field, filters, tokens = bindings[rt][c]
+            if tokens:
+                _replace_dot_tokens(tc, cells, locale)
+            else:
+                v = cells.get(field) if field else None
+                try:
+                    _write_cell_text(tc, T.apply_filters(v, T.parse_filters(filters), locale) if v is not None else "")
+                except (ValueError, TypeError) as exc:
+                    report.add("warning", "format_error", f"row {i} column {field}: {exc}", slot.id)
+                    _write_cell_text(tc, str(v))
+        # styles, in precedence order
+        ncols = len(tr.findall(qn("a:tc")))
+        col_index = {name: k for k, name in enumerate(slot.columns)}
+
+        def style_cells(spec: StyleSpec, col: str | None):
+            targets = range(ncols) if col is None else [col_index[col]] if col in col_index else []
+            for k in targets:
+                apply_cell_style(_Cell(tr.findall(qn("a:tc"))[k], table), spec)
+
+        if rt in styles:
+            style_cells(styles[rt], None)
+        scope = {**cells, "row_type": rt}
+        for parsed, rule in rules:
+            if eval_rule(parsed, scope):
+                if rule.style in styles:
+                    style_cells(styles[rule.style], rule.cell)
+                else:
+                    report.add("warning", "unknown_style", f"rule style '{rule.style}' not in style map", slot.id)
+        ds = row.get("style")
+        if isinstance(ds, str):
+            ds = {None: ds}
+        for col, key in (ds or {}).items():
+            if key in styles:
+                style_cells(styles[key], col)
+            else:
+                report.add("warning", "unknown_style", f"row {i}: style key '{key}' not in style map", slot.id)
+        raw = row.get("raw_style")
+        if raw:
+            if not slot.allow_inline_style:
+                report.add("warning", "inline_style_blocked", f"row {i}: raw_style ignored (allow_inline_style is off)", slot.id)
+            else:
+                items = raw.items() if all(isinstance(v, dict) for v in raw.values()) else [(None, raw)]
+                for col, spec in items:
+                    style_cells(raw_style(spec), col)
+                    report.inline_overrides += 1
+    return SlotReport(slot=slot.id, type="table", rows=len(types)), types
+
+
+# ================================================================== charts
+XY_TYPES = {XL_CHART_TYPE.XY_SCATTER, XL_CHART_TYPE.XY_SCATTER_LINES, XL_CHART_TYPE.XY_SCATTER_LINES_NO_MARKERS,
+            XL_CHART_TYPE.XY_SCATTER_SMOOTH, XL_CHART_TYPE.XY_SCATTER_SMOOTH_NO_MARKERS}
+C = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
+A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+_DPT_BEFORE = {f"{C}{n}" for n in ("dLbls", "trendline", "errBars", "cat", "val", "xVal", "yVal", "smooth", "extLst", "shape", "bubbleSize", "bubble3D")}
+
+
+def _sers(chart):
+    return chart._chartSpace.findall(f".//{C}ser")
+
+
+def fill_chart(gframe, slot: ChartSlot, value: dict, styles: dict[str, StyleSpec], report: RenderReport) -> SlotReport:
+    chart = gframe.chart
+    value = value or {}
+    series = value.get("series", [])
+    plots = chart._chartSpace.findall(f".//{C}plotArea/*")
+    plot_kinds = [p.tag for p in plots if p.tag.endswith("Chart")]
+    if len(plot_kinds) > 1:
+        report.add("warning", "combo_chart", "combo chart: series are assigned to plots in template order", slot.id)
+    snapshot = []
+    for ser in _sers(chart):
+        snapshot.append((copy.deepcopy(ser.find(f"{C}spPr")), copy.deepcopy(ser.find(f"{C}marker"))))
+    is_xy = slot.chart_kind == "xy" or chart.chart_type in XY_TYPES
+    if is_xy:
+        cd = XyChartData()
+        for s in series:
+            sd = cd.add_series(s.get("name", ""))
+            for pt in s.get("points", []):
+                sd.add_data_point(pt[0], pt[1])
+    else:
+        cats = value.get("categories", [])
+        cd = CategoryChartData(number_format=value.get("number_format") or slot.number_format or "General")
+        cd.categories = cats
+        for s in series:
+            vals = s.get("values", [])
+            if len(vals) != len(cats):
+                report.add("error", "series_length", f"series '{s.get('name')}' has {len(vals)} values for {len(cats)} categories", slot.id)
+            cd.add_series(s.get("name", ""), vals)
+    template_count = len(snapshot)
+    chart.replace_data(cd)
+    sers = _sers(chart)
+    if len(series) > template_count:
+        report.add("warning", "extra_series", f"{len(series) - template_count} series beyond the template's {template_count}; add series_styles to style them", slot.id)
+    for i, s in enumerate(series):
+        key = s.get("style")
+        if key and key in slot.series_styles and i < len(sers):
+            src = slot.series_styles[key]
+            if src < len(snapshot):
+                _apply_series_snapshot(sers[i], *snapshot[src])
+        elif key and key not in slot.series_styles:
+            report.add("warning", "unknown_series_style", f"series style '{key}' not in series_styles", slot.id)
+    for hl in value.get("highlight", []) if not is_xy else []:
+        _highlight_point(chart, sers, value.get("categories", []), hl, styles, report, slot.id)
+    return SlotReport(slot=slot.id, type="chart", details={"series": len(series), "categories": len(value.get("categories", []))})
+
+
+def _apply_series_snapshot(ser, spPr, marker) -> None:
+    old = ser.find(f"{C}spPr")
+    if old is not None:
+        ser.remove(old)
+    anchor = ser.find(f"{C}tx") if ser.find(f"{C}tx") is not None else ser.find(f"{C}order")
+    if spPr is not None:
+        anchor.addnext(copy.deepcopy(spPr))
+        anchor = ser.find(f"{C}spPr")
+    if marker is not None and ser.getparent().tag in (f"{C}lineChart", f"{C}scatterChart", f"{C}radarChart"):
+        old_m = ser.find(f"{C}marker")
+        if old_m is not None:
+            ser.remove(old_m)
+        anchor.addnext(copy.deepcopy(marker))
+
+
+def _highlight_point(chart, sers, cats, hl: dict, styles, report, slot_id) -> None:
+    cat, key = hl.get("category"), hl.get("style", "highlight")
+    series_idx = hl.get("series", 0)
+    if cat not in cats or series_idx >= len(sers):
+        report.add("warning", "bad_highlight", f"highlight category '{cat}' not found", slot_id)
+        return
+    spec = styles.get(key)
+    if spec is None or not spec.fill:
+        report.add("warning", "unknown_style", f"highlight style '{key}' needs a fill in the style map", slot_id)
+        return
+    idx = cats.index(cat)
+    ser = sers[series_idx]
+    dpt = ser.makeelement(f"{C}dPt", {})
+    i_el = dpt.makeelement(f"{C}idx", {"val": str(idx)})
+    dpt.append(i_el)
+    if ser.getparent().tag == f"{C}barChart":
+        dpt.append(dpt.makeelement(f"{C}invertIfNegative", {"val": "0"}))
+        dpt.append(dpt.makeelement(f"{C}bubble3D", {"val": "0"}))
+    sp = dpt.makeelement(f"{C}spPr", {})
+    fill = sp.makeelement(f"{A}solidFill", {})
+    color = spec.fill.lstrip("#")
+    if re.fullmatch(r"[0-9a-fA-F]{6}", color):
+        fill.append(fill.makeelement(f"{A}srgbClr", {"val": color.upper()}))
+    else:
+        fill.append(fill.makeelement(f"{A}schemeClr", {"val": spec.fill}))
+    sp.append(fill)
+    dpt.append(sp)
+    before = next((ch for ch in ser if ch.tag in _DPT_BEFORE), None)
+    if before is not None:
+        before.addprevious(dpt)
+    else:
+        ser.append(dpt)
+
+
+# ================================================================== images
+def _decode_image(value: Any) -> bytes:
+    if isinstance(value, dict):
+        value = value.get("data_uri") or value.get("base64") or value.get("data")
+    if not isinstance(value, str):
+        raise ValueError("image payload must be a data URI or base64 string (URLs are not fetched in the prototype)")
+    if value.startswith("data:"):
+        value = value.split(",", 1)[1]
+    return base64.b64decode(value)
+
+
+def fill_image(shape, slot: ImageSlot, value: Any, report: RenderReport) -> SlotReport:
+    from PIL import Image
+
+    blob = _decode_image(value)
+    fit = (value.get("fit") if isinstance(value, dict) else None) or slot.fit
+    _, rId = shape.part.get_or_add_image_part(io.BytesIO(blob))
+    blip = shape._element.blipFill.find(f"{A}blip")
+    blip.set(qn("r:embed"), rId)
+    shape.crop_left = shape.crop_right = shape.crop_top = shape.crop_bottom = 0
+    w, h = Image.open(io.BytesIO(blob)).size
+    fw, fh = shape.width, shape.height
+    ir, fr = w / h, fw / fh
+    if fit == "contain":
+        if ir > fr:
+            nh = int(fw / ir)
+            shape.top, shape.height = shape.top + (fh - nh) // 2, nh
+        else:
+            nw = int(fh * ir)
+            shape.left, shape.width = shape.left + (fw - nw) // 2, nw
+    elif fit == "cover":
+        if ir > fr:
+            excess = 1 - fr / ir
+            shape.crop_left = shape.crop_right = excess / 2
+        else:
+            excess = 1 - ir / fr
+            shape.crop_top = shape.crop_bottom = excess / 2
+    return SlotReport(slot=slot.id, type="image", details={"fit": fit, "pixels": [w, h]})
+
+
+def table_font_bases(gframe, resolver: FontResolver) -> list[tuple[Any, float]]:
+    """Snapshot each run's effective size so shrinking can be re-applied from the original sizes."""
+    out = []
+    for tr in gframe.table._tbl.tr_lst:
+        for tc in tr.findall(qn("a:tc")):
+            body = tc.find(qn("a:txBody"))
+            for p in body.findall(qn("a:p")):
+                for r in p.findall(qn("a:r")):
+                    size = resolver.resolve(r, p, body).size
+                    rPr = r.find(qn("a:rPr"))
+                    if rPr is None:
+                        rPr = r.makeelement(qn("a:rPr"), {"lang": "en-US"})
+                        r.insert(0, rPr)
+                    out.append((rPr, size))
+    return out
+
+
+def apply_font_scale(bases: list[tuple[Any, float]], scale: float) -> None:
+    for rPr, size in bases:
+        rPr.set("sz", str(int(round(size * scale * 100))))
+
+
+__all__ = ["fill_text_slot", "fill_table", "fill_chart", "fill_image", "table_font_bases", "apply_font_scale", "set_color", "EMU_PER_PT"]

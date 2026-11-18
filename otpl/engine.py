@@ -1,0 +1,287 @@
+"""The render pipeline. `render()` is pure: (template bytes, manifest, payload) -> (output bytes, report).
+
+Stages: validate -> expand structure (conditionals, repeats) -> fill tokens + slots -> measure -> paginate -> (QA).
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import io
+import json
+from collections import defaultdict
+from typing import Any
+
+from pptx import Presentation
+from pptx.enum.shapes import PP_PLACEHOLDER
+
+from . import text as T
+from .contract import validate_payload
+from .fonts import FontResolver, row_heights_pt
+from .layout import plan_pages
+from .models import EMU_PER_INCH, EMU_PER_PT, ChartSlot, ImageSlot, Manifest, RenderReport, SlotReport, TableSlot, TextSlot
+from .ooxml import clone_slide, delete_slide, find_shape, iter_shapes, remove_shape, slide_index
+from .render import apply_font_scale, fill_chart, fill_image, fill_table, fill_text_slot, table_font_bases
+
+
+def _sha(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool = True, qa: bool = False) -> tuple[bytes, RenderReport]:
+    report = RenderReport(template_sha256=_sha(template), manifest_version=manifest.version,
+                          payload_sha256=_sha(json.dumps(payload, sort_keys=True, default=str).encode()))
+    if validate:
+        for err in validate_payload(manifest, payload):
+            report.add("error", "contract", f"{err['path']}: {err['message']}")
+    prs = Presentation(io.BytesIO(template))
+    resolver = FontResolver(prs)
+    report.slides_in = len(prs.slides)
+    slot_by_slide: dict[int, list] = defaultdict(list)
+    for s in manifest.slots:
+        slot_by_slide[s.locator.slide_id].append(s)
+    known_slides = {s.slide_id for s in prs.slides}
+    for s in manifest.slots:
+        if s.locator.slide_id not in known_slides:
+            report.add("error", "slot_slide_missing", f"slot's slide {s.locator.slide_id} is not in this template", s.id)
+
+    # ---- 1. structure: conditionals and repeats
+    spec_by_id = {s.slide_id: s for s in manifest.slides}
+    work: list[tuple[Any, int, dict]] = []
+    for slide in list(prs.slides):
+        spec = spec_by_id.get(slide.slide_id)
+        sid = slide.slide_id
+        if spec and spec.include_if:
+            v = T.lookup(payload, spec.include_if, None)
+            if not v:
+                report.add("info", "slide_dropped", f"slide dropped: '{spec.include_if}' is empty", slide=sid)
+                delete_slide(prs, slide)
+                continue
+        if spec and spec.repeat:
+            items = T.lookup(payload, spec.repeat, None)
+            if not isinstance(items, list) or not items:
+                report.add("warning", "repeat_empty", f"repeat list '{spec.repeat}' is empty; slide dropped", slide=sid)
+                delete_slide(prs, slide)
+                continue
+            base_idx = slide_index(prs, slide)
+            instances = [slide] + [clone_slide(prs, slide, insert_at=base_idx + k) for k in range(1, len(items))]
+            for k, (inst, item) in enumerate(zip(instances, items)):
+                work.append((inst, sid, {**payload, "item": item, "item_index": k + 1}))
+            report.add("info", "repeat", f"slide repeated {len(items)}x for '{spec.repeat}'", slide=sid)
+            continue
+        work.append((slide, sid, payload))
+
+    # ---- 2. fill
+    global_styles = manifest.style_map
+    table_jobs = []
+    missing_tokens: set[str] = set()
+    for slide, src_id, scope in work:
+        ctx = T.FillContext(scope, manifest.locale)
+        for _sh, tf in T.iter_text_frames(slide.shapes):
+            for p in tf.paragraphs:
+                T.replace_tokens_in_paragraph(p, ctx.resolve)
+        missing_tokens.update(ctx.missing)
+        for e in ctx.errors:
+            report.add("warning", "format_error", e, slide=src_id)
+        for slot in slot_by_slide.get(src_id, []):
+            sh = find_shape(slide, slot.locator.shape_id, slot.locator.shape_name)
+            if sh is None:
+                report.add("error", "shape_missing", f"shape {slot.locator.shape_id} ('{slot.locator.shape_name}') not found", slot.id, src_id)
+                continue
+            item = scope.get("item")
+            if isinstance(item, dict) and slot.id in item:
+                value = item[slot.id]
+            else:
+                value = T.lookup(scope, slot.id)
+            if value is T.MISSING:
+                if not slot.optional:
+                    report.add("error", "slot_missing", "no data for required slot", slot.id, src_id)
+                report.slots.append(SlotReport(slot=slot.id, type=slot.type, status="skipped"))
+                continue
+            try:
+                if isinstance(slot, TextSlot):
+                    sr = fill_text_slot(sh, slot, value, global_styles, resolver, report)
+                elif isinstance(slot, TableSlot):
+                    sr, types = fill_table(sh, slot, value, global_styles, manifest.locale, report)
+                    table_jobs.append((slide, src_id, sh, slot, types, sr))
+                elif isinstance(slot, ChartSlot):
+                    sr = fill_chart(sh, slot, value, {**global_styles}, report)
+                elif isinstance(slot, ImageSlot):
+                    sr = fill_image(sh, slot, value, report)
+                else:  # pragma: no cover
+                    continue
+            except Exception as exc:  # noqa: BLE001 - report, keep rendering the rest
+                report.add("error", "slot_failed", f"{type(exc).__name__}: {exc}", slot.id, src_id)
+                sr = SlotReport(slot=slot.id, type=slot.type, status="error")
+            report.slots.append(sr)
+    for path in sorted(missing_tokens):
+        report.add("error" if validate else "warning", "missing_token", f"no value for {{{{{path}}}}}")
+
+    # ---- 3. measure + paginate
+    paginated: set[int] = set()
+    for slide, src_id, sh, slot, types, sr in table_jobs:
+        _layout_table(prs, slide, src_id, sh, slot, types, sr, resolver, report, slot_by_slide, paginated)
+
+    out = io.BytesIO()
+    prs.save(out)
+    data = out.getvalue()
+    report.slides_out = len(prs.slides)
+    if qa:
+        from .qa import qa_check
+
+        report.qa = qa_check(data, report)
+    return data, report
+
+
+# ------------------------------------------------------------------ tables: overflow policies
+def _title_shape(slide, name: str | None):
+    for sh in iter_shapes(slide.shapes):
+        if name and sh.name == name:
+            return sh
+    if name:
+        return None
+    for sh in slide.shapes:
+        if sh.is_placeholder:
+            try:
+                if sh.placeholder_format.type in (PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE):
+                    return sh
+            except ValueError:
+                pass
+    for sh in iter_shapes(slide.shapes):
+        if sh.name.lower() == "title" and getattr(sh, "has_text_frame", False):
+            return sh
+    return None
+
+
+def _layout_table(prs, slide, src_id, sh, slot: TableSlot, types, sr: SlotReport, resolver, report, slot_by_slide, paginated):
+    o = slot.options
+    H = slot.header_rows
+    slide_h = prs.slide_height / EMU_PER_PT
+    max_bottom = o.max_bottom_in * 72 if o.max_bottom_in else slide_h - 36
+    top = sh.top / EMU_PER_PT
+    margin = 1 - o.safety_margin
+
+    def measure():
+        hs = row_heights_pt(sh, resolver)
+        return hs[:H], hs[H:]
+
+    hdr, data = measure()
+    first_cap = (max_bottom - top) * margin - sum(hdr)
+    if sum(data) <= first_cap:
+        sr.pages = [list(range(len(data)))]
+        return
+    overflow_pt = sum(data) - first_cap
+    policy = o.overflow
+    if policy == "none":
+        report.add("warning", "table_overflow", f"table overflows by {overflow_pt:.0f}pt (overflow policy: none)", slot.id, src_id)
+        return
+    if policy == "error":
+        report.add("error", "table_overflow", f"table overflows by {overflow_pt:.0f}pt", slot.id, src_id)
+        return
+    if policy == "shrink":
+        bases = table_font_bases(sh, resolver)
+        smallest = min((s for _, s in bases), default=12)
+        scale = 1.0
+        while sum(data) > first_cap:
+            nxt = round(scale - 0.05, 3)
+            if smallest * nxt < o.min_font_pt:
+                break
+            scale = nxt
+            apply_font_scale(bases, scale)
+            hdr, data = measure()
+            first_cap = (max_bottom - top) * margin - sum(hdr)
+        sr.font_scale = scale
+        if sum(data) <= first_cap:
+            report.add("info", "table_shrunk", f"fonts scaled to {scale:.0%} to fit", slot.id, src_id)
+            sr.pages = [list(range(len(data)))]
+            return
+        report.add("warning", "table_shrink_insufficient", f"still overflows at {scale:.0%}; paginating", slot.id, src_id)
+        policy = "paginate"
+    if policy == "paginate" and src_id in paginated:
+        report.add("warning", "second_paginating_table", "only one table per slide can paginate; truncating this one", slot.id, src_id)
+        policy = "truncate"
+    if policy == "truncate":
+        _truncate(sh, H, data, first_cap, sr)
+        report.add("warning", "table_truncated", f"showing {sr.rows} of {len(data)} rows", slot.id, src_id)
+        return
+    # paginate
+    paginated.add(src_id)
+    cont_top = o.continuation_top_in * 72 if o.continuation_top_in is not None else top
+    cont_cap = (max_bottom - cont_top) * margin - (sum(hdr) if o.repeat_header else 0)
+    pages, warns = plan_pages(data, types, first_cap, cont_cap, set(o.keep_with_next), o.min_rows_last_page)
+    for w in warns:
+        report.add("warning", "row_too_tall", w, slot.id, src_id)
+    sr.pages = pages
+    if len(pages) == 1:
+        return
+    _apply_pages(prs, slide, src_id, sh, slot, pages, slot_by_slide, report)
+    report.add("info", "paginated", f"{len(data)} rows over {len(pages)} slides ({', '.join(str(len(p)) for p in pages)} rows)", slot.id, src_id)
+
+
+def _truncate(sh, H, heights, cap, sr):
+    tbl = sh.table._tbl
+    trs = list(tbl.tr_lst)
+    data_trs = trs[H:]
+    keep, used = 0, 0.0
+    note_h = heights[-1] if heights else 0
+    for h in heights:
+        if used + h + note_h > cap:
+            break
+        used += h
+        keep += 1
+    hidden = len(data_trs) - keep
+    for tr in data_trs[keep:]:
+        tbl.remove(tr)
+    if hidden and keep:
+        note = copy.deepcopy(data_trs[keep - 1])
+        from pptx.oxml.ns import qn
+
+        for k, tc in enumerate(note.findall(qn("a:tc"))):
+            ts = list(tc.iter(qn("a:t")))
+            for j, t in enumerate(ts):
+                t.text = (f"+ {hidden} more rows" if k == 0 and j == 0 else "")
+        tbl.append(note)
+    sr.rows = keep
+    sr.details["hidden_rows"] = hidden
+
+
+def _apply_pages(prs, slide, src_id, sh, slot: TableSlot, pages, slot_by_slide, report):
+    o = slot.options
+    H = slot.header_rows
+    tbl = sh.table._tbl
+    trs = list(tbl.tr_lst)
+    data_copies = [copy.deepcopy(tr) for tr in trs[H:]]
+    base_idx = slide_index(prs, slide)
+    clones = [clone_slide(prs, slide, insert_at=base_idx + k) for k in range(1, len(pages))]
+    for k, (target, rows) in enumerate(zip([slide] + clones, pages)):
+        tsh = sh if k == 0 else find_shape(target, slot.locator.shape_id, slot.locator.shape_name)
+        ttbl = tsh.table._tbl
+        all_trs = list(ttbl.tr_lst)
+        for tr in all_trs[H:]:
+            ttbl.remove(tr)
+        if k > 0 and not o.repeat_header:
+            for tr in all_trs[:H]:
+                ttbl.remove(tr)
+        for i in rows:
+            ttbl.append(copy.deepcopy(data_copies[i]))
+        if k == 0:
+            continue
+        keep = {slot.id, *o.continuation_keep}
+        for other in slot_by_slide.get(src_id, []):
+            if other.id in keep:
+                continue
+            osh = find_shape(target, other.locator.shape_id, other.locator.shape_name)
+            if osh is not None:
+                remove_shape(osh)
+        if o.continuation_top_in is not None:
+            tsh.top = int(o.continuation_top_in * EMU_PER_INCH)
+        if o.continuation_title:
+            title = _title_shape(target, o.title_shape)
+            if title is not None and title.has_text_frame and title.text_frame.paragraphs:
+                p = title.text_frame.paragraphs[0]
+                suffix = o.continuation_title.format(page=k + 1, pages=len(pages))
+                if p.runs:
+                    p.runs[-1].text = p.runs[-1].text + suffix
+                else:
+                    p.add_run().text = suffix
+            elif title is None:
+                report.add("info", "no_title_shape", "continuation slides have no title shape to label", slot.id, src_id)

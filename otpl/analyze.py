@@ -1,0 +1,317 @@
+"""Analyzer: walk a PPTX, propose slots and a draft manifest, and carry mappings over from a previous version."""
+from __future__ import annotations
+
+import io
+import re
+from collections import Counter, OrderedDict
+from typing import Any
+
+from pptx import Presentation
+from pptx.enum.shapes import MSO_SHAPE_TYPE, PP_PLACEHOLDER
+from pptx.oxml.ns import qn
+
+from . import text as T
+from .fonts import FontResolver
+from .models import (ChartSlot, ImageSlot, Locator, Manifest, RowTypeSpec, SlideSpec, TableSlot, TextSlot)
+from .ooxml import iter_shapes
+from .render import XY_TYPES
+
+_DATAISH = re.compile(r"(\d[\d,.]*\s*%?|\$\s?\d|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\bq[1-4]\b|\b20\d\d\b)", re.I)
+
+
+def slugify(name: str) -> str:
+    s = re.sub(r"[^0-9a-zA-Z]+", "_", name.strip()).strip("_").lower()
+    return s or "slot"
+
+
+def _is_default_name(name: str) -> bool:
+    return bool(re.match(r"^(table|chart|picture|textbox|text box|title|subtitle|content placeholder|rectangle|graphic frame|oval|google shape)\s*\d*$", name.strip(), re.I))
+
+
+def _row_signature(tr) -> tuple:
+    tcs = tr.findall(qn("a:tc"))
+    first = tcs[0] if tcs else None
+    fill = None
+    if first is not None:
+        tcPr = first.find(qn("a:tcPr"))
+        if tcPr is not None:
+            sf = tcPr.find(qn("a:solidFill"))
+            if sf is not None and len(sf):
+                fill = sf[0].get("val")
+    bold = color = size = None
+    for r in tr.iter(qn("a:r")):
+        rPr = r.find(qn("a:rPr"))
+        if rPr is not None:
+            bold = rPr.get("b")
+            size = rPr.get("sz")
+            sf = rPr.find(qn("a:solidFill"))
+            if sf is not None and len(sf):
+                color = sf[0].get("val")
+        break
+    span = int(first.get("gridSpan", "1")) > 1 if first is not None else False
+    return (fill, bold, color, span, size)
+
+
+def _cell_text(tc) -> str:
+    return "".join(t.text or "" for t in tc.iter(qn("a:t")))
+
+
+def analyze_table(gframe, slot_id: str, locator: Locator) -> tuple[TableSlot, list[str]]:
+    tbl = gframe.table._tbl
+    trs = list(tbl.tr_lst)
+    notes: list[str] = []
+    header_rows = 1 if len(trs) >= 2 else 0
+    hdr = trs[0].findall(qn("a:tc")) if header_rows else []
+    columns = []
+    for k, tc in enumerate(trs[0].findall(qn("a:tc"))):
+        name = slugify(_cell_text(tc)) if header_rows and _cell_text(tc).strip() else f"col{k + 1}"
+        columns.append(name)
+    # dot tokens override column names
+    for tr in trs[header_rows:]:
+        for k, tc in enumerate(tr.findall(qn("a:tc"))):
+            for path, _ in T.find_tokens(_cell_text(tc)):
+                if path.startswith(".") and k < len(columns):
+                    columns[k] = path[1:]
+    seen = Counter()
+    columns = [c if not seen.update([c]) and seen[c] == 1 else f"{c}_{seen[c]}" for c in columns]
+    data_rows = trs[header_rows:]
+    row_types: "OrderedDict[str, RowTypeSpec]" = OrderedDict()
+    sig_rows: "OrderedDict[tuple, list[int]]" = OrderedDict()
+    for i, tr in enumerate(data_rows, start=header_rows):
+        marker = re.search(r"\{\{\s*@row\s+([\w-]+)\s*\}\}", "".join(_cell_text(tc) for tc in tr.findall(qn("a:tc"))))
+        if marker:
+            row_types.setdefault(marker.group(1), RowTypeSpec(proto_row=i))
+            continue
+        sig_rows.setdefault(_row_signature(tr), []).append(i)
+    if sig_rows and not row_types:
+        total_sig = None
+        for sig, idxs in sig_rows.items():
+            if any("total" in _cell_text(trs[i].findall(qn("a:tc"))[0]).lower() for i in idxs):
+                total_sig = sig
+        rest = [s for s in sig_rows if s != total_sig]
+        detail_sig = max(rest, key=lambda s: (len(sig_rows[s]), list(sig_rows).index(s))) if rest else None
+        g = 0
+        for sig, idxs in sig_rows.items():
+            if sig == total_sig:
+                name = "total"
+            elif sig == detail_sig:
+                name = "detail"
+            else:
+                name = f"group{g}"
+                g += 1
+            row_types[name] = RowTypeSpec(proto_row=idxs[0])
+        if len(sig_rows) == 1:
+            notes.append("all data rows share one format: detected a single 'detail' row type")
+    if not row_types:
+        row_types["detail"] = RowTypeSpec(proto_row=max(header_rows, len(trs) - 1))
+        notes.append("table has no data rows; header row reused as the detail prototype")
+    for rt, spec in row_types.items():
+        for r in trs[spec.proto_row].iter(qn("a:r")):
+            rPr = r.find(qn("a:rPr"))
+            if rPr is None or rPr.get("sz") is None:
+                notes.append(f"prototype row '{rt}' has text without an explicit font size; overflow estimates may be off")
+                break
+    _ = hdr
+    order = ["group0", "group1", "group2", "detail", "total"]
+    ordered = OrderedDict(sorted(row_types.items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else 99))
+    slot = TableSlot(id=slot_id, locator=locator, columns=columns, header_rows=header_rows, row_types=dict(ordered),
+                     style_map={"negative": {"font_color": "#C00000"}, "highlight": {"fill": "#FFF2CC", "bold": True}})
+    return slot, notes
+
+
+def _title_like(shape) -> bool:
+    if shape.is_placeholder:
+        try:
+            return shape.placeholder_format.type in (PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE)
+        except ValueError:
+            return False
+    return shape.name.lower().strip() == "title"
+
+
+def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest | None = None) -> dict[str, Any]:
+    prs = Presentation(io.BytesIO(pptx_bytes))
+    resolver = FontResolver(prs)
+    slides_out, slots, warnings, candidates = [], [], [], []
+    tokens: dict[str, bool] = {}
+    used_ids: set[str] = set()
+    name_counts = Counter()
+    split_tokens = 0
+
+    def unique(sid: str) -> str:
+        base_id, k = sid, 2
+        while sid in used_ids:
+            sid = f"{base_id}_{k}"
+            k += 1
+        used_ids.add(sid)
+        return sid
+
+    for idx, slide in enumerate(prs.slides):
+        sinfo = {"slide_id": slide.slide_id, "index": idx, "layout": slide.slide_layout.name, "shapes": []}
+        for sh in iter_shapes(slide.shapes):
+            name_counts[(slide.slide_id, sh.name)] += 1
+            if sh.shape_type == MSO_SHAPE_TYPE.GROUP:
+                continue
+            explicit = sh.name.lower().startswith("slot:")
+            base_name = sh.name[5:] if explicit else sh.name
+            kind = ("table" if getattr(sh, "has_table", False) and sh.has_table else
+                    "chart" if getattr(sh, "has_chart", False) and sh.has_chart else
+                    "picture" if sh.shape_type == MSO_SHAPE_TYPE.PICTURE else
+                    "text" if getattr(sh, "has_text_frame", False) and sh.has_text_frame else "other")
+            text_preview = ""
+            if kind == "text":
+                text_preview = sh.text_frame.text[:160]
+            elif kind == "table":
+                text_preview = " | ".join(_cell_text(tc) for tc in sh.table._tbl.tr_lst[0].findall(qn("a:tc")))[:160]
+            info = {"shape_id": sh.shape_id, "name": sh.name, "kind": kind, "left": sh.left or 0, "top": sh.top or 0,
+                    "width": sh.width or 0, "height": sh.height or 0, "text": text_preview, "slot_id": None,
+                    "title": _title_like(sh) if kind == "text" else False}
+            # inline tokens
+            frames = []
+            if kind == "text":
+                frames = [sh.text_frame]
+            elif kind == "table":
+                frames = [c.text_frame for row in sh.table.rows for c in row.cells]
+            for tf in frames:
+                for p in tf.paragraphs:
+                    full = "".join(r.text for r in p.runs)
+                    for m in T.TOKEN_RE.finditer(full):
+                        path, filters = m.group(1), m.group(2) or ""
+                        if path.startswith((".", "@")):
+                            continue
+                        tokens[path] = tokens.get(path, False) or T.token_has_default(filters)
+                        for fname, _ in T.parse_filters(filters):
+                            if fname not in T.KNOWN_FILTERS:
+                                warnings.append({"level": "error", "code": "unknown_formatter", "message": f"slide {idx + 1}, '{sh.name}': unknown formatter '{fname}' in {m.group(0)}"})
+                        # split across runs?
+                        pos = 0
+                        for r in p.runs:
+                            if pos < m.start() < pos + len(r.text) and m.end() > pos + len(r.text):
+                                split_tokens += 1
+                            pos += len(r.text)
+            loc = Locator(slide_id=slide.slide_id, shape_id=sh.shape_id, shape_name=sh.name)
+            sid = None
+            if kind == "table":
+                sid = unique(slugify(base_name) if (explicit or not _is_default_name(base_name)) else f"table_s{idx + 1}")
+                slot, notes = analyze_table(sh, sid, loc)
+                slots.append(slot)
+                warnings += [{"level": "info", "code": "table_note", "message": f"{sid}: {n}", "slot": sid} for n in notes]
+            elif kind == "chart":
+                sid = unique(slugify(base_name) if (explicit or not _is_default_name(base_name)) else f"chart_s{idx + 1}")
+                ch = sh.chart
+                plots = [p.tag.split("}")[1] for p in ch._chartSpace.findall(".//{http://schemas.openxmlformats.org/drawingml/2006/chart}plotArea/*") if p.tag.endswith("Chart")]
+                series = [s.name for p in ch.plots for s in p.series]
+                cats = list(ch.plots[0].categories) if ch.plots and ch.chart_type not in XY_TYPES else []
+                slots.append(ChartSlot(id=sid, locator=loc, chart_kind="xy" if ch.chart_type in XY_TYPES else "category",
+                                       series_styles={slugify(n): k for k, n in enumerate(series)} if len(series) > 1 else {}))
+                info["chart"] = {"plots": plots, "series": series, "categories": [str(c) for c in cats]}
+                if len(plots) > 1:
+                    warnings.append({"level": "warning", "code": "combo_chart", "message": f"{sid}: combo chart ({', '.join(plots)}); series map to plots in template order", "slot": sid})
+            elif kind == "picture" and explicit:
+                sid = unique(slugify(base_name))
+                slots.append(ImageSlot(id=sid, locator=loc))
+            elif kind == "text" and explicit:
+                sid = unique(slugify(base_name))
+                slots.append(TextSlot(id=sid, locator=loc, type="rich_text"))
+            elif kind == "text" and not T.find_tokens(sh.text_frame.text) and _DATAISH.search(sh.text_frame.text or "") and not info["title"]:
+                candidates.append({"slide": idx + 1, "shape_id": sh.shape_id, "name": sh.name, "kind": "text",
+                                   "reason": "text looks like data (numbers/dates) but has no tokens", "confidence": 0.6})
+            elif kind == "picture":
+                candidates.append({"slide": idx + 1, "shape_id": sh.shape_id, "name": sh.name, "kind": "picture",
+                                   "reason": "picture could be an image slot (e.g. client logo); name it slot:<id> to bind it", "confidence": 0.3})
+            info["slot_id"] = sid
+            sinfo["shapes"].append(info)
+        slides_out.append(sinfo)
+
+    # fonts used by slots/text
+    for slide in prs.slides:
+        for sh in iter_shapes(slide.shapes):
+            if getattr(sh, "has_text_frame", False) and sh.has_text_frame:
+                body = sh.text_frame._txBody
+                for p in body.findall(qn("a:p")):
+                    for r in p.findall(qn("a:r")):
+                        resolver.resolve(r, p, body)
+            if getattr(sh, "has_table", False) and sh.has_table:
+                for tr in sh.table._tbl.tr_lst:
+                    for tc in tr.findall(qn("a:tc")):
+                        body = tc.find(qn("a:txBody"))
+                        for p in body.findall(qn("a:p")):
+                            for r in p.findall(qn("a:r")):
+                                resolver.resolve(r, p, body)
+    for fam in sorted(resolver.missing):
+        warnings.append({"level": "warning", "code": "font_not_bundled", "message": f"font '{fam}' has no metric-compatible file bundled; overflow estimates use a fallback (add the .ttf to otpl/fonts or OTPL_FONT_DIR)"})
+    for (sid_, name), n in name_counts.items():
+        if n > 1:
+            warnings.append({"level": "warning", "code": "duplicate_shape_name", "message": f"shape name '{name}' appears {n} times on one slide; slot ids are taken from names"})
+    if split_tokens:
+        warnings.append({"level": "info", "code": "split_tokens", "message": f"{split_tokens} token(s) are split across text runs by PowerPoint; the engine handles this"})
+
+    manifest = Manifest(template=template_name, tokens=sorted(tokens), optional_tokens=sorted(p for p, d in tokens.items() if d),
+                        slides=[SlideSpec(slide_id=s["slide_id"]) for s in slides_out], slots=slots)
+    mapping = None
+    if base is not None:
+        manifest, mapping = carry_over(base, manifest, slides_out)
+    return {
+        "manifest": manifest.model_dump(mode="json"),
+        "slides": slides_out,
+        "slide_size": [prs.slide_width, prs.slide_height],
+        "warnings": warnings,
+        "candidates": candidates,
+        "mapping": mapping,
+    }
+
+
+def carry_over(base: Manifest, cand: Manifest, cand_slides: list[dict]) -> tuple[Manifest, dict]:
+    """Carry slot configuration from a previous version onto a re-uploaded template.
+
+    Match order: same slot id -> same shape id and type on the slide at the same position -> only slot of that type on that slide.
+    """
+    base_by_id = {s.id: s for s in base.slots}
+    base_slide_pos = {sp.slide_id: k for k, sp in enumerate(base.slides)}
+    cand_slide_pos = {s["slide_id"]: s["index"] for s in cand_slides}
+    matched, renamed, new, used = [], {}, [], set()
+    out_slots = []
+    for cs in cand.slots:
+        b = base_by_id.get(cs.id)
+        how = "id" if b and b.type == cs.type else None
+        if not how:
+            for bs in base.slots:
+                if bs.id in used or bs.type != cs.type:
+                    continue
+                same_pos = base_slide_pos.get(bs.locator.slide_id) == cand_slide_pos.get(cs.locator.slide_id)
+                if same_pos and bs.locator.shape_id == cs.locator.shape_id:
+                    b, how = bs, "shape"
+                    break
+        if not how:
+            same = [bs for bs in base.slots if bs.id not in used and bs.type == cs.type and base_slide_pos.get(bs.locator.slide_id) == cand_slide_pos.get(cs.locator.slide_id)]
+            same_c = [x for x in cand.slots if x.type == cs.type and cand_slide_pos.get(x.locator.slide_id) == cand_slide_pos.get(cs.locator.slide_id)]
+            if len(same) == 1 and len(same_c) == 1:
+                b, how = same[0], "position"
+        if how and b is not None:
+            used.add(b.id)
+            merged = b.model_copy(deep=True)
+            merged.locator = cs.locator
+            merged.id = cs.id
+            if isinstance(merged, TableSlot) and isinstance(cs, TableSlot):
+                n_rows = max(spec.proto_row for spec in cs.row_types.values()) + 1
+                if any(spec.proto_row >= n_rows for spec in merged.row_types.values()) or set(merged.row_types) - set(cs.row_types):
+                    merged.row_types = cs.row_types
+                if len(cs.columns) != len(merged.columns):
+                    merged.columns = cs.columns
+            out_slots.append(merged)
+            matched.append({"slot": cs.id, "base_slot": b.id, "by": how})
+            if b.id != cs.id:
+                renamed[b.id] = cs.id
+        else:
+            out_slots.append(cs)
+            new.append(cs.id)
+    missing = [s.id for s in base.slots if s.id not in used]
+    slides = []
+    base_slides_by_pos = {k: sp for k, sp in enumerate(base.slides)}
+    for s in cand_slides:
+        prev = base_slides_by_pos.get(s["index"])
+        slides.append(SlideSpec(slide_id=s["slide_id"], include_if=prev.include_if if prev else None, repeat=prev.repeat if prev else None))
+    merged_manifest = cand.model_copy(update={
+        "slots": out_slots, "slides": slides, "version": base.version + 1, "template": base.template,
+        "locale": base.locale, "style_map": base.style_map,
+    })
+    return merged_manifest, {"matched": matched, "renamed": renamed, "new": new, "missing": missing}
