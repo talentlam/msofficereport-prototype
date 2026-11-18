@@ -6,5 +6,11 @@
       "maxDuration": 60,
       "excludeFiles": "{web/**,tests/**,docs/**,public/**,.venv/**,**/node_modules/**,**/__pycache__/**}"
     }
-  }
+  },
+  "crons": [
+    {
+      "path": "/api/blob/cleanup",
+      "schedule": "0 7 * * *"
+    }
+  ]
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { b64ToFile, download, getJson, Json, postForm, postJson, postJsonBlob, PPTX, XLSX } from "./api";
+import { b64ToFile, download, getJson, Json, postForm, postJson, postJsonBlob, PPTX, setLimits, uploadLimitLabel, XLSX } from "./api";
 import { Badge, FilePick, Findings, JsonEditor, SlideView, SLOT_COLORS } from "./components";
 
 type Step = "template" | "data" | "render" | "compare";
@@ -25,7 +25,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  useEffect(() => { getJson("/api/health").then(setHealth).catch(() => setHealth({ ok: false })); }, []);
+  useEffect(() => { getJson("/api/health").then((h) => { setLimits(h); setHealth(h); }).catch(() => setHealth({ ok: false })); }, []);
 
   async function run<T>(label: string, fn: () => Promise<T>): Promise<T | undefined> {
     setBusy(label); setError(null); setNotice(null);
@@ -79,7 +79,8 @@ export default function App() {
           <div className="side-actions">
             <button onClick={loadSample} disabled={!!busy}>Load sample</button>
             <FilePick label="Upload .pptx" accept=".pptx" onFile={uploadTemplate} />
-            {template && <p className="muted small">Template: {template.name}</p>}
+            {template && <p className="muted small">Template: {template.name} ({(template.size / 1048576).toFixed(1)} MB)</p>}
+            {health?.ok && <p className="muted small">Upload limit: {uploadLimitLabel()}</p>}
           </div>
         </aside>
 
@@ -397,10 +398,14 @@ function RenderStep({ template, manifest, payload, health, run }: Json) {
             <button onClick={() => run("Rendering", async () => {
               const r = await postForm("/api/render", form());
               setResult(r);
-              const out = b64ToFile(r.file_b64, r.filename, PPTX);
-              setPreview(await postForm("/api/analyze", { template: out }));
+              setPreview(r.preview ?? null);
             })}>Render deck</button>
-            {result?.file_b64 && <button className="good" onClick={() => download(b64ToFile(result.file_b64, result.filename, PPTX), result.filename)}>Download .pptx</button>}
+            {(result?.file_b64 || result?.download) && <button className="good" onClick={() => run("Downloading", async () => {
+              if (result.file_b64) return download(b64ToFile(result.file_b64, result.filename, PPTX), result.filename);
+              const res = await fetch(result.download);
+              if (!res.ok) throw new Error(`download failed (${res.status})`);
+              download(await res.blob(), result.filename);
+            })}>Download .pptx</button>}
           </div>
         </div>
         {!report && <p className="muted">Validate runs the full pipeline in memory and returns the page plan without a file. Render returns the deck.</p>}

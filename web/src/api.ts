@@ -1,5 +1,31 @@
 // Thin client over the public API. The UI uses nothing the API doesn't expose to agents.
+import { upload } from "@vercel/blob/client";
+
 export type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const MB = 1024 * 1024;
+let limits = { blob: false, directBytes: 4 * MB, maxBytes: 4 * MB, hosted: true };
+
+/** Called with /api/health: decides whether big files go straight to Vercel Blob. */
+export function setLimits(h: Json) {
+  limits = { blob: !!h?.blob, directBytes: (h?.direct_upload_mb ?? 4) * MB, maxBytes: (h?.max_upload_mb ?? 4) * MB, hosted: !!h?.hosted };
+}
+export function uploadLimitLabel(): string {
+  if (!limits.hosted) return `${Math.round(limits.maxBytes / MB)} MB (local)`;
+  return limits.blob ? `${Math.round(limits.maxBytes / MB)} MB` : `${Math.round(limits.directBytes / MB)} MB (connect Blob storage for 30 MB)`;
+}
+
+const uploaded = new WeakMap<Blob, string>();
+async function toBlobRef(file: Blob, field: string): Promise<string> {
+  const cached = uploaded.get(file);
+  if (cached) return cached;
+  const name = ((file as File).name || `${field}.pptx`).replace(/[^A-Za-z0-9._-]+/g, "-");
+  const res = await upload(`uploads/${name}`, file, {
+    access: "private", handleUploadUrl: "/api/blob/upload", multipart: file.size > 8 * MB, contentType: file.type || undefined,
+  });
+  uploaded.set(file, res.pathname);
+  return res.pathname;
+}
 
 export class ApiError extends Error {}
 
@@ -33,8 +59,14 @@ export async function postForm(path: string, fields: Record<string, string | Blo
   const fd = new FormData();
   for (const [k, v] of Object.entries(fields)) {
     if (v === undefined || v === null) continue;
-    if (v instanceof Blob) fd.append(k, v, (v as File).name || `${k}.bin`);
-    else fd.append(k, v);
+    if (v instanceof Blob) {
+      const name = (v as File).name || `${k}.bin`;
+      if (v.size > limits.maxBytes) throw new ApiError(`${name} is ${(v.size / MB).toFixed(1)} MB; the limit here is ${Math.round(limits.maxBytes / MB)} MB.`);
+      if (v.size > limits.directBytes * 0.95) {
+        if (!limits.blob) throw new ApiError(`${name} is ${(v.size / MB).toFixed(1)} MB. Direct uploads are limited to ${Math.round(limits.directBytes / MB)} MB on this deployment; connect a Vercel Blob store to the project to allow up to 30 MB.`);
+        fd.append(`${k}_blob`, await toBlobRef(v, k));
+      } else fd.append(k, v, name);
+    } else fd.append(k, v);
   }
   return (await handle(await fetch(path, { method: "POST", body: fd }))).json();
 }

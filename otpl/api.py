@@ -19,7 +19,12 @@ from pydantic import BaseModel, ValidationError
 from . import __version__
 from .models import Manifest
 
-MAX_UPLOAD = 4 * 1024 * 1024  # Vercel functions accept ~4.5 MB request bodies
+from . import blobstore
+
+HOSTED = bool(os.environ.get("VERCEL"))
+# Vercel functions accept ~4.5 MB request bodies; bigger files go through Blob storage (blobstore.py).
+MAX_UPLOAD = 4 * 1024 * 1024 if HOSTED else blobstore.MAX_BLOB_BYTES
+MAX_INLINE_OUTPUT = 2_800_000  # base64 + report must stay under the ~4.5 MB response limit
 PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -40,14 +45,24 @@ def require_key(x_api_key: Optional[str] = Header(default=None)) -> None:
         raise HTTPException(401, "missing or wrong x-api-key header")
 
 
-async def _read(f: UploadFile | None, what: str, required: bool = True) -> bytes | None:
+async def _read(f: UploadFile | None, what: str, required: bool = True, blob_ref: str = "") -> bytes | None:
+    """A file arrives either inline (multipart) or as a pathname of a Blob client upload (`<field>_blob`)."""
+    if blob_ref:
+        if not blobstore.enabled():
+            raise HTTPException(400, "Blob storage is not connected to this deployment")
+        try:
+            return await blobstore.read_upload(blob_ref)
+        except ValueError as exc:
+            raise HTTPException(400, f"{what}: {exc}") from exc
     if f is None:
         if required:
             raise HTTPException(400, f"{what} file is required")
         return None
     data = await f.read()
     if len(data) > MAX_UPLOAD:
-        raise HTTPException(413, f"{what} is {len(data) / 1e6:.1f} MB; the hosted prototype accepts up to 4 MB (run locally for bigger files)")
+        hint = ("upload it through /api/blob/upload (the web UI does this automatically)" if blobstore.enabled()
+                else "connect a Vercel Blob store to the project to raise the limit to 30 MB, or run locally")
+        raise HTTPException(413, f"{what} is {len(data) / 1e6:.1f} MB; direct uploads are limited to {MAX_UPLOAD // 1024 // 1024} MB here: {hint}")
     return data
 
 
@@ -67,11 +82,11 @@ def _json(text: str | None, what: str, default: Any = None) -> Any:
         raise HTTPException(400, f"{what} is not valid JSON: {exc}") from exc
 
 
-async def _payload(manifest: Manifest, payload: str | None, payload_file: UploadFile | None) -> dict:
-    if payload_file is not None:
+async def _payload(manifest: Manifest, payload: str | None, payload_file: UploadFile | None, payload_file_blob: str = "") -> dict:
+    if payload_file is not None or payload_file_blob:
         from .data import payload_from_excel
 
-        return payload_from_excel(await _read(payload_file, "payload workbook"), manifest)
+        return payload_from_excel(await _read(payload_file, "payload workbook", blob_ref=payload_file_blob), manifest)
     p = _json(payload, "payload")
     if not isinstance(p, dict):
         raise HTTPException(400, "send `payload` (JSON object) or `payload_file` (Excel payload workbook)")
@@ -83,7 +98,9 @@ async def _payload(manifest: Manifest, payload: str | None, payload_file: Upload
 def health():
     from .qa import soffice
 
-    return {"ok": True, "version": __version__, "libreoffice": bool(soffice())}
+    return {"ok": True, "version": __version__, "libreoffice": bool(soffice()), "hosted": HOSTED,
+            "blob": blobstore.enabled(), "direct_upload_mb": MAX_UPLOAD // 1024 // 1024,
+            "max_upload_mb": (blobstore.MAX_BLOB_BYTES if blobstore.enabled() or not HOSTED else MAX_UPLOAD) // 1024 // 1024}
 
 
 @app.get("/api/sample")
@@ -113,15 +130,17 @@ def sample_file(name: str):
 
 # ------------------------------------------------------------------ authoring
 @app.post("/api/analyze", dependencies=[Depends(require_key)])
-async def analyze_ep(template: UploadFile = File(...), name: str = Form(""), base_manifest: str = Form("")):
+async def analyze_ep(template: UploadFile | None = File(None), name: str = Form(""), base_manifest: str = Form(""),
+                     template_blob: str = Form("")):
     """Detect slots in a .pptx and return a draft manifest, slide geometry, warnings and suggestions.
     Pass `base_manifest` (the previous version's manifest) to carry slot settings over to a re-uploaded template."""
     from .analyze import analyze
 
-    data = await _read(template, "template")
+    data = await _read(template, "template", blob_ref=template_blob)
     base = _manifest(base_manifest) if base_manifest else None
+    fname = (template.filename if template else template_blob.rsplit("/", 1)[-1]) or "template"
     try:
-        return analyze(data, name or (template.filename or "template").rsplit(".", 1)[0], base)
+        return analyze(data, name or fname.rsplit(".", 1)[0], base)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(400, f"could not read the PowerPoint file: {exc}") from exc
 
@@ -155,21 +174,22 @@ def sample_payload_ep(body: ManifestBody, format: str = Query("json", pattern="^
 
 # ------------------------------------------------------------------ data
 @app.post("/api/payload/from-excel", dependencies=[Depends(require_key)])
-async def payload_from_excel_ep(manifest: str = Form(...), file: UploadFile = File(...)):
+async def payload_from_excel_ep(manifest: str = Form(...), file: UploadFile | None = File(None), file_blob: str = Form("")):
     from .contract import validate_payload
     from .data import payload_from_excel
 
     m = _manifest(manifest)
-    p = payload_from_excel(await _read(file, "workbook"), m)
+    p = payload_from_excel(await _read(file, "workbook", blob_ref=file_blob), m)
     return {"payload": p, "errors": validate_payload(m, p)}
 
 
 @app.post("/api/resolve", dependencies=[Depends(require_key)])
-async def resolve_ep(bindings: str = Form(...), params: str = Form(""), data: UploadFile | None = File(None), manifest: str = Form("")):
+async def resolve_ep(bindings: str = Form(...), params: str = Form(""), data: UploadFile | None = File(None), manifest: str = Form(""),
+                     data_blob: str = Form("")):
     """Pull mode: run SQL bindings against the uploaded workbook (each sheet is a table) and return the payload."""
     from .data import resolve_bindings
 
-    wb = await _read(data, "data workbook", required=False)
+    wb = await _read(data, "data workbook", required=False, blob_ref=data_blob)
     try:
         payload, log = resolve_bindings(bindings, wb, _json(params, "params", {}))
     except Exception as exc:  # noqa: BLE001 - surface SQL / YAML errors to the caller
@@ -184,48 +204,119 @@ async def resolve_ep(bindings: str = Form(...), params: str = Form(""), data: Up
 
 # ------------------------------------------------------------------ render
 @app.post("/api/validate", dependencies=[Depends(require_key)])
-async def validate_ep(template: UploadFile = File(...), manifest: str = Form(...), payload: str = Form(""),
-                      payload_file: UploadFile | None = File(None)):
+async def validate_ep(template: UploadFile | None = File(None), manifest: str = Form(...), payload: str = Form(""),
+                      payload_file: UploadFile | None = File(None), template_blob: str = Form(""), payload_file_blob: str = Form("")):
     """Dry run: contract validation + full render in memory; returns the report (page plans, warnings) without the file."""
     from .engine import render
 
     m = _manifest(manifest)
-    p = await _payload(m, payload, payload_file)
-    _, rep = render(await _read(template, "template"), m, p)
+    p = await _payload(m, payload, payload_file, payload_file_blob)
+    _, rep = render(await _read(template, "template", blob_ref=template_blob), m, p)
     return rep.model_dump(mode="json")
 
 
 @app.post("/api/render", dependencies=[Depends(require_key)])
-async def render_ep(template: UploadFile = File(...), manifest: str = Form(...), payload: str = Form(""),
-                    payload_file: UploadFile | None = File(None), format: str = Query("json", pattern="^(json|pptx)$"),
-                    qa: bool = Query(False)):
-    """Render a deck. format=json returns {report, file_b64, filename}; format=pptx returns the file itself."""
+async def render_ep(template: UploadFile | None = File(None), manifest: str = Form(...), payload: str = Form(""),
+                    payload_file: UploadFile | None = File(None), template_blob: str = Form(""), payload_file_blob: str = Form(""),
+                    format: str = Query("json", pattern="^(json|pptx)$"), qa: bool = Query(False), preview: bool = Query(True)):
+    """Render a deck.
+
+    format=json returns {report, preview, file_b64 | download}: outputs too big to inline are stored in Blob and
+    `download` is a URL to stream them. format=pptx returns the file (or redirects to the Blob download).
+    """
     from .engine import render
 
     m = _manifest(manifest)
-    p = await _payload(m, payload, payload_file)
-    data, rep = render(await _read(template, "template"), m, p, qa=qa)
+    p = await _payload(m, payload, payload_file, payload_file_blob)
+    data, rep = render(await _read(template, "template", blob_ref=template_blob), m, p, qa=qa)
     filename = f"{m.template}.pptx"
+    too_big = len(data) > MAX_INLINE_OUTPUT and HOSTED
+    download = None
+    if too_big:
+        if not blobstore.enabled():
+            raise HTTPException(413, f"the rendered deck is {len(data) / 1e6:.1f} MB, too big to return inline here; "
+                                     "connect a Vercel Blob store to the project, or run locally")
+        download = "/api/blob/download?pathname=" + await blobstore.store_output(m.template, data)
     if format == "pptx":
+        if download:
+            from fastapi.responses import RedirectResponse
+
+            return RedirectResponse(download, status_code=303)
         errors = sum(1 for f in rep.findings if f.level == "error")
         return Response(data, media_type=PPTX_MIME, headers={
             "Content-Disposition": f'attachment; filename="{filename}"', "X-Render-Ok": str(rep.ok).lower(),
             "X-Render-Errors": str(errors), "X-Render-Slides": str(rep.slides_out)})
-    return {"report": rep.model_dump(mode="json"), "file_b64": base64.b64encode(data).decode(), "filename": filename}
+    out: dict[str, Any] = {"report": rep.model_dump(mode="json"), "filename": filename}
+    if download:
+        out["download"] = download
+    else:
+        out["file_b64"] = base64.b64encode(data).decode()
+    if preview:
+        from .analyze import analyze
+
+        a = analyze(data, m.template)
+        out["preview"] = {"slides": a["slides"], "slide_size": a["slide_size"]}
+    return out
+
+
+# ------------------------------------------------------------------ large files (Vercel Blob)
+@app.post("/api/blob/upload", dependencies=[Depends(require_key)])
+async def blob_upload(body: dict):
+    """Handshake for browser uploads straight to Blob (@vercel/blob/client `upload()` with handleUploadUrl)."""
+    if not blobstore.enabled():
+        raise HTTPException(400, "Blob storage is not connected to this deployment")
+    try:
+        return blobstore.handle_upload_event(body)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/blob/download")
+async def blob_download(pathname: str):
+    """Stream a rendered deck that was too big to return inline."""
+    from contextlib import AsyncExitStack
+
+    from fastapi.responses import StreamingResponse
+    from starlette.background import BackgroundTask
+
+    if not blobstore.enabled():
+        raise HTTPException(404, "Blob storage is not connected")
+    stack = AsyncExitStack()
+    try:
+        dl = await stack.enter_async_context(blobstore.stream_output(pathname))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 - not found / expired
+        await stack.aclose()
+        raise HTTPException(404, "not found (outputs are kept for 24 hours)") from exc
+    name = pathname.rsplit("/", 1)[-1]
+    return StreamingResponse(dl, media_type=PPTX_MIME, background=BackgroundTask(stack.aclose),
+                             headers={"Content-Disposition": f'attachment; filename="{name}"', "X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/api/blob/cleanup", include_in_schema=False)
+async def blob_cleanup(authorization: Optional[str] = Header(default=None)):
+    """Daily Vercel cron: delete uploads and outputs older than 24 hours."""
+    secret = os.environ.get("CRON_SECRET")
+    if secret and authorization != f"Bearer {secret}":
+        raise HTTPException(401, "unauthorized")
+    if not blobstore.enabled():
+        return {"enabled": False, "deleted": 0}
+    return {"enabled": True, "deleted": await blobstore.cleanup()}
 
 
 # ------------------------------------------------------------------ change management
 @app.post("/api/diff", dependencies=[Depends(require_key)])
-async def diff_ep(base_template: UploadFile = File(...), base_manifest: str = Form(...), cand_template: UploadFile = File(...),
+async def diff_ep(base_template: UploadFile | None = File(None), base_manifest: str = Form(...), cand_template: UploadFile | None = File(None),
                   cand_manifest: str = Form(""), payloads: str = Form(...), renames: str = Form(""), acknowledged: str = Form(""),
-                  visual: bool = Query(True)):
+                  base_template_blob: str = Form(""), cand_template_blob: str = Form(""), visual: bool = Query(True)):
     """Regression: render baseline and candidate versions against the same payloads and compare contract, layout and pixels.
     Without `cand_manifest`, the candidate is analyzed and the baseline's settings are carried over automatically."""
     from .analyze import analyze
     from .diff import regress
 
     bm = _manifest(base_manifest)
-    ct = await _read(cand_template, "candidate template")
+    ct = await _read(cand_template, "candidate template", blob_ref=cand_template_blob)
     mapping = None
     rn = _json(renames, "renames", None)
     if cand_manifest:
@@ -241,7 +332,7 @@ async def diff_ep(base_template: UploadFile = File(...), base_manifest: str = Fo
         plist = [plist]
     if not plist:
         raise HTTPException(400, "send at least one golden payload")
-    result = regress(await _read(base_template, "baseline template"), bm, ct, cm, plist, rn or {}, visual=visual,
+    result = regress(await _read(base_template, "baseline template", blob_ref=base_template_blob), bm, ct, cm, plist, rn or {}, visual=visual,
                      acknowledged=_json(acknowledged, "acknowledged", []))
     result["candidate_manifest"] = cm.model_dump(mode="json")
     result["mapping"] = mapping

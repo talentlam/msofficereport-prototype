@@ -13,7 +13,7 @@ PowerPoint first; the contract and payload are format-agnostic so Word and Excel
 python -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
 uvicorn app:app --reload            # API + built UI on http://127.0.0.1:8000  (API docs: /api/docs)
-pytest -q                           # 25 tests; QA/visual tests run when LibreOffice is installed
+pytest -q                           # 29 tests; QA/visual tests run when LibreOffice is installed
 ```
 
 UI development: `cd web && npm install && npm run dev` (proxies `/api` to port 8000). `npm run build` writes the UI into `public/`, which is committed so Vercel can serve it without a Node build.
@@ -61,14 +61,15 @@ otpl diff --base-template sample/template_v1.pptx --base-manifest sample/manifes
 | `POST /api/validate` | Dry run: full render in memory, report only |
 | `POST /api/render?format=json\|pptx` | Render; JSON returns `{report, file_b64}` |
 | `POST /api/diff` | Regression report for a candidate template |
+| `POST /api/blob/upload`, `GET /api/blob/download` | Large files via Vercel Blob (any file field also accepts `<field>_blob` = an uploaded pathname) |
 
 Set `OTPL_API_KEY` to require an `x-api-key` header on POST endpoints.
 
 ## Hosted limits (Vercel)
 
-- Request bodies ≤ ~4.5 MB, so the API rejects files over 4 MB. Run locally for bigger decks.
-- No LibreOffice on Vercel functions: the render-QA overflow check and the pixel diff run locally or in CI (`otpl render --qa`, `otpl diff`). Everything else runs hosted.
-- Stateless: templates, manifests and payloads live in your browser session. Persistence (Postgres + blob storage), versions/channels and batch renders are the next milestone.
+- **File size:** Vercel functions accept ~4.5 MB request bodies, so files up to 4 MB go straight to the API. With a **Vercel Blob store connected** to the project (Storage → Create → Blob → private → connect to `msofficereport-prototype`; this adds `BLOB_READ_WRITE_TOKEN`), the UI uploads bigger files directly to the private store and the API reads them from there: limit **30 MB** (`OTPL_MAX_UPLOAD_MB`). Rendered decks too big to return inline are written back to the store and streamed. A daily cron (`/api/blob/cleanup`) deletes uploads and outputs older than 24 hours. Locally there's no 4 MB cap.
+- **No LibreOffice on Vercel functions:** the render-QA overflow check and the pixel diff run locally or in CI (`otpl render --qa`, `otpl diff`, and the GitHub Actions workflow). Pagination itself uses the font-metric estimator and works everywhere.
+- **Stateless:** templates, manifests and payloads live in your browser session. Persistence (Postgres), template versions/channels and batch renders are the next milestone.
 
 ## Layout
 
