@@ -369,6 +369,21 @@ def fill_chart(gframe, slot: ChartSlot, value: dict, styles: dict[str, StyleSpec
     return SlotReport(slot=slot.id, type="chart", details={"series": len(series), "categories": len(value.get("categories", []))})
 
 
+def normalize_chart_ids(chart) -> int:
+    """Rewrite negative axis ids (python-pptx writes e.g. -2068027336) as the same unsigned 32-bit value.
+
+    The schema types c:axId/c:crossAx as unsignedInt; PowerPoint tolerates negatives but the Open XML
+    validator rejects them. Every occurrence maps the same way, so axis references stay consistent.
+    """
+    n = 0
+    for el in chart._chartSpace.iter(f"{C}axId", f"{C}crossAx"):
+        v = el.get("val")
+        if v and v.startswith("-"):
+            el.set("val", str(int(v) & 0xFFFFFFFF))
+            n += 1
+    return n
+
+
 def _apply_series_snapshot(ser, spPr, marker) -> None:
     old = ser.find(f"{C}spPr")
     if old is not None:

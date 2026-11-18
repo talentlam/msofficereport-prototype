@@ -20,14 +20,15 @@ from .fonts import FontResolver, row_heights_pt
 from .layout import plan_pages
 from .models import EMU_PER_INCH, EMU_PER_PT, ChartSlot, ImageSlot, Manifest, RenderReport, SlotReport, TableSlot, TextSlot
 from .ooxml import clone_slide, delete_slide, find_shape, iter_shapes, remove_shape, slide_index
-from .render import apply_font_scale, apply_merges, fill_chart, fill_image, fill_table, fill_text_slot, table_font_bases
+from .render import apply_font_scale, apply_merges, normalize_chart_ids, fill_chart, fill_image, fill_table, fill_text_slot, table_font_bases
 
 
 def _sha(b: bytes) -> str:
     return hashlib.sha256(b).hexdigest()
 
 
-def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool = True, qa: bool = False) -> tuple[bytes, RenderReport]:
+def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool = True, qa: bool = False,
+           validate_ooxml: bool = False) -> tuple[bytes, RenderReport]:
     report = RenderReport(template_sha256=_sha(template), manifest_version=manifest.version,
                           payload_sha256=_sha(json.dumps(payload, sort_keys=True, default=str).encode()))
     if validate:
@@ -116,6 +117,11 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
     for path in sorted(missing_tokens):
         report.add("error" if validate else "warning", "missing_token", f"no value for {{{{{path}}}}}")
 
+    for slide in prs.slides:
+        for shp in iter_shapes(slide.shapes):
+            if getattr(shp, "has_chart", False) and shp.has_chart:
+                normalize_chart_ids(shp.chart)
+
     # ---- 3. measure + paginate
     paginated: set[int] = set()
     for slide, src_id, sh, slot, types, sr in table_jobs:
@@ -140,6 +146,18 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
 
     for problem in structural_check(data):
         report.add("error", "package_structure", problem)
+    if validate_ooxml:
+        from .qa import ooxml_validate
+
+        res = ooxml_validate(data)
+        report.ooxml_validation = res
+        if res is None:
+            report.add("info", "ooxml_validator_missing", "install openxml-audit to validate the package against the Open XML schemas")
+        elif not res["valid"]:
+            parts = sorted({e["part"] for e in res["errors"]})
+            report.add("warning", "ooxml_invalid",
+                       f"{len(res['errors'])}{'+' if res['truncated'] else ''} Open XML validation issue(s) in {', '.join(parts[:5])}"
+                       f"{' …' if len(parts) > 5 else ''}; PowerPoint may offer to repair the file")
     if qa:
         from .qa import qa_check
 

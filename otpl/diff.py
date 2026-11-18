@@ -136,19 +136,22 @@ def regress(base_template: bytes, base_manifest: Manifest, cand_template: bytes,
         migrated = migrate_payload(payload, renames)
         validation = validate_payload(cand_manifest, migrated)
         b_out, b_rep = render(base_template, base_manifest, payload, validate=False)
-        c_out, c_rep = render(cand_template, cand_manifest, migrated, validate=False)
+        c_out, c_rep = render(cand_template, cand_manifest, migrated, validate=False, validate_ooxml=True)
         changes = layout_diff(b_rep, c_rep, base_geo, cand_geo, renames)
         for c in changes:
             c["acknowledged"] = (c["kind"], c["slot"]) in ack
         run: dict[str, Any] = {"payload": i, "validation_errors": validation, "changes": changes,
-                               "base": {"slides": b_rep.slides_out, "ok": b_rep.ok}, "candidate": {"slides": c_rep.slides_out, "ok": c_rep.ok}}
+                               "base": {"slides": b_rep.slides_out, "ok": b_rep.ok}, "candidate": {"slides": c_rep.slides_out, "ok": c_rep.ok},
+                               "ooxml": c_rep.ooxml_validation}
         if visual:
             run["visual"] = visual_diff(b_out, c_out)
         runs.append(run)
     blocking = [c for r in runs for c in r["changes"] if c["gate"] and not c["acknowledged"]]
     invalid = any(r["validation_errors"] for r in runs)
+    # The candidate's output must pass Open XML validation (predicts PowerPoint's repair prompt)
+    broken = [r for r in runs if r.get("ooxml") and not r["ooxml"]["valid"]]
     only_renames = contract["level"] == "breaking" and all(c["change"] == "renamed" for c in contract["changes"] if c["level"] == "breaking")
-    if (contract["level"] == "breaking" and not only_renames) or invalid:
+    if (contract["level"] == "breaking" and not only_renames) or invalid or broken:
         verdict = "fail"
     elif only_renames:
         verdict = "review"
@@ -163,6 +166,8 @@ def regress(base_template: bytes, base_manifest: Manifest, cand_template: bytes,
         reasons.append("breaking contract change")
     if invalid:
         reasons.append("existing payloads no longer validate")
+    if broken:
+        reasons.append("candidate output fails Open XML validation (PowerPoint may offer to repair it)")
     if blocking:
         reasons.append(f"{len(blocking)} unacknowledged layout change(s)")
     return {"verdict": verdict, "reasons": reasons, "contract": contract, "renames": renames, "runs": runs,
@@ -183,6 +188,11 @@ def html_report(result: dict) -> str:
     out.append("</table>")
     for r in result["runs"]:
         out.append(f"<h2>Payload {r['payload'] + 1}</h2><p>Slides: {r['base']['slides']} → {r['candidate']['slides']}</p>")
+        ox = r.get("ooxml")
+        if ox:
+            out.append(f"<p>Open XML validation ({esc(ox['validator'])}): <b>{'valid' if ox['valid'] else 'INVALID'}</b></p>")
+            if not ox["valid"]:
+                out.append("<ul>" + "".join(f"<li>{esc(e['part'])} {esc(e['path'] or '')}: {esc(e['message'])}</li>" for e in ox["errors"][:20]) + "</ul>")
         if r["validation_errors"]:
             out.append("<p><b>Validation errors against the candidate contract:</b></p><ul>" + "".join(f"<li>{esc(e['path'])}: {esc(e['message'])}</li>" for e in r["validation_errors"]) + "</ul>")
         out.append("<table><tr><th>Kind</th><th>Slot</th><th>Before</th><th>After</th><th>Gates publish?</th></tr>")

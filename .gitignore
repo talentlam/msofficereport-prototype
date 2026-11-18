@@ -9,3 +9,5 @@ out/
 .vercel
 .DS_Store
 web/tsconfig.tsbuildinfo
+tools/ooxml-validate/bin/
+tools/ooxml-validate/obj/
