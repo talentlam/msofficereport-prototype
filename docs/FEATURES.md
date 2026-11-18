@@ -1,0 +1,314 @@
+# Feature guide
+
+Everything the prototype does today, and how to use each feature. For the architecture see [`PLAN.md`](PLAN.md); for the next milestone see [`persistence.md`](persistence.md).
+
+**Contents:** [The workflow](#the-workflow) · [Slots](#1-slots) · [Tokens and formatters](#2-tokens-and-formatters) · [Tables: row types and grouping](#3-tables-row-types-and-grouping) · [Styles](#4-styles-style-keys-and-the-style-map) · [Conditional formatting](#5-conditional-formatting) · [Merged cells](#6-merged-cells) · [Overflow and pagination](#7-overflow-and-pagination) · [Rich text](#8-rich-text) · [Charts](#9-charts) · [Images](#10-images) · [Repeat and conditional slides](#11-repeat-and-conditional-slides) · [Getting data in](#12-getting-data-in) · [Template changes and regression](#13-template-changes-and-regression) · [Large files and blob storage](#14-large-files-and-blob-storage) · [Interfaces](#15-interfaces-ui-cli-api) · [Limits](#16-known-limits)
+
+## The workflow
+
+```text
+1. Upload a .pptx          → the analyzer proposes slots (tables, charts, text, images, {{tokens}})
+2. Confirm the manifest    → rename slots, pick row types, styles, rules, merges, overflow policy
+3. Get the contract        → JSON Schema of the data the template needs (+ a sample payload or Excel sheet)
+4. Render                  → payload (JSON / Excel / SQL) → validate → fill → paginate → .pptx + report
+```
+
+In the web UI, click **Load sample** to walk these four steps with a ready-made monthly review deck.
+
+---
+
+## 1. Slots
+
+A slot is a shape the engine fills with data.
+
+| Type | Fills | Payload |
+| --- | --- | --- |
+| `table` | A PowerPoint table, row by row from prototype rows | `{"rows": [...]}` |
+| `chart` | A native chart (data and embedded workbook rewritten, so "Edit Data" works) | `{"categories": [...], "series": [...]}` |
+| `rich_text` / `text` | A text box or placeholder | String, Markdown-lite or a run list |
+| `image` | A picture, keeping position and crop frame | Data URI or base64 |
+
+**How to:**
+
+- **Tag in PowerPoint (recommended).** In the Selection Pane (Home → Arrange → Selection Pane), name a shape `slot:sales_table`. The id becomes `sales_table`.
+- **Let the analyzer find them.** Tables and charts are detected automatically; you confirm or rename them in step 2.
+- Mark a slot `optional: true` if the data may leave it out.
+
+## 2. Tokens and formatters
+
+Put `{{path|formatter:arg}}` anywhere in text: titles, text boxes, table cells. The path reads from the payload (`{{client.name}}`). Inside a table's prototype row, `{{.field}}` reads from that row's cells.
+
+| Formatter | Example | Output |
+| --- | --- | --- |
+| `currency[:CODE]` | `{{kpi.revenue\|currency}}`, `\|currency:EUR` | `$359,407`, `359 407 €` (locale-aware) |
+| `number[:dp]` | `{{.units\|number}}` | `6,955` |
+| `pct[:dp]` | `{{.margin\|pct:1}}` | `22.1%` |
+| `signed_pct[:dp]` | `{{kpi.mom\|signed_pct:1}}` | `+12.4%` |
+| `arrow[:band]` | `{{.mom\|arrow:0.01}}` | `▲` / `▼` / `▬` (flat within ±band) |
+| `date[:fmt]` | `{{period.end\|date:%B %Y}}` | `October 2026` |
+| `upper`, `lower`, `title` | `{{client.name\|upper}}` | `ACME CORP` |
+| `default:'text'` | `{{note\|default:'n/a'}}` | `n/a` when empty |
+
+Chain formatters left to right: `{{x|default:0|currency}}`. Templates are logic-less: there are no `if` or loop tags, and nothing is evaluated. Conditions and repeats live in the manifest (sections 5, 6 and 11).
+
+## 3. Tables: row types and grouping
+
+Every data row says what kind of row it is (`row_type`). The engine copies the matching **prototype row** from the template for each data row, so whoever designs the template owns the look: fills, borders, fonts, heights and spans.
+
+**How to set up the template table:**
+
+1. Row 0: header.
+2. Next rows: one prototype row per row type, e.g. row 1 `group0` (region header, navy, spans all columns), row 2 `detail`, row 3 `subtotal`, row 4 `total`.
+3. Put `{{.field|formatter}}` tokens in the prototype cells, or leave them plain and set `column_formats`.
+4. Static text in a prototype row (e.g. "Total") is kept when the data has no value for that column.
+
+Manifest:
+
+```json
+"columns": ["region", "product", "units", "revenue"],
+"row_types": {"group0": {"proto_row": 1}, "detail": {"proto_row": 2}, "subtotal": {"proto_row": 3}, "total": {"proto_row": 4}}
+```
+
+Payload:
+
+```json
+{"rows": [
+  {"row_type": "group0",   "cells": {"region": "North"}},
+  {"row_type": "detail",   "cells": {"product": "Widgets", "units": 1200, "revenue": 48000}},
+  {"row_type": "subtotal", "cells": {"region": "North subtotal", "units": 2150, "revenue": 92200}},
+  {"row_type": "total",    "cells": {"units": 6955, "revenue": 359407}}
+]}
+```
+
+**Grouped rows from a database.** Your query returns a column that says what each row is; the binding maps it to a row type.
+
+```yaml
+sales_table:
+  query: |
+    SELECT region, product, SUM(units) AS units, SUM(revenue) AS revenue,
+           GROUPING_ID(region, product) AS gid
+    FROM sales WHERE client_id = :client_id
+    GROUP BY ROLLUP(region, product)
+    ORDER BY region NULLS LAST, gid, product
+  shape: table
+  map:
+    row_type: {from: gid, values: {"3": total, "1": subtotal, "0": detail}}   # column value -> row type
+    group_header: {by: region, row_type: group0, cells: {region: region}}     # insert a header row when region changes
+    cells_by_type:                                                            # optional: different columns per row type
+      detail: {product: product, units: units, revenue: revenue}
+      total:  {units: units, revenue: revenue}
+```
+
+Any column works, not just `GROUPING_ID()`: e.g. `row_type: {from: kind, values: {H: group0, D: detail, T: total}}`, or `row_type: kind` if the column already holds the type names.
+
+## 4. Styles: style keys and the style map
+
+Data never sends colours. It sends **semantic keys**, and the manifest decides what each key looks like.
+
+```json
+"style_map": {
+  "negative":  {"font_color": "#C00000"},
+  "highlight": {"fill": "#FFF4CC", "bold": true},
+  "muted":     {"font_color": "tx1", "italic": true}
+}
+```
+
+- Properties: `fill`, `font_color`, `bold`, `italic`, `underline`. Colours are `#RRGGBB` or theme names (`accent1`–`accent6`, `tx1`, `tx2`, `bg1`, `bg2`, `dk1`, `lt1`, `hlink`). Prefer theme names, so a client theme swap still works.
+- A style map can be global (manifest level) or per table (slot level; it wins).
+- **From data:** a row sends `"style": "highlight"` (whole row) or `"style": {"product": "highlight"}` (one cell).
+- **Raw colours:** `"raw_style": {"fill": "#FF0000"}` only works when the slot has `allow_inline_style: true`; the report counts every use.
+
+**Precedence (later wins):** prototype row → `style_map[row_type]` → rules → data style keys → raw overrides.
+
+## 5. Conditional formatting
+
+Rules live in the table slot's `rules` list and are **re-evaluated on every render against the whole data set**. Thresholds, averages, rankings and colour scales therefore follow the data when it refreshes.
+
+| You want | Rule |
+| --- | --- |
+| Negative revenue in red | `{"when": "revenue < 0", "cell": "revenue", "style": "negative"}` |
+| Whole row muted for a status | `{"when": "status == 'closed'", "style": "muted"}` |
+| Several conditions | `{"when": "units > 100 and revenue < 0 or flag == true", ...}` |
+| Above average | `{"when": "revenue >= @avg", "cells": ["product", "revenue"], "style": "highlight"}` |
+| Best product overall | `{"top": 1, "by": "revenue", "cells": ["product"], "style": "best"}` |
+| Best product **per region** (grouped rows) | `{"top": 1, "by": "revenue", "scope": "group", "style": "best"}` |
+| Best product per region (flat rows) | `{"top": 1, "by": "revenue", "scope": "group", "group_by": "region", "style": "best"}` |
+| Bottom 3 | `{"bottom": 3, "by": "margin", "cell": "margin", "style": "negative"}` |
+| Heat-map colour scale | `{"cell": "margin", "scale": {"stops": [[0, "#F8696B"], [0.2, "#FFEB84"], [0.4, "#63BE7B"]]}}` |
+| Colour scale on the text | add `"target": "font_color"` inside `scale` |
+| Trend arrows | Not a rule: use the `arrow` formatter in the cell, `{{.mom\|arrow}}` |
+
+Details:
+
+- **Operators:** `< <= > >= == != in not in`, joined with `and` / `or`. Literals: numbers, `'strings'`, `true`/`false`, `null`, `[lists]`.
+- **Aggregates:** `@avg`, `@min`, `@max`, `@median`, `@sum`, computed over the same field.
+- **`row_types`** limits a rule to some rows. Rules that use aggregates, ranks or scales default to `detail` rows, so subtotals and totals don't skew them. `row_type` can also be used in a condition: `"when": "row_type == 'total'"`.
+- **Targets:** `cell` (one column), `cells` (several), or neither (the whole row).
+- **`scope: "group"`:** aggregates and ranks are computed per group. Groups are runs of matching rows between other row types (e.g. between `group0` headers), and with `group_by` a new group also starts when that field changes.
+- **Ties:** `top`/`bottom` include ties.
+- **Colour scales:** need `#RRGGBB` stops in ascending order (theme colours can't be blended). Values outside the range clamp to the end colours.
+- Bad rules are rejected when the manifest is saved, or reported as `bad_rule` in the render report.
+
+## 6. Merged cells
+
+**Horizontal (template-owned).** Merge cells in a prototype row in PowerPoint, for example a group header that spans all columns. Every cloned row keeps the span. Nothing to configure.
+
+**Vertical (data-driven).** Merge repeated values down a column:
+
+```json
+"merge": {"columns": ["region", "product"], "row_types": ["detail"], "mode": "merge"}
+```
+
+- **Columns are hierarchical:** a `product` run never crosses a `region` boundary.
+- **`mode: "blank"`:** keeps separate cells and hides the repeats, which is lighter and keeps zebra striping and borders intact.
+- **Which rows merge:** only rows of the listed `row_types` (default `detail`). Any other row breaks a run, and empty values never merge.
+- **Pagination:** merges are planned **after** pagination, so a merged cell never crosses a slide and each continuation slide shows the value again at its top.
+- **In the UI:** the table editor has "Merge repeated values in columns" and a merge/blank switch.
+
+## 7. Overflow and pagination
+
+The engine measures every row with real font metrics before writing the file, then applies the table's `options.overflow` policy:
+
+| Policy | Behaviour |
+| --- | --- |
+| `paginate` (default) | Spill onto continuation slides |
+| `shrink` | Reduce fonts down to `min_font_pt`, then paginate if still too tall |
+| `truncate` | Show what fits plus a "+ n more rows" row |
+| `error` | Fail the render |
+| `none` | Ignore (reported as a warning) |
+
+Pagination options:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `repeat_header` | `true` | Header row on every page |
+| `keep_with_next` | `["group0", "group1"]` | Never end a page on these row types |
+| `min_rows_last_page` | `3` | Orphan control (no lonely Total row) |
+| `continuation_top_in` | same as page 1 | Move the table higher on continuation slides |
+| `continuation_keep` | `[]` | Other slots to keep on continuation slides (the rest are removed) |
+| `continuation_title` | `" (cont. {page}/{pages})"` | Title suffix |
+| `max_bottom_in` | slide height − 0.5in | Lowest edge the table may reach |
+| `safety_margin` | `0.04` | Spare height left for renderer differences |
+
+**Text boxes:** `options.overflow` is `shrink` (down to `min_font_pt`), `truncate` (with "…") or `none`.
+
+Only one table per slide can paginate; a second one on the same slide is truncated.
+
+## 8. Rich text
+
+A text slot accepts three forms, all styled with the template's font:
+
+- **Plain:** `"Revenue grew 12%"`.
+- **Markdown-lite:** `**bold**`, `_italic_`, `[text](url)`, `- bullets` (which use the template's indents), and line breaks. Bare emails and URLs become links unless the slot sets `autolink: false`.
+- **Run list:** `[{"text": "12%", "bold": true}, {"text": "ops@acme.com", "link": "mailto:ops@acme.com"}]`.
+
+## 9. Charts
+
+```json
+"revenue_trend": {
+  "categories": ["Aug", "Sep", "Oct"],
+  "series": [{"name": "Revenue", "values": [455, 490, 551], "style": "revenue"},
+             {"name": "Target",  "values": [460, 480, 500], "style": "target"}],
+  "number_format": "$#,##0\"k\"",
+  "highlight": [{"category": "Oct", "style": "highlight"}]
+}
+```
+
+- **Series styling:** `series_styles` in the manifest maps a style key to the template series whose formatting it copies (`{"revenue": 0, "target": 1}`).
+- **Point highlights:** `highlight` colours one point using a style-map entry that has a `fill`.
+- **XY charts:** series carry `points: [[x, y], ...]` instead of `values`.
+- **Long-format SQL** (`month, series, value`): pivot it in the binding with `pivot: {index: month, columns: series, values: value}`.
+
+## 10. Images
+
+Send a data URI or base64: `"logo": "data:image/png;base64,..."`, or `{"data_uri": "...", "fit": "cover"}`. The `fit` options are `contain` (default), `cover` (crops to fill) and `stretch`. URLs are not fetched in the prototype.
+
+## 11. Repeat and conditional slides
+
+These go in the manifest's `slides` list, keyed by slide id:
+
+```json
+"slides": [
+  {"slide_id": 258, "repeat": "regions"},           // one slide per item; tokens use {{item.name}}
+  {"slide_id": 259, "include_if": "incidents.rows"}  // dropped when empty or false
+]
+```
+
+On a repeated slide, a slot whose id matches a key in the item takes its data from that item (e.g. each region's own chart).
+
+## 12. Getting data in
+
+| Mode | How |
+| --- | --- |
+| **JSON (push)** | `POST /api/render` with `payload`; or `otpl render -p payload.json` |
+| **Excel (push)** | Download the payload workbook (`/api/sample-payload?format=xlsx` or `otpl sample-payload --xlsx`). Fill sheet `fields` (path, value) and one sheet per table (`row_type`, columns…, `style`) and per chart. Upload it to `/api/payload/from-excel`. |
+| **SQL bindings (pull)** | A YAML file with one SQL query per field and a `shape` (`value`, `row`, `rows`, `table`, `chart`). Run it with `/api/resolve` or `otpl render --bindings bindings.yaml --data data.xlsx --param client_id=GLOBEX`. In the prototype, each sheet of the uploaded workbook is a SQL table (DuckDB). Production points `source` at Snowflake or Postgres (`type: sqlalchemy, url_env: SNOWFLAKE_URL`) with the same queries. |
+
+Always check first with `POST /api/validate`. It runs a full render in memory and returns only the report: contract errors, missing tokens, unknown styles, overflow decisions and the page plan.
+
+## 13. Template changes and regression
+
+- **Re-upload a changed deck:** `POST /api/analyze` with `base_manifest`, or `otpl analyze new.pptx --base old.json`. Slots are matched to the old version by name or position, and their settings are carried over. The response lists matched, new, missing and renamed slots.
+- **Regression report:** `POST /api/diff`, or `otpl diff --base-template … --cand-template … -p payload.json -o report.html`. It shows:
+  - the contract diff (none / additive / breaking)
+  - whether the payload still validates
+  - the layout diff (pages, rows, geometry), which is the gate
+  - a pixel diff for review (needs LibreOffice)
+- **Coming next:** saved versions, publish channels and pinning are the next milestone ([`persistence.md`](persistence.md)).
+
+## 14. Large files and blob storage
+
+Vercel functions accept about 4.5 MB per request. Without a blob store, files up to **4 MB** work directly. With one connected:
+
+- the browser uploads files up to 30 MB (`OTPL_MAX_UPLOAD_MB`) straight to the store, and the API reads them by pathname (`<field>_blob` form fields)
+- rendered decks too big to return inline are written back to the store and streamed from `/api/blob/download`
+- a daily cron (`/api/blob/cleanup`, 07:00 UTC) deletes everything under `uploads/` and `outputs/` older than 24 hours
+
+### Choosing a free store for the prototype
+
+| Option | Free allowance | Works with this code today? | Good to know |
+| --- | --- | --- | --- |
+| **Vercel Blob (recommended)** | Hobby: 1 GB stored, 10,000 simple ops (reads) and 2,000 advanced ops (uploads, lists) per month, 10 GB transfer | **Yes**: no code change | If a Hobby account goes over the limits, Blob is blocked for up to 30 days instead of being billed. The 24-hour cleanup keeps storage tiny. |
+| Cloudflare R2 | 10 GB, 1M writes, 10M reads per month, no egress fees | No: needs an S3-style adapter in `blobstore.py` and a different browser upload | Signup may ask for a card even within the free tier |
+| Supabase Storage | 1 GB, 50 MB max per file | No: needs an adapter | Free projects pause after a week of inactivity. Attractive if you also use Supabase Postgres for persistence. |
+
+For a short-lived prototype that needs little space, **Vercel Blob** is the pick: it's free on Hobby, the code already supports it, it lives in the same dashboard as the deployment, and deleting it later is one click.
+
+**Steps (about 2 minutes):**
+
+1. Vercel dashboard → project **msofficereport-prototype** → **Storage** → **Create** → **Blob**.
+2. Name it (e.g. `otpl-prototype`), choose **Private** access, and create it.
+3. **Connect** it to the project for Production (and Preview if you test preview deployments). This adds `BLOB_READ_WRITE_TOKEN`.
+4. **Redeploy** (environment variables apply to new deployments only).
+5. Optional: add a `CRON_SECRET` environment variable so only Vercel's cron can call `/api/blob/cleanup`.
+6. Check: upload a file over 4 MB in the UI. It should go through the store instead of failing.
+
+**When you're done:** Storage → the store → Settings → **Delete store**. The app falls back to the 4 MB direct path automatically.
+
+## 15. Interfaces: UI, CLI, API
+
+**UI:** `/` on the deployment, or `uvicorn app:app --reload` locally. The steps are Template → Data → Render → Compare.
+
+**CLI:**
+
+```bash
+otpl sample -o sample/
+otpl analyze deck.pptx -o manifest.json
+otpl contract manifest.json
+otpl sample-payload manifest.json --xlsx payload.xlsx
+otpl render -t sample/template_v1.pptx -m sample/manifest.json -p sample/payload.json -o out.pptx --qa
+otpl diff --base-template sample/template_v1.pptx --base-manifest sample/manifest.json --cand-template sample/template_v2.pptx -p sample/payload.json -o regression.html
+```
+
+**API:** interactive docs are at `/api/docs`. The endpoints are `analyze`, `contract`, `sample-payload`, `payload/from-excel`, `resolve`, `validate`, `render`, `diff` and `blob/*`. Set `OTPL_API_KEY` to require an `x-api-key` header on POST endpoints.
+
+## 16. Known limits
+
+- **PowerPoint only for now:** Word and Excel are planned.
+- **No saved state:** templates and manifests live in the browser session until the persistence milestone.
+- **No LibreOffice on Vercel:** render QA and pixel diffs run locally or in CI; pagination itself works everywhere.
+- **Pagination:** one paginating table per slide; no paginating tables inside grouped shapes.
+- **Merges are measured conservatively:** rows are measured before merging, so a table may paginate slightly earlier than strictly needed.
+- **Charts:** combo charts map series to plots in template order.
+- **Images:** URLs are not fetched (data URI or base64 only).
+- **Real PowerPoint:** outputs (including merged cells) are checked with LibreOffice and structural checks; open them in PowerPoint before relying on them.
