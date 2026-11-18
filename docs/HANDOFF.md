@@ -41,15 +41,18 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
 - YAML 1.1 parses a bare `on:` key as True (use `by:` in group_header).
 - SVG wireframes must use points, not EMU (Chrome won't draw huge font sizes).
 - Vercel limits: ~4.5 MB request/response bodies; no LibreOffice in functions.
-- blobstore.client_token is a port of @vercel/blob's generateClientTokenFromReadWriteToken and is
-  test-locked byte-for-byte (tests/test_blob.py). Keep it identical.
+- blobstore.client_token is a port of @vercel/blob's generateClientTokenFromReadWriteToken (read-write-token
+  stores) and blobstore.presign a port of its presign() (token-less OIDC stores, BLOB_STORE_ID). Both are
+  test-locked byte-for-byte (tests/test_blob.py). Keep them identical.
+- The connected store is token-less (OIDC): there is no BLOB_READ_WRITE_TOKEN. The _VercelHeaders middleware
+  in api.py hands request headers to the vercel SDK so it finds x-vercel-oidc-token.
 
 ## Open items / next steps
-1. 30 MB uploads: code deployed but OFF until a Vercel Blob store (private) is connected to the
-   project (adds BLOB_READ_WRITE_TOKEN), then redeploy. Then test a >4 MB upload end to end and
-   confirm streaming downloads >4.5 MB via /api/blob/download (untested).
+1. 30 MB uploads: a private Blob store is connected (OIDC; /api/health shows blob_mode "oidc") and the
+   server side is verified live (/api/blob/cleanup lists the store). Still to test: a >4 MB browser upload
+   end to end (presigned path) and streaming downloads >4.5 MB via /api/blob/download. Optional: CRON_SECRET.
 2. Persistence: Postgres + blob for templates, manifest versions, channels/pinning, golden payload
-   sets, render history (payload hash + versions).
+   sets, render history (payload hash + versions). Design in docs/persistence.md.
 3. Batch render per client (POST /api/renders:batch, zipped output).
 4. MCP server (list_templates, get_contract, validate_payload, render, get_render).
 5. Snowflake: sqlalchemy source exists (sources: {x: {type: sqlalchemy, url_env: SNOWFLAKE_URL}});
