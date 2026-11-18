@@ -254,7 +254,46 @@ Always check first with `POST /api/validate`. It runs a full render in memory an
   - whether the payload still validates
   - the layout diff (pages, rows, geometry), which is the gate
   - a pixel diff for review (needs LibreOffice)
-- **Coming next:** saved versions, publish channels and pinning are the next milestone ([`persistence.md`](persistence.md)).
+- **Saved versions:** the template library (§13b) keeps every version and gates publishing on this regression.
+
+## 13b. Template library: versions, golden payloads, publishing
+
+Saved templates live in the library (UI step **5 · Library**, or `/api/templates/...`). Locally it needs nothing; hosted it needs a Postgres database (see §14).
+
+1. **Save:** "Save as new template" stores the .pptx (once, by its hash) and your manifest as **draft v1**.
+2. **Add golden payloads:** saved test data, e.g. last month's real payload and an edge case. "Add the current payload" saves what's loaded in step 2.
+3. **Run the regression:** every golden payload is rendered with the draft and its parent version, and compared on four things:
+   - contract changes
+   - whether the payload still validates
+   - layout changes (pages, rows, geometry)
+   - Open XML validity
+   The verdict is **pass**, **review** (e.g. a renamed slot or layout changes) or **fail**.
+4. **Publish:** freezes the version and points the `published` channel at it.
+   - **pass** publishes directly.
+   - **review** needs "I reviewed the changes" (`approve_review: true`).
+   - **fail** always blocks.
+   Any later edit to the draft or the golden set makes the run stale, so you run it again.
+5. **Change it later:**
+   - **Open in editor** loads any version into steps 1–4.
+   - Then use **Save edits to draft vN**, or **Save edits as a new draft** for a published version.
+   - Uploading a new .pptx before saving re-matches the slots against the base version, carries every setting over, and records renamed shapes as **migrations**, so old payloads and bindings keep working.
+6. **Roll out:**
+   - Channels point at versions. "Make published" on an older version is a rollback.
+   - A client can follow a channel or be pinned to one version.
+   - Renders through the library (`POST /api/templates/{slug}/render`) use explicit version > client pin > channel, and record the version and payload hash.
+
+Edits over the API can be small ops instead of a whole manifest (`POST …/versions/{v}/ops`). Each is validated immediately, and slots are addressed by id:
+
+```json
+{"ops": [
+  {"op": "set", "slot": "sales_table", "path": "options.min_rows_last_page", "value": 4},
+  {"op": "add_rule", "slot": "sales_table", "rule": {"when": "revenue < 0", "cell": "revenue", "style": "negative"}},
+  {"op": "set_merge", "slot": "sales_table", "merge": {"columns": ["region"]}},
+  {"op": "rename_slot", "from": "rev_chart", "to": "revenue_chart"}
+]}
+```
+
+Other ops: `unset`, `remove_rule`, `set_style` / `remove_style` (global, or a table's own with `slot`), `set_slide` (repeat / include_if). Locators can't be edited: a slot moves to another shape only through a new template file.
 
 ## 13a. Validating output without LibreOffice
 
@@ -298,6 +337,16 @@ For a short-lived prototype that needs little space, **Vercel Blob** is the pick
 
 **When you're done:** Storage → the store → Settings → **Delete store**. The app falls back to the 4 MB direct path automatically.
 
+### Database for the template library
+
+The library (§13b) stores its metadata in Postgres when hosted. Template files go to the Blob store under `templates/`, which the 24-hour cleanup never touches, so library files count against the 1 GB permanently. Each distinct .pptx is stored once.
+
+1. Vercel dashboard → project → **Storage** → **Create** → **Neon** (or **Supabase**) → free plan → connect to the project. This sets `DATABASE_URL` / `POSTGRES_URL`. `OTPL_DATABASE_URL` overrides both.
+2. Redeploy. `/api/health` should show `"library": "postgres"`, and the tables are created on first use.
+3. Use the provider's **pooled** connection string. Each Vercel invocation is short-lived, so the app opens no pool of its own.
+
+Locally, nothing is needed: the library uses SQLite at `.otpl/library.db` and files under `.otpl/objects/`.
+
 ## 15. Interfaces: UI, CLI, API
 
 **UI:** `/` on the deployment, or `uvicorn app:app --reload` locally. The steps are Template → Data → Render → Compare.
@@ -324,7 +373,7 @@ otpl diff --base-template sample/template_v1.pptx --base-manifest sample/manifes
 ## 16. Known limits
 
 - **PowerPoint only for now:** Word and Excel are planned.
-- **No saved state:** templates and manifests live in the browser session until the persistence milestone.
+- **Template library:** schema migrations are `create_all` for now (Alembic once the schema settles). The library endpoints follow `OTPL_API_KEY` for writes, but reads are open, so set the key or protect the deployment before storing real client data.
 - **No LibreOffice on Vercel:** render QA and pixel diffs run locally or in CI. Pagination and Open XML validation work everywhere (section 13a).
 - **Pagination:** one paginating table per slide; no paginating tables inside grouped shapes.
 - **Merges are measured conservatively:** rows are measured before merging, so a table may paginate slightly earlier than strictly needed.

@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { b64ToFile, download, getJson, Json, postForm, postJson, postJsonBlob, PPTX, setLimits, uploadLimitLabel, XLSX } from "./api";
 import { Badge, FilePick, Findings, JsonEditor, SlideView, SLOT_COLORS } from "./components";
+import { LibraryStep, type Link } from "./Library";
 
-type Step = "template" | "data" | "render" | "compare";
+type Step = "template" | "data" | "render" | "compare" | "library";
 const STEPS: { id: Step; label: string; hint: string }[] = [
   { id: "template", label: "1 · Template", hint: "Upload a deck, confirm its slots" },
   { id: "data", label: "2 · Data", hint: "JSON, Excel or SQL bindings" },
   { id: "render", label: "3 · Render", hint: "Validate, render, download" },
   { id: "compare", label: "4 · Compare versions", hint: "Regression-test a tweak" },
+  { id: "library", label: "5 · Library", hint: "Save versions, test, publish" },
 ];
 const LOCALES = ["en-US", "en-GB", "en-CA", "fr-CA", "fr-FR", "de-DE", "es-ES"];
 
@@ -24,6 +26,7 @@ export default function App() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [link, setLink] = useState<Link>(null);
 
   useEffect(() => { getJson("/api/health").then((h) => { setLimits(h); setHealth(h); }).catch(() => setHealth({ ok: false })); }, []);
 
@@ -37,10 +40,18 @@ export default function App() {
       const s = await getJson("/api/sample");
       const t1 = b64ToFile(s.files.template_v1, "monthly-client-review-v1.pptx", PPTX);
       const a = await postForm("/api/analyze", { template: t1, name: "monthly-client-review" });
-      setTemplate(t1); setAnalysis(a); setManifest(s.manifest); setPayload(s.payload); setBindings(s.bindings);
+      setTemplate(t1); setAnalysis(a); setManifest(s.manifest); setPayload(s.payload); setBindings(s.bindings); setLink(null);
       setDataWb(b64ToFile(s.files.data, "sample-data.xlsx", XLSX));
       setSampleV2(b64ToFile(s.files.template_v2, "monthly-client-review-v2.pptx", PPTX));
       setNotice("Sample loaded: a 4-slide monthly client review, an author-configured manifest (repeat + conditional slides, row types, rules), a payload, a data workbook and SQL bindings.");
+    });
+  }
+
+  async function openVersion(f: File, m: Json, l: Link) {
+    await run("Opening version", async () => {
+      const a = await postForm("/api/analyze", { template: f, name: m.template });
+      setTemplate(f); setAnalysis(a); setManifest(m); setLink(l); setStep("template");
+      setNotice(`Opened ${l?.slug} v${l?.version} (${l?.status}). Edit it here, then save it from the Library step.`);
     });
   }
 
@@ -72,7 +83,7 @@ export default function App() {
         <aside className="steps">
           {STEPS.map((s) => (
             <button key={s.id} className={`step ${step === s.id ? "active" : ""}`} onClick={() => setStep(s.id)}
-              disabled={(s.id === "render" && !(ready.template && ready.data)) || (s.id === "data" && !ready.template) || (s.id === "compare" && !(ready.template && ready.data))}>
+              disabled={(s.id === "render" && !(ready.template && ready.data)) || (s.id === "data" && !ready.template) || (s.id === "compare" && !(ready.template && ready.data)) || (s.id === "library" && !health?.ok)}>
               <span>{s.label}</span><small>{s.hint}</small>
             </button>
           ))}
@@ -80,6 +91,7 @@ export default function App() {
             <button onClick={loadSample} disabled={!!busy}>Load sample</button>
             <FilePick label="Upload .pptx" accept=".pptx" onFile={uploadTemplate} />
             {template && <p className="muted small">Template: {template.name} ({(template.size / 1048576).toFixed(1)} MB)</p>}
+            {link && <p className="muted small">Library: <b>{link.slug} v{link.version}</b> ({link.status})</p>}
             {health?.ok && <p className="muted small">Upload limit: {uploadLimitLabel()}</p>}
           </div>
         </aside>
@@ -107,6 +119,9 @@ export default function App() {
           )}
           {manifest && payload && step === "render" && template && (
             <RenderStep template={template} manifest={manifest} payload={payload} health={health} run={run} />
+          )}
+          {step === "library" && (
+            <LibraryStep health={health} template={template} manifest={manifest} payload={payload} link={link} setLink={setLink} open={openVersion} run={run} />
           )}
           {manifest && payload && step === "compare" && template && (
             <CompareStep template={template} manifest={manifest} payload={payload} sampleV2={sampleV2} health={health} run={run}

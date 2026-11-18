@@ -73,7 +73,11 @@ Each op is applied with Pydantic validation (a bad rule is rejected at once, not
 
 **Refreshing a deck someone has already edited by hand** is out of scope. Outputs are re-rendered from the pinned version with new data, and hand edits belong in the template. If this is needed later, it is feasible: continuation slides keep the template's shape ids, so a refresh could re-fill slots in an output file. That is a separate feature with its own risks.
 
-## Build order
+## Status (Nov 18, 2026)
+
+Built: `objects.py` (content-addressed files: Vercel Blob or a local folder), `store.py` (SQLAlchemy Core, SQLite or Postgres; `create_all` instead of Alembic for now), `manifest_ops.py`, `library.py` and `api_library.py` (`/api/templates/...`), and the UI's Library step. Tests run on SQLite, and on Postgres in CI. Golden payloads are stored as JSON in the database (size-capped at 2 MB) instead of `payloads/` objects. Render history records the payload hash, not the payload. Still to do: connect Postgres on Vercel and smoke-test the hosted path; Alembic; payload snapshots per render if full reproducibility is needed.
+
+## Build order (original plan)
 
 1. `store.py` + Alembic migration + SQLite tests; `blobstore.promote/read_object`.
 2. `POST /api/templates` (upload → analyze → draft v1), `GET` versions, `PUT` manifest, `POST …/ops`.

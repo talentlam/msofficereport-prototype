@@ -54,8 +54,9 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
 1. 30 MB uploads: a private Blob store is connected (OIDC; /api/health shows blob_mode "oidc") and the
    server side is verified live (/api/blob/cleanup lists the store). Still to test: a >4 MB browser upload
    end to end (presigned path) and streaming downloads >4.5 MB via /api/blob/download. Optional: CRON_SECRET.
-2. Persistence: Postgres + blob for templates, manifest versions, channels/pinning, golden payload
-   sets, render history (payload hash + versions). Design in docs/persistence.md.
+2. Template library: BUILT (store.py, objects.py, manifest_ops.py, library.py, api_library.py, UI step 5).
+   Hosted needs Postgres: connect Neon/Supabase to the Vercel project (sets DATABASE_URL/POSTGRES_URL; pooled
+   URL), redeploy, then smoke-test /api/templates. Until then /api/templates returns 503. Alembic still TODO.
 3. Batch render per client (POST /api/renders:batch, zipped output).
 4. MCP server (list_templates, get_contract, validate_payload, render, get_render).
 5. Snowflake: sqlalchemy source exists (sources: {x: {type: sqlalchemy, url_env: SNOWFLAKE_URL}});

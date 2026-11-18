@@ -7,6 +7,14 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:  # the template library runs on Postgres when hosted; test it there too
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -16,6 +24,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-impress poppler-utils
       - run: pip install -e ".[dev]"
       - run: pytest -q
+      - name: Template library tests on Postgres
+        run: pytest -q tests/test_library.py
+        env:
+          OTPL_TEST_POSTGRES: postgresql://postgres:postgres@localhost:5432/postgres
       - name: Regression report for the sample v1 -> v2 tweak
         run: |
           otpl sample -o sample
