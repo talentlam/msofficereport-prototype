@@ -91,3 +91,17 @@ export function download(blob: Blob, filename: string) {
 
 export const PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 export const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+/** JSON request with any method (PUT/DELETE/POST); returns null for 204. */
+export async function sendJson(method: string, path: string, body?: Json): Promise<Json> {
+  const res = await fetch(path, {
+    method, headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const ok = await handle(res);
+  return ok.status === 204 ? null : ok.json();
+}
+
+export async function getBlob(path: string): Promise<Blob> {
+  return (await handle(await fetch(path))).blob();
+}

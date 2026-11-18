@@ -51,7 +51,9 @@ otpl render -t sample/template_v1.pptx -m sample/manifest.json --bindings sample
 otpl diff --base-template sample/template_v1.pptx --base-manifest sample/manifest.json --cand-template sample/template_v2.pptx -p sample/payload.json -o regression.html
 ```
 
-## API (stateless; files travel with each request)
+## API
+
+The authoring, render and diff endpoints are stateless: files travel with each request. The template library (`/api/templates/...`) stores templates and versions in Postgres (SQLite locally) plus the Blob store.
 
 | Endpoint | Purpose |
 | --- | --- |
@@ -65,6 +67,13 @@ otpl diff --base-template sample/template_v1.pptx --base-manifest sample/manifes
 | `POST /api/render?format=json\|pptx` | Render; JSON returns `{report, file_b64}` |
 | `POST /api/diff` | Regression report for a candidate template |
 | `POST /api/blob/upload`, `GET /api/blob/download` | Large files via Vercel Blob (any file field also accepts `<field>_blob` = an uploaded pathname) |
+| `GET/POST /api/templates` | Template library: list, or save a template (creates draft v1) |
+| `GET /api/templates/{slug}`, `POST …/versions` | Versions, channels, client pins, golden payloads; start a draft (optionally from a new .pptx: settings carry over, renames become migrations) |
+| `GET …/versions/{v}`, `…/file`, `…/contract`; `PUT …/manifest`; `POST …/ops` | Read a version; edit a draft (whole manifest, or small validated ops) |
+| `PUT/DELETE …/golden/{name}` | Golden payloads: saved test data every new version is checked against |
+| `POST …/versions/{v}/regress`, `…/publish` | Regression gate (pass / review / fail) and publish (freezes the version, moves a channel) |
+| `PUT …/channels/{name}`, `PUT/DELETE …/clients/{key}` | Channels (canary, rollback) and per-client pins |
+| `POST …/render`, `GET …/renders` | Render with a stored version (explicit version > client pin > channel) and the render history |
 
 Set `OTPL_API_KEY` to require an `x-api-key` header on POST endpoints.
 
@@ -72,7 +81,7 @@ Set `OTPL_API_KEY` to require an `x-api-key` header on POST endpoints.
 
 - **File size:** Vercel functions accept ~4.5 MB request bodies, so files up to 4 MB go straight to the API. With a **Vercel Blob store connected** to the project (Storage → Create → Blob → private → connect to `msofficereport-prototype`; this adds `BLOB_STORE_ID` for newer token-less stores, or `BLOB_READ_WRITE_TOKEN` for older ones, and both work), the UI uploads bigger files directly to the private store and the API reads them from there: limit **30 MB** (`OTPL_MAX_UPLOAD_MB`). Rendered decks too big to return inline are written back to the store and streamed. A daily cron (`/api/blob/cleanup`) deletes uploads and outputs older than 24 hours. Locally there's no 4 MB cap.
 - **No LibreOffice on Vercel functions:** every hosted render is still validated against the Open XML schemas (openxml-audit, cross-checked in CI against Microsoft's Open XML SDK), which is what predicts PowerPoint's repair prompt. The render-QA overflow check and the pixel diff run locally or in CI (`otpl render --qa`, `otpl diff`, and the GitHub Actions workflow). Pagination itself uses the font-metric estimator and works everywhere.
-- **Stateless:** templates, manifests and payloads live in your browser session. Persistence (Vercel Blob + Postgres), template versions/channels and batch renders are the next milestone: see [`docs/persistence.md`](docs/persistence.md).
+- **Template library needs a database:** connect Postgres to the Vercel project (Storage → Neon or Supabase; it sets `DATABASE_URL`/`POSTGRES_URL`; use the pooled URL). Without one, `/api/templates` answers 503 and the rest of the app still works. Locally it uses SQLite under `.otpl/` automatically. See [`docs/persistence.md`](docs/persistence.md).
 
 ## Layout
 
@@ -87,6 +96,6 @@ docs/PLAN.md    the architecture plan; docs/spikes/ the original feasibility scr
 
 ## Status against the plan
 
-Built: M0–M3 (engine, analyzer, row types + style keys + rules, rich text, native charts with series styles and point highlights, images, repeat/conditional slides, estimator + pagination, Excel/DuckDB data layer), the stateless parts of M4 (API, contract, validate, diff) and an M5 test UI.
+Built: M0–M3 (engine, analyzer, row types + style keys + rules, rich text, native charts with series styles and point highlights, images, repeat/conditional slides, estimator + pagination, Excel/DuckDB data layer), most of M4 (API, contract, validate, diff, and the template library: versions, manifest ops, golden payloads, regression gate on publish, channels, client pins, pinned renders with history) and an M5 test UI.
 Since then: conditional formatting (aggregates, ranks, colour scales, per-group) and vertical cell merging.
-Next: persistence and template versions/channels ([`docs/persistence.md`](docs/persistence.md)), batch render per client, MCP server, Snowflake adapter test against a real account (`pip install -e ".[warehouse]"`, source `type: sqlalchemy, url_env: SNOWFLAKE_URL`), Word/Excel adapters.
+Next: batch render per client, MCP server, Snowflake adapter test against a real account (`pip install -e ".[warehouse]"`, source `type: sqlalchemy, url_env: SNOWFLAKE_URL`), Word/Excel adapters.

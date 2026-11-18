@@ -1,4 +1,7 @@
-"""HTTP API (FastAPI). Stateless: every call carries its files, so it runs as a Vercel function.
+"""HTTP API (FastAPI), deployed as a Vercel function.
+
+Authoring, validate, render and diff are stateless: every call carries its files. The template library
+(/api/templates/..., api_library.py) adds saved templates and versions on Postgres + Blob.
 
 The web UI uses only these endpoints, so anything the UI does, an agent or a low-code flow can do too.
 OpenAPI docs: /api/docs
@@ -36,7 +39,7 @@ app = FastAPI(
     docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None,
 )
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"],
-                   expose_headers=["X-Render-Ok", "X-Render-Errors", "X-Render-Slides"])
+                   expose_headers=["X-Render-Ok", "X-Render-Errors", "X-Render-Slides", "X-Template-Version"])
 
 
 class _VercelHeaders:
@@ -116,8 +119,18 @@ def health():
     from .qa import soffice
 
     return {"ok": True, "version": __version__, "libreoffice": bool(soffice()), "hosted": HOSTED,
-            "blob": blobstore.enabled(), "blob_mode": blobstore.mode(), "direct_upload_mb": MAX_UPLOAD // 1024 // 1024,
+            "blob": blobstore.enabled(), "blob_mode": blobstore.mode(), "library": _library_backend(), "direct_upload_mb": MAX_UPLOAD // 1024 // 1024,
             "max_upload_mb": (blobstore.MAX_BLOB_BYTES if blobstore.enabled() or not HOSTED else MAX_UPLOAD) // 1024 // 1024}
+
+
+def _library_backend() -> str | None:
+    from .library import default_library
+    from .store import backend
+
+    try:
+        return backend() if default_library() is not None else None
+    except Exception:  # noqa: BLE001 - a misconfigured database must not take health down
+        return None
 
 
 @app.get("/api/sample")
@@ -246,14 +259,19 @@ async def render_ep(template: UploadFile | None = File(None), manifest: str = Fo
     m = _manifest(manifest)
     p = await _payload(m, payload, payload_file, payload_file_blob)
     data, rep = render(await _read(template, "template", blob_ref=template_blob), m, p, qa=qa, validate_ooxml=True)
-    filename = f"{m.template}.pptx"
+    return await render_response(data, rep, m.template, format, preview)
+
+
+async def render_response(data: bytes, rep, name: str, format: str, preview: bool):
+    """The response for a rendered deck: JSON {report, preview, file_b64 | download}, or the .pptx itself."""
+    filename = f"{name}.pptx"
     too_big = len(data) > MAX_INLINE_OUTPUT and HOSTED
     download = None
     if too_big:
         if not blobstore.enabled():
             raise HTTPException(413, f"the rendered deck is {len(data) / 1e6:.1f} MB, too big to return inline here; "
                                      "connect a Vercel Blob store to the project, or run locally")
-        download = "/api/blob/download?pathname=" + await blobstore.store_output(m.template, data)
+        download = "/api/blob/download?pathname=" + await blobstore.store_output(name, data)
     if format == "pptx":
         if download:
             from fastapi.responses import RedirectResponse
@@ -271,7 +289,7 @@ async def render_ep(template: UploadFile | None = File(None), manifest: str = Fo
     if preview:
         from .analyze import analyze
 
-        a = analyze(data, m.template)
+        a = analyze(data, name)
         out["preview"] = {"slides": a["slides"], "slide_size": a["slide_size"]}
     return out
 
@@ -356,6 +374,11 @@ async def diff_ep(base_template: UploadFile | None = File(None), base_manifest: 
     result["candidate_manifest"] = cm.model_dump(mode="json")
     result["mapping"] = mapping
     return result
+
+
+from .api_library import router as _library_router  # noqa: E402 - routes are registered after the helpers they use
+
+app.include_router(_library_router)
 
 
 @app.exception_handler(ValueError)

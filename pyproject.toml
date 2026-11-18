@@ -15,7 +15,9 @@ dependencies = [
     "pyyaml>=6",
     "pillow>=10",
     "vercel>=0.13",
-    "openxml-audit==0.8.0",  # Open XML SDK-equivalent validation in pure Python (pinned: young project)
+    "openxml-audit==0.8.0",
+    "sqlalchemy>=2.0",       # template library metadata (SQLite locally, Postgres hosted)
+    "psycopg[binary]>=3.2",  # Open XML SDK-equivalent validation in pure Python (pinned: young project)
 ]
 
 [project.optional-dependencies]
