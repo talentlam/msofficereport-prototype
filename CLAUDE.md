@@ -9,7 +9,7 @@ Read docs/PLAN.md for the architecture and README.md for the current status befo
 - OOXML changes: use python-pptx first, then lxml on the part; never string-edit XML. Anything that adds/removes slides goes through `otpl/ooxml.py` (it keeps part names and relationships consistent).
 - Every render runs `qa.structural_check`; a change in render/ooxml must keep `tests/test_engine.py` structural assertions green.
 - Pagination logic lives in `otpl/layout.py` as pure functions; extend the property test in `tests/test_layout.py` when changing it.
-- The API is stateless (Vercel). Keep request/response bodies under ~4 MB; larger files go through `otpl/blobstore.py` (`<field>_blob` form fields). `blobstore.client_token` must stay byte-identical to @vercel/blob's (tests/test_blob.py).
+- The API is stateless (Vercel). Keep request/response bodies under ~4 MB; larger files go through `otpl/blobstore.py` (`<field>_blob` form fields). `blobstore.client_token` (read-write-token stores) and `blobstore.presign` (token-less OIDC stores) must stay byte-identical to @vercel/blob's (tests/test_blob.py).
 - The web UI may only call public `/api/*` endpoints.
 
 ## Commands

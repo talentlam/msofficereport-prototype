@@ -4,8 +4,14 @@ Vercel functions accept ~4.5 MB request bodies, so bigger files go browser -> Bl
 (client upload), and the API reads them from the store by pathname. Outputs too big to return
 inline are written back to the store and streamed to the browser.
 
-Switched on by the BLOB_READ_WRITE_TOKEN environment variable, which Vercel adds when a Blob
-store is connected to the project. Without it, everything stays on the direct-upload path.
+Two ways a store can be connected, both detected from the environment:
+- read-write token (older stores): BLOB_READ_WRITE_TOKEN. Browser uploads use client tokens
+  signed with it (`client_token`, a port of @vercel/blob's generateClientTokenFromReadWriteToken).
+- OIDC (newer stores, no token): BLOB_STORE_ID plus the per-request Vercel OIDC token. Browser
+  uploads use presigned URLs: the server asks the Blob API for a signed token and signs the URL
+  (`presign`, a port of @vercel/blob's presign / handleUploadPresigned).
+Server-side reads/writes go through the `vercel` SDK, which handles both credential kinds.
+Without either, everything stays on the direct-upload path.
 """
 from __future__ import annotations
 
@@ -28,12 +34,29 @@ UPLOAD_PATH = re.compile(r"^uploads/[A-Za-z0-9._\-/]{1,200}\.(pptx|xlsx|json)$")
 OUTPUT_PATH = re.compile(r"^outputs/[A-Za-z0-9._\-/]{1,200}\.pptx$")
 
 
+API_URL = os.environ.get("VERCEL_BLOB_API_URL", "https://vercel.com/api/blob")
+API_VERSION = "13"
+
+
 def _token() -> str | None:
     return os.environ.get("BLOB_READ_WRITE_TOKEN") or None
 
 
+def _store_id() -> str | None:
+    return (os.environ.get("BLOB_STORE_ID") or "").strip() or None
+
+
+def mode() -> str | None:
+    """'read_write', 'oidc' or None (no store connected)."""
+    if _token():
+        return "read_write"
+    if _store_id():
+        return "oidc"
+    return None
+
+
 def enabled() -> bool:
-    return _token() is not None
+    return mode() is not None
 
 
 def client_token(pathname: str, valid_seconds: int = 900) -> str:
@@ -57,14 +80,85 @@ def client_token(pathname: str, valid_seconds: int = 900) -> str:
     return f"vercel_blob_client_{store_id}_" + base64.b64encode(f"{signature}.{payload}".encode()).decode()
 
 
-def handle_upload_event(body: dict) -> dict:
-    """Server half of the @vercel/blob/client `upload()` handshake."""
+# ------------------------------------------------------------------ presigned uploads (OIDC stores)
+_PRESIGN_KEYS = [  # canonical order of @vercel/blob's PRESIGN_CANONICAL_QUERY_KEYS
+    "vercel-blob-add-random-suffix", "vercel-blob-allow-overwrite", "vercel-blob-allowed-content-types",
+    "vercel-blob-cache-control-max-age", "vercel-blob-callback-token-payload", "vercel-blob-callback-url",
+    "vercel-blob-if-match", "vercel-blob-maximum-size-in-bytes", "vercel-blob-ttl-days", "vercel-blob-valid-until",
+]
+
+
+def _b64url_decode(seg: str) -> bytes:
+    return base64.urlsafe_b64decode(seg + "=" * (-len(seg) % 4))
+
+
+def presign(signed: dict, pathname: str, *, allowed_content_types: list[str] | None = None,
+            maximum_size_in_bytes: int | None = None, add_random_suffix: bool | None = None,
+            now_ms: int | None = None) -> dict:
+    """Port of @vercel/blob's presign() for a single PUT: returns {delegationToken, signature, params}."""
+    deleg, key = signed.get("delegationToken"), signed.get("clientSigningToken")
+    if not deleg or not key:
+        raise ValueError("signed token is missing delegationToken or clientSigningToken")
+    scope = json.loads(_b64url_decode(deleg.split(".", 1)[0]))
+    if scope.get("pathname") not in (None, "", "*") and scope["pathname"] != pathname:
+        raise ValueError("pathname does not match the signed token scope")
+    now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+    if scope.get("validUntil") is not None and now_ms > scope["validUntil"]:
+        raise ValueError("signed token has expired")
+    if "put" not in (scope.get("operations") or []):
+        raise ValueError("signed token does not allow put")
+    entries: list[tuple[str, str]] = []
+    if allowed_content_types is not None:
+        entries.append(("vercel-blob-allowed-content-types", ",".join(sorted(allowed_content_types))))
+    if maximum_size_in_bytes is not None:
+        entries.append(("vercel-blob-maximum-size-in-bytes", str(int(maximum_size_in_bytes))))
+    if add_random_suffix is not None:
+        entries.append(("vercel-blob-add-random-suffix", "true" if add_random_suffix else "false"))
+    values = dict(entries)
+    lines = ["operation=put", f"pathname={pathname}"] + [f"{k}={values[k]}" for k in _PRESIGN_KEYS if values.get(k)]
+    lines.sort(key=lambda x: x.encode())
+    mac = hmac.new(key.encode(), "\n".join(lines).encode(), hashlib.sha256).digest()
+    signature = base64.urlsafe_b64encode(mac).decode().rstrip("=")
+    return {"delegationToken": deleg, "signature": signature, "params": values}
+
+
+async def issue_signed_token(pathname: str, valid_seconds: int = 900) -> dict:
+    """Ask the Blob API for a short-lived delegation scoped to one upload (port of issueSignedToken)."""
+    import httpx
+    from vercel.oidc.aio import get_vercel_oidc_token
+
+    store = _store_id()
+    if not store:
+        raise RuntimeError("Blob storage is not connected to this deployment")
+    oidc = await get_vercel_oidc_token()
+    body = {"pathname": pathname, "operations": ["put"], "validUntil": int((time.time() + valid_seconds) * 1000),
+            "maximumSizeInBytes": MAX_BLOB_BYTES, "allowedContentTypes": ALLOWED_TYPES}
+    async with httpx.AsyncClient(timeout=20) as client:
+        res = await client.post(f"{API_URL}/signed-token", json=body, headers={
+            "authorization": f"Bearer {oidc}", "x-vercel-blob-store-id": store.removeprefix("store_"),
+            "x-api-version": API_VERSION, "x-api-blob-request-id": f"{store}:{int(time.time() * 1000)}"})
+    if res.status_code >= 400:
+        raise RuntimeError(f"Blob API refused to issue an upload token ({res.status_code}): {res.text[:200]}")
+    return res.json()
+
+
+def _check_upload_path(pathname: str) -> None:
+    if not UPLOAD_PATH.match(pathname) or ".." in pathname.split("/"):
+        raise ValueError("uploads must be .pptx, .xlsx or .json files under uploads/")
+
+
+async def handle_upload_event(body: dict) -> dict:
+    """Server half of the browser upload handshake: `upload()` (token stores) or `uploadPresigned()` (OIDC stores)."""
     kind = body.get("type")
+    pathname = (body.get("payload") or {}).get("pathname", "")
     if kind == "blob.generate-client-token":
-        pathname = (body.get("payload") or {}).get("pathname", "")
-        if not UPLOAD_PATH.match(pathname) or ".." in pathname.split("/"):
-            raise ValueError("uploads must be .pptx, .xlsx or .json files under uploads/")
+        _check_upload_path(pathname)
         return {"type": kind, "clientToken": client_token(pathname)}
+    if kind == "blob.generate-presigned-url":
+        _check_upload_path(pathname)
+        signed = await issue_signed_token(pathname)
+        return {"type": kind, "presignedUrlPayload": presign(
+            signed, pathname, allowed_content_types=ALLOWED_TYPES, maximum_size_in_bytes=MAX_BLOB_BYTES, add_random_suffix=True)}
     if kind == "blob.upload-completed":  # no callback URL is requested, so this is not expected
         return {"type": kind, "response": "ok"}
     raise ValueError(f"unknown upload event '{kind}'")

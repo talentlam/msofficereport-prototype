@@ -278,10 +278,10 @@ For a short-lived prototype that needs little space, **Vercel Blob** is the pick
 
 1. Vercel dashboard → project **msofficereport-prototype** → **Storage** → **Create** → **Blob**.
 2. Name it (e.g. `otpl-prototype`), choose **Private** access, and create it.
-3. **Connect** it to the project for Production (and Preview if you test preview deployments). This adds `BLOB_READ_WRITE_TOKEN`.
+3. **Connect** it to the project for Production (and Preview if you test preview deployments). New stores add `BLOB_STORE_ID` and authenticate with Vercel's OIDC token, with no secret to copy; older stores add `BLOB_READ_WRITE_TOKEN`. The app supports both, and `/api/health` reports which one it found (`blob_mode`).
 4. **Redeploy** (environment variables apply to new deployments only).
 5. Optional: add a `CRON_SECRET` environment variable so only Vercel's cron can call `/api/blob/cleanup`.
-6. Check: upload a file over 4 MB in the UI. It should go through the store instead of failing.
+6. Check: `/api/health` shows `"blob": true`, then upload a file over 4 MB in the UI. It should go through the store instead of failing.
 
 **When you're done:** Storage → the store → Settings → **Delete store**. The app falls back to the 4 MB direct path automatically.
 
