@@ -21,6 +21,15 @@ jobs:
           otpl sample -o sample
           otpl diff --base-template sample/template_v1.pptx --base-manifest sample/manifest.json \
                     --cand-template sample/template_v2.pptx -p sample/payload.json -o regression.html || true
+      - name: Render sample decks for validation
+        run: |
+          otpl render -t sample/template_v1.pptx -m sample/manifest.json -p sample/payload.json -o sample/render_v1.pptx
+          otpl render -t sample/template_v2.pptx -m sample/manifest.json -p sample/payload.json -o sample/render_v2.pptx
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Cross-check with Microsoft's Open XML SDK validator
+        run: dotnet run --project tools/ooxml-validate -- sample/render_v1.pptx sample/render_v2.pptx
       - uses: actions/upload-artifact@v4
         with:
           name: regression-report

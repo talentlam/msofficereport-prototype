@@ -256,6 +256,19 @@ Always check first with `POST /api/validate`. It runs a full render in memory an
   - a pixel diff for review (needs LibreOffice)
 - **Coming next:** saved versions, publish channels and pinning are the next milestone ([`persistence.md`](persistence.md)).
 
+## 13a. Validating output without LibreOffice
+
+The check that matters most, "will PowerPoint open this without a repair prompt?", needs no renderer. Every render can validate the package against the Open XML schemas and semantic rules, the same checks as Microsoft's Open XML SDK `OpenXmlValidator`, using the pure-Python [openxml-audit](https://github.com/BramAlkema/openxml-audit).
+
+- **API:** `/api/validate` and `/api/render` always run it, including on Vercel. The report gets `ooxml_validation` (`valid`, `errors[]` with part, XPath and message), plus an `ooxml_invalid` warning when something fails.
+- **CLI:** `otpl render` / `otpl validate` run it by default; pass `--no-validate-ooxml` to skip it.
+- **Regression:** `otpl diff` / `/api/diff` fail a candidate template whose output doesn't validate.
+- **CI:** cross-checks the sample decks with Microsoft's own validator (`tools/ooxml-validate`, .NET). This catches any drift between openxml-audit and the official SDK. It has already found one: openxml-audit 0.8.0 checks only the lower bound of chart axis ids, while the SDK also enforces the 2,147,483,647 maximum.
+- **Python:** `otpl.qa.ooxml_validate(pptx_bytes)`.
+- **Cost:** about 0.3–0.5 s per deck.
+
+What it doesn't do: it doesn't render, so it can't confirm text fits visually. Pagination uses the font-metric estimator either way. LibreOffice remains optional, for render QA and pixel diffs locally and in CI.
+
 ## 14. Large files and blob storage
 
 Vercel functions accept about 4.5 MB per request. Without a blob store, files up to **4 MB** work directly. With one connected:
@@ -306,7 +319,7 @@ otpl diff --base-template sample/template_v1.pptx --base-manifest sample/manifes
 
 - **PowerPoint only for now:** Word and Excel are planned.
 - **No saved state:** templates and manifests live in the browser session until the persistence milestone.
-- **No LibreOffice on Vercel:** render QA and pixel diffs run locally or in CI; pagination itself works everywhere.
+- **No LibreOffice on Vercel:** render QA and pixel diffs run locally or in CI. Pagination and Open XML validation work everywhere (section 13a).
 - **Pagination:** one paginating table per slide; no paginating tables inside grouped shapes.
 - **Merges are measured conservatively:** rows are measured before merging, so a table may paginate slightly earlier than strictly needed.
 - **Charts:** combo charts map series to plots in template order.

@@ -57,5 +57,8 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
 4. MCP server (list_templates, get_contract, validate_payload, render, get_render).
 5. Snowflake: sqlalchemy source exists (sources: {x: {type: sqlalchemy, url_env: SNOWFLAKE_URL}});
    test against a real account.
-6. Hosted LibreOffice QA (Vercel Sandbox or a Gotenberg-style worker) behind an env var.
+6. Validation without LibreOffice: done for package validity (openxml-audit on every API render, pinned 0.8.0,
+   cross-checked in CI by tools/ooxml-validate = Microsoft's Open XML SDK). Still open: a hosted *renderer* for
+   visual checks. Options: Microsoft Graph `GET /drive/items/{id}/content?format=pdf` (real PowerPoint engine,
+   needs an M365 tenant), Aspose.Slides (commercial), or LibreOffice in a Vercel Sandbox/Gotenberg worker.
 7. Word adapter, then Excel adapter, behind the same contract/payload.

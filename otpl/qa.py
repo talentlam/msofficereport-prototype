@@ -75,6 +75,32 @@ def qa_check(pptx: bytes, report=None, with_thumbs: bool = False) -> dict:
     return res
 
 
+def ooxml_validate(pptx: bytes, max_errors: int = 50) -> dict | None:
+    """Validate the package against the Open XML schemas and semantic rules, like Microsoft's Open XML SDK
+    OpenXmlValidator (the check that predicts PowerPoint's 'repair' prompt), using the pure-Python
+    openxml-audit. Needs no LibreOffice or .NET, so it runs on Vercel too. None if the package is missing.
+    """
+    try:
+        from importlib.metadata import version
+
+        from openxml_audit import FileFormat, OpenXmlValidator
+    except ImportError:
+        return None
+    import os
+    import tempfile
+
+    fd, path = tempfile.mkstemp(suffix=".pptx")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(pptx)
+        result = OpenXmlValidator(file_format=FileFormat.MICROSOFT_365, max_errors=max_errors).validate(path)
+    finally:
+        os.unlink(path)
+    errors = [{"part": e.part_uri, "path": e.path, "node": e.node, "message": e.description} for e in result.errors]
+    return {"validator": f"openxml-audit {version('openxml-audit')}", "format": "microsoft365",
+            "valid": result.is_valid, "errors": errors, "truncated": len(errors) >= max_errors}
+
+
 def structural_check(pptx: bytes) -> list[str]:
     """Cheap checks for the usual causes of PowerPoint's 'repair' prompt. Returns a list of problems."""
     import posixpath

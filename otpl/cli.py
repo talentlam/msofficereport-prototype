@@ -69,6 +69,8 @@ def main(argv: list[str] | None = None) -> int:
         s.add_argument("--param", action="append", help="binding parameter key=value")
         s.add_argument("-o", "--out", default="out.pptx")
         s.add_argument("--qa", action="store_true", help="LibreOffice render check")
+        s.add_argument("--no-validate-ooxml", dest="validate_ooxml", action="store_false",
+                       help="skip Open XML schema validation (openxml-audit)")
         s.add_argument("--report", help="write the render report JSON here")
 
     s = sub.add_parser("diff", help="regression: baseline vs candidate template on the same payloads")
@@ -138,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
 
         m = _manifest(args.manifest)
         payload = _payload(args, m)
-        data, rep = render(Path(args.template).read_bytes(), m, payload, qa=args.qa)
+        data, rep = render(Path(args.template).read_bytes(), m, payload, qa=args.qa, validate_ooxml=getattr(args, "validate_ooxml", True))
         for f in rep.findings:
             print(f"[{f.level}] {f.code}{' ' + f.slot if f.slot else ''}: {f.message}", file=sys.stderr)
         if args.report:

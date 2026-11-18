@@ -220,6 +220,7 @@ class RenderReport(_Model):
     findings: list[Finding] = Field(default_factory=list)
     inline_overrides: int = 0
     qa: Optional[dict[str, Any]] = None
+    ooxml_validation: Optional[dict[str, Any]] = Field(default=None, description="Open XML schema/semantic validation (openxml-audit), when requested")
 
     def add(self, level: str, code: str, message: str, slot: str | None = None, slide: int | None = None) -> None:
         self.findings.append(Finding(level=level, code=code, message=message, slot=slot, slide=slide))

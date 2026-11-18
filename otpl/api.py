@@ -228,7 +228,7 @@ async def validate_ep(template: UploadFile | None = File(None), manifest: str = 
 
     m = _manifest(manifest)
     p = await _payload(m, payload, payload_file, payload_file_blob)
-    _, rep = render(await _read(template, "template", blob_ref=template_blob), m, p)
+    _, rep = render(await _read(template, "template", blob_ref=template_blob), m, p, validate_ooxml=True)
     return rep.model_dump(mode="json")
 
 
@@ -245,7 +245,7 @@ async def render_ep(template: UploadFile | None = File(None), manifest: str = Fo
 
     m = _manifest(manifest)
     p = await _payload(m, payload, payload_file, payload_file_blob)
-    data, rep = render(await _read(template, "template", blob_ref=template_blob), m, p, qa=qa)
+    data, rep = render(await _read(template, "template", blob_ref=template_blob), m, p, qa=qa, validate_ooxml=True)
     filename = f"{m.template}.pptx"
     too_big = len(data) > MAX_INLINE_OUTPUT and HOSTED
     download = None
