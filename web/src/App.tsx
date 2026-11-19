@@ -311,7 +311,7 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
   // keep showing the previous copy of the same file while the other mode loads (no flash to the wireframe)
   const previewFile = display?.for === file ? display.file ?? file : null;
   const namesValues = (
-    <div className="segmented small" role="group" aria-label="Placeholders show">
+    <div className="segmented small placeholders-toggle" role="group" aria-label="Placeholders show" title="What placeholders show on the slides">
       <button className={!values ? "on" : ""} onClick={() => setValues(false)}>Placeholder names</button>
       <button className={values ? "on" : ""} title="Show the current data in place of each placeholder (example data is made up if there's none yet)"
         onClick={async () => {
@@ -358,9 +358,10 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
           <div className="legend">{Object.entries({ table: "table", chart: "chart", rich_text: "text", image: "image", toc: "contents" }).map(([k, v]) => <span key={k}><i style={{ background: SLOT_COLORS[k] }} />{v}</span>)}</div>
         </div>
         <p className="muted small">Click a coloured box to edit that component. Click any other text (it's <b>fixed</b>: the same in every deck) to change its wording, turn part of it into a <code>{"{{placeholder}}"}</code>, or make it a component. In the wireframe, dashed boxes are fixed shapes.</p>
-        <div className="row small" style={{ marginBottom: 6 }}><span className="muted">Placeholders show:</span>{namesValues}{viewNote}</div>
+        <p className="small view-note">{viewNote}</p>
         {analysis && <SlideView slides={slides} size={analysis.slide_size} manifest={manifest} selected={selected} onSelect={setSelected} file={previewFile}
           picked={picked?.shape != null ? `${picked.slide}:${picked.shape}` : null} onPick={(sl, sh) => pick({ slide: sl, shape: sh })}
+          controls={namesValues}
           inline={picked && analysis ? { slideId: picked.slide, node: (
             <div ref={editorRef}>
               <SlideEditor slides={slides} size={analysis.slide_size} file={previewFile} manifest={manifest} payload={payload} bindings={bindings} dataWb={dataWb}

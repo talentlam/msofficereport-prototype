@@ -245,3 +245,5 @@ label.flash input { animation: flash 2.4s ease-out 2; }
 .col-map li { padding: 1px 0; }
 .col-map li.miss { color: #b45309; }
 .view-busy { color: #2563eb; }
+.view-note { margin: 0 0 6px; min-height: 1.2em; }
+.placeholders-toggle button { font-weight: 600; }

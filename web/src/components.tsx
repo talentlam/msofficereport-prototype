@@ -96,12 +96,14 @@ function stored<T extends string>(key: string, fallback: T, allowed: readonly T[
 function store(key: string, v: string) { try { localStorage.setItem(key, v); } catch { /* private mode */ } }
 
 export function SlideView({
-  slides, size, manifest, selected, onSelect, compact = false, file, picked, onPick, inline,
+  slides, size, manifest, selected, onSelect, compact = false, file, picked, onPick, inline, controls,
 }: {
   slides: Json[]; size: [number, number]; manifest?: Json; selected?: string | null; onSelect?: (id: string) => void; compact?: boolean;
   picked?: string | null; onPick?: (slideId: number, shapeId: number) => void;
   /** Shown in place of one slide, full width, right under its row (the slide editor). */
   inline?: { slideId: number; node: React.ReactNode } | null;
+  /** Extra view controls (e.g. placeholder names / sample values), shown in the toolbar and the full-size view. */
+  controls?: React.ReactNode;
   /** The .pptx itself: when given, slides are rendered in the browser and the slot boxes are drawn on top. */
   file?: Blob | null;
 }) {
@@ -143,6 +145,7 @@ export function SlideView({
   return (
     <>
     <div className="view-toggle row small">
+      {controls}
       {file && (
         <div className="segmented" role="group" aria-label="Slide view">
           <button className={mode === "rendered" ? "on" : ""} onClick={() => setMode("rendered")}>Rendered</button>
@@ -179,6 +182,7 @@ export function SlideView({
           <div className="lightbox-bar">
             <span className="row">{caption(cur)}<span className="muted small">{open! + 1} of {slides.length} · ← → to move, Esc to close</span></span>
             <span className="row">
+              {controls}
               {hasSlots && images && <label className="inline small"><input type="checkbox" checked={boxes} onChange={(e) => setBoxes(e.target.checked)} /> component boxes</label>}
               <button className="secondary" disabled={open === 0} onClick={() => setOpen(open! - 1)}>‹ Prev</button>
               <button className="secondary" disabled={open === slides.length - 1} onClick={() => setOpen(open! + 1)}>Next ›</button>
