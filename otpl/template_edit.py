@@ -284,10 +284,54 @@ def _isolate(p, start: int, end: int):
     return None
 
 
-def display_copy(template: bytes, payload: dict | None = None, locale: str = "en-US") -> bytes:
+def _fill_components(prs, manifest, payload: dict, locale: str) -> set[tuple[int, int]]:
+    """Values preview of components: a table's example rows show the first data row of their kind (no extra rows,
+    so the layout stays the template's), charts get their data, text and picture components their content.
+    Returns the (slide_id, shape_id) of the components filled. Best effort: a component that fails stays as is."""
+    from . import render as R
+    from .fonts import FontResolver
+    from .models import ChartSlot, ImageSlot, RenderReport, TableSlot, TextSlot
+
+    shapes = {(s.slide_id, sh.shape_id): sh for s in prs.slides for sh in iter_shapes(s.shapes)}
+    resolver = FontResolver(prs)
+    done: set[tuple[int, int]] = set()
+    for slot in manifest.slots:
+        key = (slot.locator.slide_id, slot.locator.shape_id)
+        sh, value = shapes.get(key), payload.get(slot.id)
+        if sh is None or value in (None, "", [], {}):
+            continue
+        rep = RenderReport()
+        try:
+            if isinstance(slot, TableSlot):
+                rows = value.get("rows", []) if isinstance(value, dict) else value
+                trs = list(sh.table._tbl.tr_lst)
+                default_rt = "detail" if "detail" in slot.row_types else next(iter(slot.row_types), None)
+                for rt, spec in slot.row_types.items():
+                    row = next((r for r in rows if isinstance(r, dict) and (r.get("row_type") or default_rt) == rt), None)
+                    if row is None or spec.proto_row >= len(trs):
+                        continue
+                    cells = row.get("cells") if isinstance(row.get("cells"), dict) else row
+                    for tc in trs[spec.proto_row].findall(qn("a:tc")):
+                        R._replace_dot_tokens(tc, cells, locale, [])
+            elif isinstance(slot, ChartSlot) and isinstance(value, dict):
+                R.fill_chart(sh, slot, value, manifest.style_map, rep)
+            elif isinstance(slot, TextSlot):
+                R.fill_text_slot(sh, slot, value, manifest.style_map, resolver, rep)
+            elif isinstance(slot, ImageSlot):
+                R.fill_image(sh, slot, value, rep)
+            else:
+                continue
+            done.add(key)
+        except Exception:  # noqa: BLE001 - a preview never fails because of one component
+            continue
+    return done
+
+
+def display_copy(template: bytes, payload: dict | None = None, locale: str = "en-US", manifest=None) -> bytes:
     """A copy of the template for previews: every {{path|format}} shows as a coloured ‹path›, so placeholders
     stand out from fixed text. With `payload`, a placeholder that has a value shows that value instead, formatted as
-    on the slide (still coloured). Table columns and page numbers stay as names: they're filled at render time.
+    on the slide (still coloured), and with `manifest` too, components show their data: a table's example rows show
+    the first data row of their kind, charts their series, text boxes their text. Page numbers stay as names.
     Geometry, slide and shape ids are unchanged. Never rendered or saved as a template."""
     from pptx.dml.color import RGBColor
 
@@ -310,6 +354,8 @@ def display_copy(template: bytes, payload: dict | None = None, locale: str = "en
             return str(v)
 
     prs = Presentation(io.BytesIO(template))
+    if payload is not None and manifest is not None:
+        _fill_components(prs, manifest, payload, locale)
     for slide in prs.slides:
         for sh in iter_shapes(slide.shapes):
             for tf in text_frames(sh):

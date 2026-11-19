@@ -96,10 +96,12 @@ function stored<T extends string>(key: string, fallback: T, allowed: readonly T[
 function store(key: string, v: string) { try { localStorage.setItem(key, v); } catch { /* private mode */ } }
 
 export function SlideView({
-  slides, size, manifest, selected, onSelect, compact = false, file, picked, onPick,
+  slides, size, manifest, selected, onSelect, compact = false, file, picked, onPick, inline,
 }: {
   slides: Json[]; size: [number, number]; manifest?: Json; selected?: string | null; onSelect?: (id: string) => void; compact?: boolean;
   picked?: string | null; onPick?: (slideId: number, shapeId: number) => void;
+  /** Shown in place of one slide, full width, right under its row (the slide editor). */
+  inline?: { slideId: number; node: React.ReactNode } | null;
   /** The .pptx itself: when given, slides are rendered in the browser and the slot boxes are drawn on top. */
   file?: Blob | null;
 }) {
@@ -160,7 +162,9 @@ export function SlideView({
       </span>}
     </div>
     <div className={`slides size-${grid}`}>
-      {slides.map((s, i) => (
+      {slides.map((s, i) => inline && inline.slideId === s.slide_id ? (
+        <div key={`${s.slide_id}-${s.index}-inline`} className="slide-inline">{inline.node}</div>
+      ) : (
         <figure key={`${s.slide_id}-${s.index}`} className="slide">
           <figcaption>{caption(s)}<button className="link zoom" onClick={() => setOpen(i)} aria-label={`Open slide ${s.index + 1} full size`}>⤢ full size</button></figcaption>
           <div className="slide-click" onClick={() => setOpen(i)}>

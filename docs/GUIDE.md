@@ -83,7 +83,16 @@ Open the app and click **Upload .pptx**. Or click **Load sample** first to explo
 
 ![Start page](guide/01-start.png)
 
-Above the slides, **Placeholders show: Placeholder names / Sample values** switches every placeholder between its name (`‹client.name›`) and this month's value, both in blue, so anything in normal text is fixed. The slide editor uses the same switch.
+Above the slides, **Placeholders show: Placeholder names / Sample values** switches every placeholder between its name (`‹client.name›`) and this month's value, in blue, so anything in normal text is fixed. With sample values, charts and text boxes show their data too, and each example row of a table shows the first data row of its kind. If there's no data yet, example data is made up. The slide editor uses the same switch.
+
+### The template and the data: what goes where
+
+- The **template** decides **what** a slide needs: the placeholders, a table's columns, their formats and styles.
+- A **rule** decides **where** each value comes from: a SQL query, a fixed value, or typed in the data form.
+
+They're kept apart so the same template works with typed test data today and the database in production, but you see them together: click a table, chart or text box and the editor's **Data** section shows its rule, what it returns now, and which query column fills which table column. **change** switches the rule (typed, fixed, SQL); after switching away from a query, **↺ back to the SQL query** restores it. The same rules, for every field at once, are on **2 · Data → Rules → data**.
+
+Clicking a slide opens the editor in its place, under its row, so you don't scroll to the end of a long deck.
 
 The app shows your slides with a coloured box around each component it found: blue for tables, orange for charts, green for text, purple for pictures. Click **⤢ full size** (or the slide itself) to see a slide large; use ← → to move between slides.
 

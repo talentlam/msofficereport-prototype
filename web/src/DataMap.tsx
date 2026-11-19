@@ -10,7 +10,26 @@ type Filter = "all" | "sql" | "value" | "typed" | "problems";
 const KIND_LABEL: Record<string, string> = { scalar: "value", table: "table", chart: "chart", rich_text: "text", text: "text", image: "image" };
 const SQL_SHAPE: Record<string, string> = { scalar: "value", rich_text: "value", text: "value", table: "table", chart: "chart" };
 
-function usedIn(analysis: Json, path: string, kind: string): string[] {
+/** SQL rules replaced in this session, so "back to SQL" can restore them (path -> the binding as it was). */
+const remembered = new Map<string, Json>();
+
+/** Run the rules (POST /api/datamap) for the current manifest, bindings, data and test inputs. */
+export function useDataMap(manifest: Json, bindings: string, payload: Json, dataWb: File | null, params: Record<string, unknown> = {}) {
+  const [map, setMap] = useState<Json>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setBusy(true); setErr(null);
+    postForm("/api/datamap", { manifest: JSON.stringify(manifest), bindings, params: JSON.stringify(params), payload: JSON.stringify(payload ?? {}), data: dataWb ?? undefined })
+      .then((m) => { if (live) setMap(m); }).catch((e) => { if (live) setErr(String((e as Error).message ?? e)); }).finally(() => { if (live) setBusy(false); });
+    return () => { live = false; };
+  }, [manifest, bindings, dataWb, JSON.stringify(params), tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { map, busy, err, rerun: () => setTick((t) => t + 1) };
+}
+
+export function usedIn(analysis: Json, path: string, kind: string): string[] {
   const out: string[] = [];
   for (const s of analysis?.slides ?? []) {
     for (const sh of s.shapes) {
@@ -24,14 +43,14 @@ function usedIn(analysis: Json, path: string, kind: string): string[] {
 }
 
 /** The format a scalar placeholder is shown with (first place it's used), e.g. "signed_pct:1". */
-function formatIn(analysis: Json, path: string): string | null {
+export function formatIn(analysis: Json, path: string): string | null {
   for (const s of analysis?.slides ?? []) for (const sh of s.shapes) for (const p of sh.paragraphs ?? []) for (const m of p.text.matchAll(TOKEN)) {
     if (m[1].trim() === path) return (m[2] ?? "").replace(/^\|/, "");
   }
   return null;
 }
 
-function Output({ row, shown }: { row: Json; shown?: string | null }) {
+export function Output({ row, shown }: { row: Json; shown?: string | null }) {
   const [open, setOpen] = useState(false);
   if (row.status === "error") return <span className="error-text small">{row.error}</span>;
   const v = row.output;
@@ -57,8 +76,9 @@ function Output({ row, shown }: { row: Json; shown?: string | null }) {
   return <span className="small out-val">{String(v)}{shown && shown !== String(v) && <span className="muted"> → shows as <b>{shown}</b></span>}</span>;
 }
 
-function RuleCell({ row, edit }: { row: Json; edit: () => void }) {
+export function RuleCell({ row, edit, bindings, onSaved }: { row: Json; edit: () => void; bindings?: string; onSaved?: (b: string) => void }) {
   const r = row.rule;
+  const back = !(r?.kind === "sql" && r.exact) ? remembered.get(row.path) : null;
   return (
     <div className="small rule-cell">
       {!r && <><Badge tone="neutral">typed</Badge> <span className="muted">in the data form</span></>}
@@ -70,14 +90,32 @@ function RuleCell({ row, edit }: { row: Json; edit: () => void }) {
         <code className="sql" title={r.query}>{String(r.query).replace(/\s+/g, " ").slice(0, 70)}{r.query.length > 70 ? "…" : ""}</code>
       </>}
       {" "}<button className="link" onClick={edit}>change</button>
+      {back && bindings !== undefined && onSaved && (
+        <> · <button className="link" title={back.query} onClick={async () => {
+          const r2 = await postJson("/api/bindings/field", { bindings, path: row.path, set: back });
+          remembered.delete(row.path); onSaved(r2.bindings);
+        }}>↺ back to the SQL query</button></>
+      )}
     </div>
   );
 }
 
-function RuleEditor({ row, bindings, onSaved, cancel }: { row: Json; bindings: string; onSaved: (b: string) => void; cancel: () => void }) {
+/** A starting query for a field: the columns a table or chart needs, from the data file's table of that name if any. */
+function suggestQuery(row: Json, columns: string[]): string {
+  const where = "WHERE portfolio_id = :portfolio_id";
+  if (row.kind === "table" && columns.length) return `SELECT ${columns.join(", ")}, 'detail' AS row_type\nFROM ${row.path}\n${where}`;
+  if (row.kind === "chart") return `SELECT category, value AS "Series 1"\nFROM ${row.path}\n${where}`;
+  const leaf = row.path.split(".").slice(-1)[0];
+  return `SELECT ${leaf} FROM ${row.path.split(".")[0]} ${where}`;
+}
+
+export function RuleEditor({ row, bindings, onSaved, cancel, columns = [] }: {
+  row: Json; bindings: string; onSaved: (b: string) => void; cancel: () => void; columns?: string[];
+}) {
   const r = row.rule;
-  const exact = r?.exact ? r : null;
-  const [kind, setKind] = useState<"typed" | "value" | "sql">(exact?.kind === "value" ? "value" : exact?.kind === "sql" ? "sql" : "typed");
+  const exact = r?.exact ? r : (remembered.get(row.path) ? { ...remembered.get(row.path), kind: "sql", exact: true } : null);
+  const current = r?.exact ? r.kind : "typed";
+  const [kind, setKind] = useState<"typed" | "value" | "sql">(current === "value" ? "value" : current === "sql" ? "sql" : "typed");
   const [value, setValue] = useState(exact?.kind === "value" ? (typeof exact.value === "string" ? exact.value : JSON.stringify(exact.value)) : "");
   const [sql, setSql] = useState(exact?.kind === "sql" ? exact.query : "");
   const [err, setErr] = useState<string | null>(null);
@@ -93,6 +131,9 @@ function RuleEditor({ row, bindings, onSaved, cancel }: { row: Json; bindings: s
         try { if (/^[\[{\d-]|^(true|false|null)$/.test(value.trim())) v = JSON.parse(value); } catch { /* keep text */ }
         body = { ...body, set: { value: v } };
       } else body = { ...body, set: { query: sql, shape, ...(exact?.map ? { map: exact.map } : {}), ...(exact?.pivot ? { pivot: exact.pivot } : {}) } };
+      if (r?.exact && r.kind === "sql" && kind !== "sql") {  // remember it, so switching back is one click
+        remembered.set(row.path, { query: r.query, shape: r.shape, ...(r.map ? { map: r.map } : {}), ...(r.pivot ? { pivot: r.pivot } : {}) });
+      }
       onSaved((await postJson("/api/bindings/field", body)).bindings);
     } catch (e) { setErr(String((e as Error).message ?? e)); }
   }
@@ -109,6 +150,7 @@ function RuleEditor({ row, bindings, onSaved, cancel }: { row: Json; bindings: s
       {kind === "sql" && (<>
         <textarea rows={Math.min(8, Math.max(3, sql.split("\n").length + 1))} className="mono small" value={sql} onChange={(e) => setSql(e.target.value)} aria-label="SQL"
           placeholder={shape === "value" ? "SELECT name FROM clients WHERE portfolio_id = :portfolio_id" : "SELECT … FROM … WHERE portfolio_id = :portfolio_id"} />
+        {!sql.trim() && <button className="link small" onClick={() => setSql(suggestQuery(row, columns))}>start from a suggested query</button>}
         <p className="muted small">{shape === "value" ? "The first column of the first row is used." : shape === "table" ? "One row per table row; column names match the table's columns (add row_type for group, subtotal and total rows)." : "First column = categories, other columns = series."}{" "}
           Each sheet of the data file is a table; <code>:portfolio_id</code> and other <code>:params</code> are the test inputs above.</p>
       </>)}
@@ -250,12 +292,12 @@ export function DataMap({ manifest, analysis, template, payload, setPayload, bin
             <tr className={`dm-${r.status}`}>
               <td><code>{r.path}</code><div className="small muted">{KIND_LABEL[r.kind] ?? r.kind}{r.format ? ` · ${r.format}` : ""}{r.required ? "" : " · optional"}</div></td>
               <td className="small">{where[r.path]?.length ? where[r.path].join(", ") : <span className="muted">—</span>}</td>
-              <td><RuleCell row={r} edit={() => setEditing(editing === r.path ? null : r.path)} /></td>
+              <td><RuleCell row={r} edit={() => setEditing(editing === r.path ? null : r.path)} bindings={bindings} onSaved={setBindings} /></td>
               <td><Output row={r} shown={looks[r.path]} /></td>
             </tr>
             {editing === r.path && (
               <tr><td colSpan={4}>
-                <RuleEditor row={r} bindings={bindings} cancel={() => setEditing(null)} onSaved={(b) => { setBindings(b); setEditing(null); }} />
+                <RuleEditor row={r} bindings={bindings} columns={manifest.slots.find((x: Json) => x.id === r.path)?.columns ?? []} cancel={() => setEditing(null)} onSaved={(b) => { setBindings(b); setEditing(null); }} />
               </td></tr>
             )}
           </Fragment>))}
