@@ -237,7 +237,7 @@ export default function App() {
           )}
 
           {manifest && step === "template" && (
-            <TemplateStep analysis={analysis} manifest={manifest} setManifest={setManifest} run={run} file={template} payload={payload} editTemplate={editTemplate}
+            <TemplateStep analysis={analysis} manifest={manifest} setManifest={setManifest} run={run} file={template} payload={payload} setPayload={setPayload} editTemplate={editTemplate}
               bindings={bindings} dataWb={dataWb} history={{ past: past.map((h) => h.label), future: future.map((h) => h.label), undo, redo }} dev={dev} />
           )}
           {manifest && step === "data" && (
@@ -270,9 +270,9 @@ export default function App() {
 type Run = <T>(label: string, fn: () => Promise<T>) => Promise<T | undefined>;
 
 // ====================================================================== 1. Template
-function TemplateStep({ analysis, manifest, setManifest, run, file, payload, editTemplate, bindings, dataWb, history, dev }: {
+function TemplateStep({ analysis, manifest, setManifest, run, file, payload, setPayload, editTemplate, bindings, dataWb, history, dev }: {
   analysis: Json; manifest: Json; setManifest: (m: Json) => void; run: Run; file: File | null;
-  payload: Json; editTemplate: (label: string, ops: EditOp[], extra?: EditExtra) => Promise<boolean>;
+  payload: Json; setPayload: (p: Json) => void; editTemplate: (label: string, ops: EditOp[], extra?: EditExtra) => Promise<boolean>;
   bindings: string; dataWb: File | null; history: { past: string[]; future: string[]; undo: () => void; redo: () => void }; dev: boolean;
 }) {
   const ctx: SlotCtx = { analysis, editTemplate, manifest, dev };
@@ -284,31 +284,41 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, edi
   const [values, setValues] = useState(false);
   const useValues = values && !!payload;
   const [display, setDisplay] = useState<{ for: File; values: boolean; file: Blob | null } | null>(null);
+  const [updating, setUpdating] = useState(false);
   useEffect(() => {
     if (!file) return;
     let cancelled = false;
+    setUpdating(true);
     const t = setTimeout(() => {
       postFormBlob("/api/template/display", {
-        template: file, ...(useValues ? { payload: JSON.stringify(payload), locale: manifest.locale } : {}),
+        template: file,
+        ...(useValues ? { payload: JSON.stringify(payload), locale: manifest.locale, manifest: JSON.stringify(manifest) } : {}),
       })
         .then((b) => { if (!cancelled) setDisplay({ for: file, values: useValues, file: b }); })
-        .catch(() => { if (!cancelled) setDisplay({ for: file, values: useValues, file: null }); });
+        .catch(() => { if (!cancelled) setDisplay({ for: file, values: useValues, file: null }); })
+        .finally(() => { if (!cancelled) setUpdating(false); });
     }, useValues ? 400 : 0); // values follow the data as it's typed
     return () => { cancelled = true; clearTimeout(t); };
-  }, [file, useValues, useValues ? payload : null, manifest.locale]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [file, useValues, useValues ? payload : null, useValues ? manifest : null, manifest.locale]); // eslint-disable-line react-hooks/exhaustive-deps
   // keep showing the previous copy of the same file while the other mode loads (no flash to the wireframe)
   const previewFile = display?.for === file ? display.file ?? file : null;
   const namesValues = (
     <div className="segmented small" role="group" aria-label="Placeholders show">
       <button className={!values ? "on" : ""} onClick={() => setValues(false)}>Placeholder names</button>
-      <button className={values ? "on" : ""} onClick={() => setValues(true)} disabled={!payload}
-        title={payload ? "Show each placeholder's value from the current data" : "Load the sample or generate data first (Data step)"}>Sample values</button>
+      <button className={values ? "on" : ""} title="Show the current data in place of each placeholder (example data is made up if there's none yet)"
+        onClick={async () => {
+          setValues(true);
+          if (!payload) await run("Making example data", async () => setPayload(await postJson("/api/sample-payload", { manifest })));
+        }}>Sample values</button>
     </div>
   );
+  const viewNote = updating ? <span className="view-busy">Updating the slides…</span>
+    : values ? <span className="muted">Blue text and the components show the current data (2 · Data); a table shows one example row of each kind.</span>
+    : <span className="muted">Blue <code>‹names›</code> are filled from the data; everything else is fixed.</span>;
   const pick = (p: { slide: number; shape: number | null } | null) => {
-    const opening = p && !picked;
+    const moved = p && (!picked || picked.slide !== p.slide); // the editor opens (or moves) to that slide's place
     setPicked(p);
-    if (opening) setTimeout(() => editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+    if (moved) setTimeout(() => editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
   };
   const [contract, setContract] = useState<Json>(null);
   const [showJson, setShowJson] = useState(false);
@@ -339,22 +349,20 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, edi
           <div className="legend">{Object.entries({ table: "table", chart: "chart", rich_text: "text", image: "image", toc: "contents" }).map(([k, v]) => <span key={k}><i style={{ background: SLOT_COLORS[k] }} />{v}</span>)}</div>
         </div>
         <p className="muted small">Click a coloured box to edit that component. Click any other text (it's <b>fixed</b>: the same in every deck) to change its wording, turn part of it into a <code>{"{{placeholder}}"}</code>, or make it a component. In the wireframe, dashed boxes are fixed shapes.</p>
-        <div className="row small" style={{ marginBottom: 6 }}><span className="muted">Placeholders show:</span>{namesValues}
-          <span className="muted">Blue text is filled from the data; everything else is fixed.</span></div>
+        <div className="row small" style={{ marginBottom: 6 }}><span className="muted">Placeholders show:</span>{namesValues}{viewNote}</div>
         {analysis && <SlideView slides={slides} size={analysis.slide_size} manifest={manifest} selected={selected} onSelect={setSelected} file={previewFile}
-          picked={picked?.shape != null ? `${picked.slide}:${picked.shape}` : null} onPick={(sl, sh) => pick({ slide: sl, shape: sh })} />}
+          picked={picked?.shape != null ? `${picked.slide}:${picked.shape}` : null} onPick={(sl, sh) => pick({ slide: sl, shape: sh })}
+          inline={picked && analysis ? { slideId: picked.slide, node: (
+            <div ref={editorRef}>
+              <SlideEditor slides={slides} size={analysis.slide_size} file={previewFile} manifest={manifest} payload={payload} bindings={bindings} dataWb={dataWb}
+                picked={picked} setPicked={(p) => { pick(p); const sh = p && slides.find((x: Json) => x.slide_id === p.slide)?.shapes.find((x: Json) => x.shape_id === p.shape); if (sh?.slot_id) setSelected(sh.slot_id); }}
+                apply={editTemplate} history={history} close={() => setPicked(null)} values={values} setValues={setValues}
+                slotPanel={(id) => { const s = manifest.slots.find((x: Json) => x.id === id); return s ? <SlotEditor key={s.id} slot={s} update={(p) => updateSlot(s.id, p)} ctx={ctx} /> : null; }} />
+            </div>) } : null} />}
         {analysis && !picked && <div className="row"><button className="secondary" onClick={() => pick({ slide: slides[0]?.slide_id, shape: null })}>✎ Edit text on the slides</button>
           <span className="muted small">Change wording, add placeholders, find values to templatize.</span></div>}
       </section>
 
-      <div ref={editorRef}>
-        {picked && analysis && (
-          <SlideEditor slides={slides} size={analysis.slide_size} file={previewFile} manifest={manifest} payload={payload} bindings={bindings} dataWb={dataWb}
-            picked={picked} setPicked={(p) => { setPicked(p); const sh = p && slides.find((x: Json) => x.slide_id === p.slide)?.shapes.find((x: Json) => x.shape_id === p.shape); if (sh?.slot_id) setSelected(sh.slot_id); }}
-            apply={editTemplate} history={history} close={() => setPicked(null)} values={values} setValues={setValues}
-            slotPanel={(id) => { const s = manifest.slots.find((x: Json) => x.id === id); return s ? <SlotEditor key={s.id} slot={s} update={(p) => updateSlot(s.id, p)} ctx={ctx} /> : null; }} />
-        )}
-      </div>
 
       <div className="two-col">
         <section className="card">

@@ -9,6 +9,7 @@ import {
   detectFormat, diff, findValues, FORMATS, fmtKind, getPath, NAME_RE, occurrences, seedValue, slug, suggestNames, TOKEN,
 } from "./placeholders";
 import { useSlideImages } from "./slideRender";
+import { formatIn, Output, RuleCell, RuleEditor, useDataMap } from "./DataMap";
 
 export type EditOp = Json;
 export type EditExtra = { seed?: Record<string, unknown>; move?: { from: string; to: string; copy?: boolean }; bindings?: string; focus?: string };
@@ -219,7 +220,9 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
     const m = [...raw.matchAll(TOKEN)][0];
     const path = m?.[1].trim() ?? "";
     if (isSpecial(path)) {
-      setHint(path.startsWith(".") ? `“${path.slice(1)}” is a column of this table: each row's value fills it.` : `${raw} is filled in automatically (page numbers, contents).`);
+      setHint(path.startsWith(".")
+        ? `“${path.slice(1)}” is a column of this table: each data row fills one copy of this row. Where the rows come from is shown under “Data” on the right.`
+        : `${raw} is filled in automatically (page numbers, contents).`);
       return;
     }
     if (drafts[`${p.frame}:${p.para}`] !== undefined && drafts[`${p.frame}:${p.para}`] !== p.text) { setHint("Save your text change first (Enter)."); return; }
@@ -307,6 +310,8 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
       <aside className="editor-side" aria-label="Selected shape">
         {shape ? (<>
           <ComponentBar key={`${slide.slide_id}:${shape.shape_id}`} shape={shape} slot={shape.slot_id ? slotById[shape.slot_id] : null} base={base!} apply={apply} payload={payload} />
+          <ShapeData shape={shape} slot={shape.slot_id ? slotById[shape.slot_id] : null} manifest={manifest} payload={payload}
+            bindings={bindings} dataWb={dataWb} apply={apply} />
           {shape.kind === "table" && (shape.paragraphs ?? []).some((p: Json) => p.text.trim()) && (
             <div className="side-section">
               <h3>Text in this table</h3>
@@ -639,3 +644,64 @@ function ComponentBar({ shape, slot, base, apply, payload }: { shape: Json; slot
   );
 }
 
+
+// ------------------------------------------------------------------ where the selected shape's data comes from
+/** The template says WHAT a component needs (columns, formats, styles); a rule says WHERE the values come from
+ *  (a SQL query, a fixed value, or typed in the data form). This shows the rule next to the shape, the same rule
+ *  as on the Data step's "Rules → data" tab, with its output for the test inputs. */
+function ShapeData({ shape, slot, manifest, payload, bindings, dataWb, apply }: {
+  shape: Json; slot: Json | null; manifest: Json; payload: Json; bindings: string; dataWb: File | null; apply: Apply;
+}) {
+  const { map, busy, err } = useDataMap(manifest, bindings, payload, dataWb);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [looks, setLooks] = useState<Record<string, string | null>>({});
+  const paths: string[] = slot ? [slot.id] : [...new Set((shape.paragraphs ?? []).flatMap((p: Json) =>
+    [...p.text.matchAll(TOKEN)].map((m) => m[1].trim()).filter((x: string) => !isSpecial(x))))] as string[];
+  const rows: Json[] = (map?.fields ?? []).filter((r: Json) => paths.includes(r.path));
+  useEffect(() => {
+    let live = true;
+    const todo = rows.filter((r) => r.kind === "scalar" && r.output != null && typeof r.output !== "object").map((r) => [r.path, r.output, formatIn({ slides: [{ shapes: [shape] }] }, r.path)] as const).filter(([, , f]) => f);
+    Promise.all(todo.map(([p, v, f]) => postJson("/api/format", { value: v, formats: [f], locale: manifest.locale }).then((r) => [p, r.results[f!]] as const).catch(() => [p, null] as const)))
+      .then((pairs) => { if (live) setLooks(Object.fromEntries(pairs)); });
+    return () => { live = false; };
+  }, [map, shape]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!paths.length) return null;
+  const save = (path: string) => (b: string) => { apply(`Changed where ${path} comes from`, [], { bindings: b }); setEditing(null); };
+
+  return (
+    <div className="side-section shape-data">
+      <h3>Data {slot ? "for this " + ({ table: "table", chart: "chart", rich_text: "text box", text: "text box", image: "picture", toc: "contents" } as Record<string, string>)[slot.type] : "in this text"}</h3>
+      <p className="muted small">The template decides <b>what</b> is needed{slot?.type === "table" ? " (the columns, their formats and styles)" : ""}. A <b>rule</b> decides <b>where</b> it comes from: a SQL query, a fixed value, or typed in the data form. It's the same rule as on <b>2 · Data → Rules → data</b>; change it in either place.</p>
+      {slot?.type === "toc" && <p className="small">Filled by the engine from the slides' sections and page numbers; no data needed.</p>}
+      {busy && !map && <p className="muted small">Running the rules…</p>}
+      {err && <p className="error-text small">{err}</p>}
+      {rows.map((r) => {
+        const cols: string[] = slot?.type === "table" ? slot.columns : [];
+        const got: string[] = r.output?.columns ?? [];
+        return (
+          <div key={r.path} className="data-row">
+            <div className="small"><code>{r.path}</code> <span className="muted">{r.required ? "" : "(optional)"}</span></div>
+            <RuleCell row={r} edit={() => setEditing(editing === r.path ? null : r.path)} bindings={bindings} onSaved={save(r.path)} />
+            {editing === r.path && <RuleEditor row={r} bindings={bindings} columns={cols} cancel={() => setEditing(null)} onSaved={save(r.path)} />}
+            <div className="small"><span className="muted">Returns now: </span><Output row={r} shown={looks[r.path]} /></div>
+            {cols.length > 0 && r.output && (
+              <ul className="col-map small">
+                {cols.map((c) => <li key={c} className={got.includes(c) ? "ok" : "miss"}>
+                  <span className="tok tok-col">{c}</span> {got.includes(c) ? <>← <code>{c}</code> from the {r.rule ? "query" : "data"}</> : <>not in the {r.rule ? "query's columns" : "data"}: this column stays empty</>}
+                </li>)}
+                {got.filter((c) => c !== "row_type" && !cols.includes(c)).length > 0 && (
+                  <li className="muted">also returned, not shown: {got.filter((c) => c !== "row_type" && !cols.includes(c)).join(", ")}</li>
+                )}
+              </ul>
+            )}
+            {r.rule && map?.payload && (
+              <button className="link small" onClick={() => apply(`Used the ${r.path} rule's output as sample data`, [], { seed: { [r.path]: getPath(map.payload, r.path) } })}>
+                use this output in the sample data</button>
+            )}
+          </div>
+        );
+      })}
+      {map && !rows.length && <p className="muted small">Nothing in this shape is filled from data.</p>}
+    </div>
+  );
+}

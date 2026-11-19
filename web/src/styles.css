@@ -56,7 +56,7 @@ button.link { background: none; border: none; color: var(--info); padding: 2px 4
 .badge-neutral { color: var(--muted); border-color: var(--line); } .badge-good { color: var(--good); border-color: #a7f3d0; background: #ecfdf5; }
 .badge-warn { color: var(--warn); border-color: #fde68a; background: #fffbeb; } .badge-bad { color: var(--bad); border-color: #fecaca; background: #fef2f2; }
 .badge-info { color: var(--info); border-color: #bfdbfe; background: #eff6ff; }
-.slides { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; }
+.slides { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; grid-auto-flow: dense; }
 .slides.size-s { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
 .slides.size-l { grid-template-columns: repeat(auto-fill, minmax(min(100%, 640px), 1fr)); }
 .slide { margin: 0; } .slide figcaption { display: flex; gap: 8px; align-items: center; font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
@@ -236,3 +236,12 @@ label.flash input { animation: flash 2.4s ease-out 2; }
 .style-map table { font-size: 12.5px; }
 .style-map .color-field select { max-width: 120px; }
 .style-map td { white-space: nowrap; }
+
+/* the slide editor opens in place of the slide, full width, under the slide's row (the rest of the row fills in) */
+.slide-inline { grid-column: 1 / -1; scroll-margin-top: 64px; }
+.slide-inline > .card { margin: 0; border: 2px solid #0f172a; }
+.shape-data .data-row { border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 8px; margin: 6px 0; display: flex; flex-direction: column; gap: 4px; }
+.col-map { list-style: none; padding: 0; margin: 2px 0; }
+.col-map li { padding: 1px 0; }
+.col-map li.miss { color: #b45309; }
+.view-busy { color: #2563eb; }
