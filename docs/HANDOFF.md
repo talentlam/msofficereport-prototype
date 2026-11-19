@@ -77,5 +77,7 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
 7. Word adapter, then Excel adapter, behind the same contract/payload (GitHub work item: template editing and
    authoring for Word and Excel).
 8. In-place template editing: BUILT (otpl/template_edit.py, POST /api/template/edit, ShapeEditor.tsx; labels,
-   make/hard-code placeholders, fixed <-> component, manifest.static_shapes). Next: "Add table/chart" in the app,
+   make/hard-code placeholders, fixed <-> component, manifest.static_shapes). On-slide editor (SlideEditor.tsx,
+   placeholders.ts): selection toolbar, Ctrl+K / {{, smart name/format suggestions, chips, rename everywhere,
+   replace all, find values, SQL source per placeholder (/api/bindings/field), undo/redo. Next: "Add table/chart" in the app,
    see docs/adding-components.md (option B, then a components deck).

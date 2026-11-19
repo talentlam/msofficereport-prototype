@@ -206,6 +206,52 @@ async def template_edit_ep(template: UploadFile | None = File(None), ops: str = 
     return out
 
 
+class FormatBody(BaseModel):
+    value: Any = None
+    formats: list[str] = []
+    locale: str = "en-US"
+
+
+@app.post("/api/format")
+def format_ep(body: FormatBody):
+    """How a value looks with each formatter chain (e.g. ["currency", "pct:1", "date:%B %Y"]): for live examples
+    while choosing a placeholder's format. Unusable combinations come back as null."""
+    from .text import apply_filters, parse_filters
+
+    out: dict[str, Any] = {}
+    for f in body.formats[:40]:
+        try:
+            out[f] = apply_filters(body.value, parse_filters(f), body.locale) if f else ("" if body.value is None else str(body.value))
+        except Exception:  # noqa: BLE001 - e.g. a date format on text
+            out[f] = None
+    return {"results": out}
+
+
+class BindingFieldBody(BaseModel):
+    bindings: str = ""
+    path: str
+    set: Optional[dict] = None
+    remove: bool = False
+    rename_to: Optional[str] = None
+
+
+@app.post("/api/bindings/field")
+def bindings_field_ep(body: BindingFieldBody):
+    """Point one data field at a SQL query (`set`), back to typed data (`remove`), or rename it; with none of
+    these, just report which binding supplies the field. Returns the new YAML and the field's binding."""
+    import yaml
+
+    from .bindings_edit import binding_for, set_field
+
+    try:
+        text = body.bindings
+        if body.set is not None or body.remove or body.rename_to:
+            text = set_field(text, body.path, None if body.remove else body.set, body.rename_to)
+        return {"bindings": text, "binding": binding_for(text, body.rename_to or body.path)}
+    except (ValueError, yaml.YAMLError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 class ManifestBody(BaseModel):
     manifest: dict
 

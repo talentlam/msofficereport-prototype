@@ -179,7 +179,7 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
                     "width": sh.width or 0, "height": sh.height or 0, "text": text_preview, "slot_id": None,
                     "title": _title_like(sh) if kind == "text" else False,
                     "rows": len(sh.table._tbl.tr_lst) if kind == "table" else None,
-                    "paragraphs": paragraphs(sh) if kind in ("text", "table") else [], "fixed": False}
+                    "paragraphs": paragraphs(sh, fonts=resolver) if kind in ("text", "table") else [], "fixed": False}
             # inline tokens
             frames = []
             if kind == "text":

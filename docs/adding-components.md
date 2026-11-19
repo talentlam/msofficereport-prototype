@@ -19,20 +19,40 @@ plain text ("Acme Corp"), or a placeholder that should really be fixed wording.
 
 ## Correcting it in the app (built)
 
-On **1 · Template**, click any shape (coloured boxes are components; other text highlights on hover):
+On **1 · Template**, click **✎ Edit text on the slides** (or click any text on a slide). The slide opens large and you
+edit the text where it sits:
 
-- **Change a label.** Each paragraph (or table cell) is an input; edit it and **Save**. Only the changed characters are
-  replaced, so the rest of the paragraph keeps its formatting.
-- **Make a placeholder.** Select part of a line, give it a name (`client.name`) and a format (number, currency,
-  percent, date). The text becomes `{{client.name|...}}` and the data gets the original text as its starting value
-  (`$524,400` → `524400`, `12.4%` → `0.124`), so the deck looks the same until the data changes.
-- **Hard-code a placeholder.** Next to each `{{…}}` in the text, **hard-code it** replaces it with fixed text
-  (pre-filled with the current data value).
-- **Make fixed.** For a component (table, chart, text, picture): it then shows exactly as designed and its data is no
-  longer needed. Recorded in `manifest.static_shapes`, so it **stays fixed when the deck is uploaded again** (matched by
-  slide position and shape id) and can be undone with **Make it a component again**.
-- **Make it a component.** For a fixed text box or picture: renames it `slot:<id>` in the file, and the whole box is
-  filled from the data (seeded with its current text).
+- **Change wording:** click a text box, type, press **Enter** (Esc cancels). Only the changed characters are replaced,
+  so the rest of the line keeps its formatting.
+- **Make a placeholder:** select words; a toolbar appears: **Make placeholder** (or **Ctrl+K**, or type `{{` where one
+  should go). The popover comes filled in, so usually you just press Enter:
+  - **Name:** suggested from the data (if "Acme Corp" is already `client.name`, that's offered first), from the label
+    next to it ("Market value" → `summary.market_value`), the table column header, or the word after a number
+    ("12 months" → `performance.months`). The box autocompletes existing names so they get reused.
+  - **Shown as:** detected from the text ($ → dollars, % → percent with the same decimals, dates → the same pattern),
+    listed in plain words with a live example computed by the engine for the current value.
+  - **Starting value:** the selected text turned into data (`$524,400` → 524400, `12.4%` → 0.124), so the deck looks
+    the same until the data changes.
+  - **Where the value comes from:** typed in the data form, or **a SQL query** (Test runs it against the data file and
+    shows the result). Choosing SQL writes a binding for that field into the SQL bindings; switching back removes it.
+    If an existing binding already supplies the field (e.g. `client` supplies `client.name`), the popover says so.
+  - **Also replace it elsewhere:** when the same text appears in other places, they're listed (ticked) and changed in
+    one go.
+  - **Checks:** invalid names, clashes with a component or a group name, and a name reused with a different kind of
+    format are flagged before saving.
+- **Change a placeholder:** placeholders show as chips (with their current value, or their name: **Show values / Show
+  placeholder names**). Click one to rename it (in every place, with its data and SQL binding moved along), change its
+  format, switch its source to SQL, **Hard-code** it (pre-filled with the value as shown), or **Remove** it.
+- **Find values to turn into placeholders:** lists amounts, percentages, dates and large numbers in fixed text on the
+  slide or the whole deck, each with a suggested name and format. Bare whole numbers ("Top 10") are listed but not
+  ticked. **Make N placeholders** does them all.
+- **Undo / redo:** every edit is in the history (**Ctrl+Z**, **Ctrl+Shift+Z**, or the buttons and list); undo restores
+  the file, settings, data and SQL bindings together.
+- **See it in the data:** after adding a placeholder, **Show … in the data form** jumps to the field and highlights it.
+- **Make fixed / make it a component:** under the slide, for the selected shape. A component made fixed shows exactly as
+  designed and is recorded in `manifest.static_shapes`, so it **stays fixed when the deck is uploaded again** (matched
+  by slide position and shape id); **Make it a component again** undoes it. A fixed text box or picture can become a
+  component (renamed `slot:<id>` in the file).
 
 API: `POST /api/template/edit` (multipart: `template`, `manifest`, `ops` JSON list) returns the analysis of the new file
 with the manifest's settings carried over, plus `template_b64`. Ops (`otpl/template_edit.py`):
@@ -40,10 +60,16 @@ with the manifest's settings carried over, plus `template_b64`. Ops (`otpl/templ
 ```json
 {"op": "replace_range", "slide_id": 256, "shape_id": 4, "frame": 0, "para": 0, "start": 0, "end": 9, "text": "{{report.kind}}"}
 {"op": "replace_text",  "slide_id": 256, "shape_id": 6, "find": "{{client.name}}", "replace": "Acme Corp"}
+{"op": "replace_all",   "find": "Acme Corp", "replace": "{{client.name}}", "shapes": [[256, 6], [257, 4]]}
+{"op": "retoken",       "path": "client.name", "to": "client.legal_name"}
 {"op": "set_name",      "slide_id": 256, "shape_id": 8, "name": "slot:cover_note"}
 {"op": "make_fixed",    "slide_id": 258, "shape_id": 15}
 {"op": "make_component","slide_id": 256, "shape_id": 8, "slot_id": "cover_note"}
 ```
+
+Supporting endpoints: `POST /api/format` (how a value looks with each formatter, for live examples) and
+`POST /api/bindings/field` (point one field at a SQL query, back to typed data, or rename it; comments in the bindings
+are kept when a field is appended).
 
 `frame` is 0 for a text box, the row-major cell index for a table; `analyze()` lists each shape's `paragraphs` with
 these coordinates. Slide and shape ids never change, so slot locators stay valid.

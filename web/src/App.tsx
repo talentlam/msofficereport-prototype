@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { b64ToFile, download, getBlob, getJson, Json, postForm, postJson, postJsonBlob, PPTX, setLimits, uploadLimitLabel, XLSX } from "./api";
 import { Badge, FilePick, Findings, JsonEditor, SlideView, SLOT_COLORS } from "./components";
 import { LibraryStep, type Link } from "./Library";
@@ -6,7 +6,8 @@ import { BRAND, Logo } from "./brand";
 import { DataForm } from "./DataForm";
 import { LivePreview } from "./LivePreview";
 import { ProductionRun } from "./ProductionRun";
-import { type EditOp, type Seed, setPath, ShapeEditor } from "./ShapeEditor";
+import { deletePath, getPath, setPath } from "./placeholders";
+import { type EditExtra, type EditOp, SlideEditor } from "./SlideEditor";
 
 type Step = "template" | "data" | "render" | "compare" | "library";
 const STEPS: { id: Step; label: string; hint: string }[] = [
@@ -32,11 +33,17 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [link, setLink] = useState<Link>(null);
+  const [focusField, setFocusField] = useState<string | null>(null); // highlighted in the data form
+  const [noticeAction, setNoticeAction] = useState<{ label: string; go: () => void } | null>(null);
+  // undo/redo for template edits: whole snapshots (files are in memory anyway)
+  type Snap = { label: string; template: File | null; analysis: Json; manifest: Json; payload: Json; bindings: string };
+  const [past, setPast] = useState<Snap[]>([]);
+  const [future, setFuture] = useState<Snap[]>([]);
 
   useEffect(() => { getJson("/api/health").then((h) => { setLimits(h); setHealth(h); }).catch(() => setHealth({ ok: false })); }, []);
 
   async function run<T>(label: string, fn: () => Promise<T>): Promise<T | undefined> {
-    setBusy(label); setError(null); setNotice(null);
+    setBusy(label); setError(null); setNotice(null); setNoticeAction(null);
     try { return await fn(); } catch (e) { setError(String((e as Error).message ?? e)); } finally { setBusy(null); }
   }
 
@@ -93,17 +100,69 @@ export default function App() {
   }
 
   // Edit the template file itself (labels, placeholders, fixed/component) and pick up the re-analysis.
-  async function editTemplate(label: string, ops: EditOp[], seed?: Seed) {
-    if (!template) return;
-    await run(label, async () => {
-      const r = await postForm("/api/template/edit", { template, manifest: JSON.stringify(manifest), ops: JSON.stringify(ops), name: manifest.template });
-      const f = r.template_b64 ? b64ToFile(r.template_b64, template.name, PPTX) : new File([await getBlob(r.download)], template.name, { type: PPTX });
-      setTemplate(f); setAnalysis(r); setManifest(r.manifest);
-      if (seed) setPayload((p: Json) => (p ? Object.entries(seed).reduce((o, [k, v]) => setPath(o, k, v), p) : p));
-      const added = r.mapping?.new?.length ? ` New component: ${r.mapping.new.join(", ")}.` : "";
-      setNotice(`${label}: done. The template file now has the change (download it from the Library step or keep editing).${added}`);
+  // `extra` keeps the data and SQL bindings in step: seed new values, move a renamed value, new bindings text.
+  async function editTemplate(label: string, ops: EditOp[], extra: EditExtra = {}): Promise<boolean> {
+    if (!template) return false;
+    const snap: Snap = { label, template, analysis, manifest, payload, bindings };
+    const ok = await run(label, async () => {
+      if (ops.length) {
+        const r = await postForm("/api/template/edit", { template, manifest: JSON.stringify(manifest), ops: JSON.stringify(ops), name: manifest.template });
+        const f = r.template_b64 ? b64ToFile(r.template_b64, template.name, PPTX) : new File([await getBlob(r.download)], template.name, { type: PPTX });
+        setTemplate(f); setAnalysis(r); setManifest(r.manifest);
+      }
+      setPayload((p: Json) => {
+        if (!p) return p;
+        let out = p;
+        if (extra.move) {
+          const v = getPath(out, extra.move.from);
+          out = setPath(out, extra.move.to, v);
+          if (!extra.move.copy) out = deletePath(out, extra.move.from);
+        }
+        for (const [k, v] of Object.entries(extra.seed ?? {})) out = setPath(out, k, v);
+        return out;
+      });
+      if (extra.bindings !== undefined) setBindings(extra.bindings);
+      setNotice(`${label}.${extra.bindings !== undefined ? " SQL bindings updated." : ""}`);
+      if (extra.focus) {
+        const f = extra.focus;
+        setNoticeAction({ label: `Show ${f} in the data form`, go: () => { setFocusField(f); setStep("data"); } });
+      }
+      return true;
     });
+    if (ok) { setPast((h) => [...h.slice(-29), snap]); setFuture([]); }
+    return !!ok;
   }
+  function restore(s: Snap) {
+    setTemplate(s.template); setAnalysis(s.analysis); setManifest(s.manifest); setPayload(s.payload); setBindings(s.bindings);
+  }
+  function undo() {
+    const s = past[past.length - 1];
+    if (!s) return;
+    setPast(past.slice(0, -1));
+    setFuture([{ ...s, template, analysis, manifest, payload, bindings }, ...future]);
+    restore(s);
+    setNotice(`Undid: ${s.label}`); setNoticeAction(null);
+  }
+  function redo() {
+    const s = future[0];
+    if (!s) return;
+    setFuture(future.slice(1));
+    setPast([...past, { ...s, template, analysis, manifest, payload, bindings }]);
+    restore(s);
+    setNotice(`Redid: ${s.label}`); setNoticeAction(null);
+  }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (step !== "template" || !(e.ctrlKey || e.metaKey)) return;
+      const t = e.target as HTMLElement;
+      if (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName)) return;
+      const k = e.key.toLowerCase();
+      if (k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+      if ((k === "z" && e.shiftKey) || k === "y") { e.preventDefault(); redo(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   const ready = { template: !!manifest, data: !!payload };
 
@@ -142,7 +201,7 @@ export default function App() {
         <main>
           {busy && <div className="banner info">{busy}…</div>}
           {error && <div className="banner bad"><pre>{error}</pre><button className="link" onClick={() => setError(null)}>dismiss</button></div>}
-          {notice && !error && <div className="banner good">{notice}</div>}
+          {notice && !error && <div className="banner good">{notice}{noticeAction && <> <button className="link" onClick={noticeAction.go}>{noticeAction.label}</button></>}</div>}
 
           {!manifest && step === "template" && (
             <section className="card hero">
@@ -154,10 +213,11 @@ export default function App() {
           )}
 
           {manifest && step === "template" && (
-            <TemplateStep analysis={analysis} manifest={manifest} setManifest={setManifest} run={run} file={template} payload={payload} editTemplate={editTemplate} />
+            <TemplateStep analysis={analysis} manifest={manifest} setManifest={setManifest} run={run} file={template} payload={payload} editTemplate={editTemplate}
+              bindings={bindings} dataWb={dataWb} history={{ past: past.map((h) => h.label), future: future.map((h) => h.label), undo, redo }} />
           )}
           {manifest && step === "data" && (
-            <DataStep manifest={manifest} setManifest={setManifest} template={template} payload={payload} setPayload={setPayload} bindings={bindings} setBindings={setBindings}
+            <DataStep focusField={focusField} manifest={manifest} setManifest={setManifest} template={template} payload={payload} setPayload={setPayload} bindings={bindings} setBindings={setBindings}
               dataWb={dataWb} setDataWb={setDataWb} run={run} />
           )}
           {manifest && payload && step === "render" && template && (
@@ -186,12 +246,19 @@ export default function App() {
 type Run = <T>(label: string, fn: () => Promise<T>) => Promise<T | undefined>;
 
 // ====================================================================== 1. Template
-function TemplateStep({ analysis, manifest, setManifest, run, file, payload, editTemplate }: {
+function TemplateStep({ analysis, manifest, setManifest, run, file, payload, editTemplate, bindings, dataWb, history }: {
   analysis: Json; manifest: Json; setManifest: (m: Json) => void; run: Run; file: File | null;
-  payload: Json; editTemplate: (label: string, ops: EditOp[], seed?: Seed) => Promise<void>;
+  payload: Json; editTemplate: (label: string, ops: EditOp[], extra?: EditExtra) => Promise<boolean>;
+  bindings: string; dataWb: File | null; history: { past: string[]; future: string[]; undo: () => void; redo: () => void };
 }) {
   const [selected, setSelected] = useState<string | null>(manifest.slots[0]?.id ?? null);
-  const [picked, setPicked] = useState<string | null>(null); // "slideId:shapeId" open in the text editor
+  const [picked, setPicked] = useState<{ slide: number; shape: number | null } | null>(null); // open in the slide editor
+  const editorRef = useRef<HTMLDivElement>(null);
+  const pick = (p: { slide: number; shape: number | null } | null) => {
+    const opening = p && !picked;
+    setPicked(p);
+    if (opening) setTimeout(() => editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  };
   const [contract, setContract] = useState<Json>(null);
   const [showJson, setShowJson] = useState(false);
   const slot = manifest.slots.find((s: Json) => s.id === selected);
@@ -204,14 +271,6 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, edi
       ...sl, shapes: sl.shapes.map((sh: Json) => ({ ...sh, slot_id: byLoc[`${sl.slide_id}:${sh.shape_id}`] ?? null })),
     }));
   }, [analysis, manifest]);
-
-  const pickedShape = useMemo(() => {
-    if (!picked) return null;
-    const [sl, sh] = picked.split(":").map(Number);
-    const slide = slides.find((x: Json) => x.slide_id === sl);
-    const shape = slide?.shapes.find((x: Json) => x.shape_id === sh);
-    return slide && shape ? { slide, shape } : null;
-  }, [picked, slides]);
 
   function updateSlot(id: string, patch: Json) {
     setManifest({ ...manifest, slots: manifest.slots.map((s: Json) => (s.id === id ? { ...s, ...patch } : s)) });
@@ -230,14 +289,18 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, edi
         </div>
         <p className="muted small">Click a coloured box to edit that component. Click any other text (it's <b>fixed</b>: the same in every deck) to change its wording, turn part of it into a <code>{"{{placeholder}}"}</code>, or make it a component. In the wireframe, dashed boxes are fixed shapes.</p>
         {analysis && <SlideView slides={slides} size={analysis.slide_size} manifest={manifest} selected={selected} onSelect={setSelected} file={file}
-          picked={picked} onPick={(sl, sh) => setPicked(`${sl}:${sh}`)} />}
+          picked={picked?.shape != null ? `${picked.slide}:${picked.shape}` : null} onPick={(sl, sh) => pick({ slide: sl, shape: sh })} />}
+        {analysis && !picked && <div className="row"><button className="secondary" onClick={() => pick({ slide: slides[0]?.slide_id, shape: null })}>✎ Edit text on the slides</button>
+          <span className="muted small">Change wording, add placeholders, find values to templatize.</span></div>}
       </section>
 
-      {pickedShape && (
-        <ShapeEditor key={picked} slideIndex={pickedShape.slide.index} slideId={pickedShape.slide.slide_id} shape={pickedShape.shape}
-          slot={manifest.slots.find((s: Json) => s.id === pickedShape.shape.slot_id) ?? null} payload={payload}
-          apply={editTemplate} close={() => setPicked(null)} />
-      )}
+      <div ref={editorRef}>
+        {picked && analysis && (
+          <SlideEditor slides={slides} size={analysis.slide_size} file={file} manifest={manifest} payload={payload} bindings={bindings} dataWb={dataWb}
+            picked={picked} setPicked={(p) => { setPicked(p); const sh = p && slides.find((x: Json) => x.slide_id === p.slide)?.shapes.find((x: Json) => x.shape_id === p.shape); if (sh?.slot_id) setSelected(sh.slot_id); }}
+            apply={editTemplate} history={history} close={() => setPicked(null)} />
+        )}
+      </div>
 
       <div className="two-col">
         <section className="card">
@@ -407,7 +470,7 @@ function SlotEditor({ slot, update }: { slot: Json; update: (p: Json) => void })
 }
 
 // ====================================================================== 2. Data
-function DataStep({ manifest, setManifest, template, payload, setPayload, bindings, setBindings, dataWb, setDataWb, run }: Json) {
+function DataStep({ focusField, manifest, setManifest, template, payload, setPayload, bindings, setBindings, dataWb, setDataWb, run }: Json) {
   const [mode, setMode] = useState<"form" | "json" | "excel" | "pull">("form");
   const [summary, setSummary] = useState<Json>(null);
   // The form is generated from the contract; refresh it whenever the manifest changes.
@@ -441,7 +504,7 @@ function DataStep({ manifest, setManifest, template, payload, setPayload, bindin
           <button className="secondary" onClick={() => run("Generating sample", async () => { setPayload(await postJson("/api/sample-payload", { manifest })); })}>Reset to example values</button>
           {payload && <button className="secondary" onClick={() => download(new Blob([JSON.stringify(payload, null, 2)]), "payload.json")}>Download as JSON</button>}
         </div>
-        <DataForm manifest={manifest} setManifest={setManifest} summary={summary} payload={payload} setPayload={setPayload} />
+        <DataForm manifest={manifest} setManifest={setManifest} summary={summary} payload={payload} setPayload={setPayload} highlight={focusField} />
       </>)}
 
       {mode === "json" && (<>
