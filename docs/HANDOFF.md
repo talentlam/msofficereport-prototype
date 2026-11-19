@@ -81,3 +81,5 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
    placeholders.ts): selection toolbar, Ctrl+K / {{, smart name/format suggestions, chips, rename everywhere,
    replace all, find values, SQL source per placeholder (/api/bindings/field), undo/redo. Next: "Add table/chart" in the app,
    see docs/adding-components.md (option B, then a components deck).
+9. Data map (otpl/datamap.py, POST /api/datamap, DataMap.tsx): rules -> test inputs -> output per field; per-field
+   rule changes; render from output. Friendly format/style/rule editors (StyleEditors.tsx) + Developer view toggle.

@@ -125,6 +125,14 @@ Data never sends colours. It sends **semantic keys**, and the manifest decides w
 
 **Precedence (later wins):** prototype row → `style_map[row_type]` → rules → data style keys → raw overrides.
 
+## 4a. Friendly editors and Developer view
+
+Table settings show number formats per column (a template edit: `set_format` rewrites `{{.col|format}}` in the
+example rows; a default is kept), the style map as a table (fill, text colour, B/I/U, preview; theme colours or
+#RRGGBB), and conditional-formatting rules as editable sentences (simple comparisons and top/bottom; other rules are
+summarised). Placeholders' formats are listed under Template settings. Chart number formats are picked from common
+Excel codes. **Developer view** (sidebar) shows the JSON/YAML/format codes instead.
+
 ## 5. Conditional formatting
 
 Rules live in the table slot's `rules` list and are **re-evaluated on every render against the whole data set**. Thresholds, averages, rankings and colour scales therefore follow the data when it refreshes.
@@ -281,6 +289,16 @@ The Render step's **Production run** panel mocks what a scheduler does in produc
    - Decks with errors go in a `failed/` folder, the way a scheduler would hold them back.
 
 API: `POST /api/batch/plan` (bindings + data file → parameters and values) and `POST /api/batch` (template, manifest, bindings, data file, `param`, `values` → per-run results and the zip). Up to 50 decks per run. On Vercel a zip too big to return inline goes through the Blob store. In code: `otpl.batch.discover_params` and `otpl.batch.batch_render`.
+
+## 12b. Rules → data (data map)
+
+The Data step's **Rules → data** tab (`POST /api/datamap`) lists every field of the contract with where it's used in
+the template, the rule that supplies it (a SQL binding, a column of a group binding such as `client` → `client.name`,
+a fixed `value:`, a `template:` pattern, or typed in the form) and what that rule returns for the test parameters
+against the data file. Each binding runs on its own, so a broken query is reported on its field and the others still
+run. The output payload (rules over typed values) is validated and can be used, downloaded, or rendered into a deck.
+Rules are changed per field (`POST /api/bindings/field` with `set: {query}`, `set: {value}` or `remove`); in the YAML,
+`fields:` are the rules and `params:` only test values.
 
 ## 13. Template changes and regression
 

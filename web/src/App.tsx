@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { b64ToFile, download, getBlob, getJson, Json, postForm, postJson, postJsonBlob, PPTX, setLimits, uploadLimitLabel, XLSX } from "./api";
+import { b64ToFile, download, getBlob, getJson, Json, postForm, postFormBlob, postJson, postJsonBlob, PPTX, setLimits, uploadLimitLabel, XLSX } from "./api";
 import { Badge, FilePick, Findings, JsonEditor, SlideView, SLOT_COLORS } from "./components";
 import { LibraryStep, type Link } from "./Library";
 import { BRAND, Logo } from "./brand";
@@ -8,6 +8,27 @@ import { LivePreview } from "./LivePreview";
 import { ProductionRun } from "./ProductionRun";
 import { deletePath, getPath, setPath } from "./placeholders";
 import { type EditExtra, type EditOp, SlideEditor } from "./SlideEditor";
+import { DataMap } from "./DataMap";
+import { ChartFormatSelect, FormatSelect, RulesEditor, SeriesStylesEditor, StyleMapEditor } from "./StyleEditors";
+import { fmtKind, TOKEN } from "./placeholders";
+
+/** "Developer view": show the underlying config (JSON, YAML) next to the friendly editors. Remembered per browser. */
+function useDev(): [boolean, (v: boolean) => void] {
+  const [dev, setDev] = useState(() => { try { return localStorage.getItem("otpl.dev") === "1"; } catch { return false; } });
+  return [dev, (v: boolean) => { setDev(v); try { localStorage.setItem("otpl.dev", v ? "1" : "0"); } catch { /* private mode */ } }];
+}
+
+/** Every format a placeholder path is shown with in the template, from the analysis (e.g. period.end → ["date:%B %Y", ...]). */
+function formatsOf(analysis: Json, path: string, shapes?: [number, number][]): string[] {
+  const out: string[] = [];
+  for (const s of analysis?.slides ?? []) for (const sh of s.shapes) {
+    if (shapes && !shapes.some(([a, b]) => a === s.slide_id && b === sh.shape_id)) continue;
+    for (const p of sh.paragraphs ?? []) for (const m of p.text.matchAll(TOKEN)) {
+      if (m[1].trim() === path) out.push((m[2] ?? "").replace(/^\|/, "").split("|").filter((f: string) => f.trim() && !f.trim().startsWith("default")).join("|"));
+    }
+  }
+  return out;
+}
 
 type Step = "template" | "data" | "render" | "compare" | "library";
 const STEPS: { id: Step; label: string; hint: string }[] = [
@@ -33,6 +54,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [link, setLink] = useState<Link>(null);
+  const [dev, setDev] = useDev();
   const [focusField, setFocusField] = useState<string | null>(null); // highlighted in the data form
   const [noticeAction, setNoticeAction] = useState<{ label: string; go: () => void } | null>(null);
   // undo/redo for template edits: whole snapshots (files are in memory anyway)
@@ -195,6 +217,8 @@ export default function App() {
             {template && <p className="muted small">Template: {template.name} ({(template.size / 1048576).toFixed(1)} MB)</p>}
             {link && <p className="muted small">Library: <b>{link.slug} v{link.version}</b> ({link.status})</p>}
             {health?.ok && <p className="muted small">Upload limit: {uploadLimitLabel()}</p>}
+            <label className="inline small dev-toggle" title="Show the underlying config (JSON, YAML, format codes) next to the friendly editors">
+              <input type="checkbox" checked={dev} onChange={(e) => setDev(e.target.checked)} /> Developer view</label>
           </div>
         </aside>
 
@@ -214,11 +238,11 @@ export default function App() {
 
           {manifest && step === "template" && (
             <TemplateStep analysis={analysis} manifest={manifest} setManifest={setManifest} run={run} file={template} payload={payload} editTemplate={editTemplate}
-              bindings={bindings} dataWb={dataWb} history={{ past: past.map((h) => h.label), future: future.map((h) => h.label), undo, redo }} />
+              bindings={bindings} dataWb={dataWb} history={{ past: past.map((h) => h.label), future: future.map((h) => h.label), undo, redo }} dev={dev} />
           )}
           {manifest && step === "data" && (
             <DataStep focusField={focusField} manifest={manifest} setManifest={setManifest} template={template} payload={payload} setPayload={setPayload} bindings={bindings} setBindings={setBindings}
-              dataWb={dataWb} setDataWb={setDataWb} run={run} />
+              dataWb={dataWb} setDataWb={setDataWb} run={run} analysis={analysis} dev={dev} />
           )}
           {manifest && payload && step === "render" && template && (
             <RenderStep template={template} manifest={manifest} payload={payload} health={health} run={run}
@@ -246,14 +270,41 @@ export default function App() {
 type Run = <T>(label: string, fn: () => Promise<T>) => Promise<T | undefined>;
 
 // ====================================================================== 1. Template
-function TemplateStep({ analysis, manifest, setManifest, run, file, payload, editTemplate, bindings, dataWb, history }: {
+function TemplateStep({ analysis, manifest, setManifest, run, file, payload, editTemplate, bindings, dataWb, history, dev }: {
   analysis: Json; manifest: Json; setManifest: (m: Json) => void; run: Run; file: File | null;
   payload: Json; editTemplate: (label: string, ops: EditOp[], extra?: EditExtra) => Promise<boolean>;
-  bindings: string; dataWb: File | null; history: { past: string[]; future: string[]; undo: () => void; redo: () => void };
+  bindings: string; dataWb: File | null; history: { past: string[]; future: string[]; undo: () => void; redo: () => void }; dev: boolean;
 }) {
+  const ctx: SlotCtx = { analysis, editTemplate, manifest, dev };
   const [selected, setSelected] = useState<string | null>(manifest.slots[0]?.id ?? null);
   const [picked, setPicked] = useState<{ slide: number; shape: number | null } | null>(null); // open in the slide editor
   const editorRef = useRef<HTMLDivElement>(null);
+  // Slides are previewed from a copy where each {{placeholder}} shows as a coloured ‹name›, or, with "Sample values",
+  // as its formatted value from the current data (still coloured). Fixed text stays as it is.
+  const [values, setValues] = useState(false);
+  const useValues = values && !!payload;
+  const [display, setDisplay] = useState<{ for: File; values: boolean; file: Blob | null } | null>(null);
+  useEffect(() => {
+    if (!file) return;
+    let cancelled = false;
+    const t = setTimeout(() => {
+      postFormBlob("/api/template/display", {
+        template: file, ...(useValues ? { payload: JSON.stringify(payload), locale: manifest.locale } : {}),
+      })
+        .then((b) => { if (!cancelled) setDisplay({ for: file, values: useValues, file: b }); })
+        .catch(() => { if (!cancelled) setDisplay({ for: file, values: useValues, file: null }); });
+    }, useValues ? 400 : 0); // values follow the data as it's typed
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [file, useValues, useValues ? payload : null, manifest.locale]); // eslint-disable-line react-hooks/exhaustive-deps
+  // keep showing the previous copy of the same file while the other mode loads (no flash to the wireframe)
+  const previewFile = display?.for === file ? display.file ?? file : null;
+  const namesValues = (
+    <div className="segmented small" role="group" aria-label="Placeholders show">
+      <button className={!values ? "on" : ""} onClick={() => setValues(false)}>Placeholder names</button>
+      <button className={values ? "on" : ""} onClick={() => setValues(true)} disabled={!payload}
+        title={payload ? "Show each placeholder's value from the current data" : "Load the sample or generate data first (Data step)"}>Sample values</button>
+    </div>
+  );
   const pick = (p: { slide: number; shape: number | null } | null) => {
     const opening = p && !picked;
     setPicked(p);
@@ -288,7 +339,9 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, edi
           <div className="legend">{Object.entries({ table: "table", chart: "chart", rich_text: "text", image: "image", toc: "contents" }).map(([k, v]) => <span key={k}><i style={{ background: SLOT_COLORS[k] }} />{v}</span>)}</div>
         </div>
         <p className="muted small">Click a coloured box to edit that component. Click any other text (it's <b>fixed</b>: the same in every deck) to change its wording, turn part of it into a <code>{"{{placeholder}}"}</code>, or make it a component. In the wireframe, dashed boxes are fixed shapes.</p>
-        {analysis && <SlideView slides={slides} size={analysis.slide_size} manifest={manifest} selected={selected} onSelect={setSelected} file={file}
+        <div className="row small" style={{ marginBottom: 6 }}><span className="muted">Placeholders show:</span>{namesValues}
+          <span className="muted">Blue text is filled from the data; everything else is fixed.</span></div>
+        {analysis && <SlideView slides={slides} size={analysis.slide_size} manifest={manifest} selected={selected} onSelect={setSelected} file={previewFile}
           picked={picked?.shape != null ? `${picked.slide}:${picked.shape}` : null} onPick={(sl, sh) => pick({ slide: sl, shape: sh })} />}
         {analysis && !picked && <div className="row"><button className="secondary" onClick={() => pick({ slide: slides[0]?.slide_id, shape: null })}>✎ Edit text on the slides</button>
           <span className="muted small">Change wording, add placeholders, find values to templatize.</span></div>}
@@ -296,9 +349,10 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, edi
 
       <div ref={editorRef}>
         {picked && analysis && (
-          <SlideEditor slides={slides} size={analysis.slide_size} file={file} manifest={manifest} payload={payload} bindings={bindings} dataWb={dataWb}
+          <SlideEditor slides={slides} size={analysis.slide_size} file={previewFile} manifest={manifest} payload={payload} bindings={bindings} dataWb={dataWb}
             picked={picked} setPicked={(p) => { setPicked(p); const sh = p && slides.find((x: Json) => x.slide_id === p.slide)?.shapes.find((x: Json) => x.shape_id === p.shape); if (sh?.slot_id) setSelected(sh.slot_id); }}
-            apply={editTemplate} history={history} close={() => setPicked(null)} />
+            apply={editTemplate} history={history} close={() => setPicked(null)} values={values} setValues={setValues}
+            slotPanel={(id) => { const s = manifest.slots.find((x: Json) => x.id === id); return s ? <SlotEditor key={s.id} slot={s} update={(p) => updateSlot(s.id, p)} ctx={ctx} /> : null; }} />
         )}
       </div>
 
@@ -310,7 +364,7 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, edi
               <button key={s.id} className={`chip ${s.id === selected ? "on" : ""}`} style={{ borderColor: SLOT_COLORS[s.type] }} onClick={() => setSelected(s.id)}>{s.id}</button>
             ))}
           </div>
-          {slot ? <SlotEditor key={slot.id} slot={slot} update={(p) => updateSlot(slot.id, p)} /> : manifest.slots.length ? <p className="muted">Pick a component above or on a slide.</p>
+          {slot ? <SlotEditor key={slot.id} slot={slot} update={(p) => updateSlot(slot.id, p)} ctx={ctx} /> : manifest.slots.length ? <p className="muted">Pick a component above or on a slide.</p>
             : <p className="muted">No slots detected. Name shapes slot:&lt;id&gt; in PowerPoint and re-upload, or click a text box and make it a component.</p>}
         </section>
 
@@ -338,14 +392,35 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, edi
             </tbody>
           </table>
           <p className="small muted">Slides with a section are listed in a table named <code>slot:toc</code> (cells <code>{"{{.title}}"}</code>, <code>{"{{.page}}"}</code> or <code>{"{{.pages}}"}</code>), and <code>{"{{slide.number}}"}</code> / <code>{"{{slide.count}}"}</code> work in any text. Both are filled after tables have spilled onto extra slides and conditional slides were dropped.</p>
-          <h3>Inline tokens</h3>
-          <p className="small">{manifest.tokens.length ? manifest.tokens.map((t: string) => <code key={t} className="tok">{t}{manifest.token_formats?.[t] ? ` | ${manifest.token_formats[t]}` : ""}</code>) : <span className="muted">none</span>}</p>
+          <h3>Placeholders and how they're shown</h3>
+          {manifest.tokens.length ? (
+            <table className="grid compact">
+              <tbody>{manifest.tokens.map((t: string) => {
+                const fs = formatsOf(analysis, t);
+                const same = new Set(fs).size <= 1;
+                return (
+                  <tr key={t}>
+                    <td><span className="tok tok-val">{t}</span></td>
+                    <td className="small muted">{fs.length} place{fs.length === 1 ? "" : "s"}</td>
+                    <td><FormatSelect value={same ? fs[0] ?? "" : "__mixed"} kindHint={fmtKind(fs[0] ?? "")} locale={manifest.locale} label={`Format of ${t}`}
+                      onChange={(f) => f !== "__mixed" && editTemplate(`Showed ${t} as ${f || "typed"}`, [{ op: "set_format", path: t, format: f }])} />
+                      {!same && <div className="muted small">shown {new Set(fs).size} ways; choosing one applies it everywhere</div>}
+                      {dev && <div className="mono small muted">{[...new Set(fs)].map((f) => `{{${t}${f ? `|${f}` : ""}}}`).join("  ")}</div>}</td>
+                  </tr>
+                );
+              })}</tbody>
+            </table>
+          ) : <p className="muted small">none</p>}
+          <h3>Shared styles</h3>
+          <p className="muted small">Used by every table's rules and row styles (a table's own styles take precedence).</p>
+          {dev ? <JsonEditor label="Shared style map" value={manifest.style_map ?? {}} onChange={(v) => setManifest({ ...manifest, style_map: v })} rows={6} />
+            : <StyleMapEditor value={manifest.style_map ?? {}} onChange={(v) => setManifest({ ...manifest, style_map: v })} />}
           <div className="row">
             <button className="secondary" onClick={() => run("Building contract", async () => setContract(await postJson("/api/contract", { manifest })))}>Show data contract</button>
             <button className="secondary" onClick={() => download(new Blob([JSON.stringify(manifest, null, 2)], { type: "application/json" }), `${manifest.template}.manifest.json`)}>Download manifest</button>
-            <button className="link" onClick={() => setShowJson(!showJson)}>{showJson ? "Hide" : "Edit"} manifest JSON</button>
+            {dev && <button className="link" onClick={() => setShowJson(!showJson)}>{showJson ? "Hide" : "Edit"} manifest JSON</button>}
           </div>
-          {showJson && <JsonEditor label="Manifest JSON" value={manifest} onChange={setManifest} rows={22} />}
+          {dev && showJson && <JsonEditor label="Manifest JSON" value={manifest} onChange={setManifest} rows={22} />}
         </section>
       </div>
 
@@ -393,7 +468,39 @@ function AddRowType({ onAdd }: { onAdd: (name: string) => void }) {
 function csv(list: string[] | undefined) { return (list ?? []).join(", "); }
 function parseCsv(s: string) { return s.split(",").map((x) => x.trim()).filter(Boolean); }
 
-function SlotEditor({ slot, update }: { slot: Json; update: (p: Json) => void }) {
+type SlotCtx = { analysis: Json; editTemplate: (label: string, ops: EditOp[], extra?: EditExtra) => Promise<boolean>; manifest: Json; dev: boolean };
+
+/** Per table column: the format its example-row placeholder uses, editable with live examples. */
+function ColumnFormats({ slot, update, ctx }: { slot: Json; update: (p: Json) => void; ctx: SlotCtx }) {
+  const where: [number, number][] = [[slot.locator.slide_id, slot.locator.shape_id]];
+  const shape = ctx.analysis?.slides?.find((s: Json) => s.slide_id === slot.locator.slide_id)?.shapes.find((x: Json) => x.shape_id === slot.locator.shape_id);
+  return (
+    <table className="grid compact">
+      <thead><tr><th>Column</th><th>In the example row</th><th>Shown as</th></tr></thead>
+      <tbody>{slot.columns.map((c: string, i: number) => {
+        const fs = formatsOf(ctx.analysis, `.${c}`, where);
+        const tokenised = fs.length > 0;
+        const cur = tokenised ? fs[0] : slot.column_formats?.[c] ?? "";
+        const cell = (shape?.paragraphs ?? []).find((p: Json) => p.cell && p.cell[0] > 0 && p.cell[1] === i && p.text.trim())?.text ?? "";
+        return (
+          <tr key={c}>
+            <td><code>{c}</code></td>
+            <td className="small muted">{cell.replace(/\{\{\s*\.?([\w.]+)[^}]*\}\}/g, "‹$1›").slice(0, 40)}</td>
+            <td><FormatSelect value={cur} locale={ctx.manifest.locale} label={`Format of ${c}`}
+              kindHint={fmtKind(cur) === "text" && /amount|value|price|weight|return|pct|total|count|qty|quantity|income|difference|excess/i.test(c) ? "number" : undefined}
+              onChange={(f) => tokenised
+                ? ctx.editTemplate(`Showed ${c} as ${f || "typed"}`, [{ op: "set_format", path: `.${c}`, format: f, shapes: where }])
+                : update({ column_formats: { ...(slot.column_formats ?? {}), [c]: f } })} />
+              {ctx.dev && <span className="mono small muted"> {tokenised ? `{{.${c}${cur ? `|${cur}` : ""}}}` : `column_formats.${c} = "${cur}"`}</span>}</td>
+          </tr>
+        );
+      })}</tbody>
+    </table>
+  );
+}
+
+function SlotEditor({ slot, update, ctx }: { slot: Json; update: (p: Json) => void; ctx?: SlotCtx }) {
+  const dev = ctx?.dev ?? true;
   const [id, setId] = useState(slot.id);
   const o = slot.options ?? {};
   const setOpt = (p: Json) => update({ options: { ...o, ...p } });
@@ -441,10 +548,20 @@ function SlotEditor({ slot, update }: { slot: Json; update: (p: Json) => void })
           <label>Lowest table edge (in)<input type="number" step="0.1" placeholder="slide height − 0.5" value={o.max_bottom_in ?? ""} onChange={(e) => setOpt({ max_bottom_in: e.target.value === "" ? null : Number(e.target.value) })} /></label>
         </div>
         <label>Title suffix on continuation slides<input value={o.continuation_title ?? ""} onChange={(e) => setOpt({ continuation_title: e.target.value || null })} /></label>
-        <span className="label">Style map (semantic key → formatting; colours #RRGGBB or theme names like accent2)</span>
-        <JsonEditor label="Style map" value={slot.style_map} onChange={(v) => update({ style_map: v })} rows={6} />
-        <span className="label">Rules, re-evaluated on every render: <code>{`{"when": "revenue < 0", "cell": "revenue", "style": "negative"}`}</code>, aggregates (<code>revenue &gt;= @avg</code>), ranks (<code>{`"top": 1, "by": "revenue", "scope": "group", "group_by": "region"`}</code>) and colour scales (<code>{`"cell": "margin", "scale": {"stops": [[0, "#F8696B"], [0.4, "#63BE7B"]]}`}</code>)</span>
-        <JsonEditor label="Rules" value={slot.rules} onChange={(v) => update({ rules: v })} rows={5} />
+        {ctx && (<>
+          <span className="label">Number formats</span>
+          <ColumnFormats slot={slot} update={update} ctx={ctx} />
+        </>)}
+        <span className="label">Styles <span className="muted small">(named looks that rows and rules use; the data says “highlight”, never a colour)</span></span>
+        {dev ? <>
+          <span className="muted small">Style map: semantic key → formatting; colours #RRGGBB or theme names like accent2</span>
+          <JsonEditor label="Style map" value={slot.style_map} onChange={(v) => update({ style_map: v })} rows={6} />
+        </> : <StyleMapEditor value={slot.style_map ?? {}} onChange={(v) => update({ style_map: v })} used={(slot.rules ?? []).map((r: Json) => r.style).filter(Boolean)} />}
+        <span className="label">Conditional formatting <span className="muted small">(re-checked against the data on every render)</span></span>
+        {dev ? <>
+          <span className="muted small">Rules: <code>{`{"when": "revenue < 0", "cell": "revenue", "style": "negative"}`}</code>, aggregates (<code>revenue &gt;= @avg</code>), ranks (<code>{`"top": 1, "by": "revenue", "scope": "group", "group_by": "region"`}</code>) and colour scales (<code>{`"cell": "margin", "scale": {"stops": [[0, "#F8696B"], [0.4, "#63BE7B"]]}`}</code>)</span>
+          <JsonEditor label="Rules" value={slot.rules} onChange={(v) => update({ rules: v })} rows={5} />
+        </> : <RulesEditor rules={slot.rules ?? []} columns={slot.columns} styles={[...new Set([...Object.keys(slot.style_map ?? {}), ...Object.keys(ctx?.manifest?.style_map ?? {})])]} onChange={(v) => update({ rules: v })} />}
         <div className="form-row">
           <label>Merge repeated values in columns (in order, e.g. region, product)<input value={csv(slot.merge?.columns)} onChange={(e) => {
             const cols = parseCsv(e.target.value);
@@ -457,21 +574,25 @@ function SlotEditor({ slot, update }: { slot: Json; update: (p: Json) => void })
       </>)}
       {slot.type === "chart" && (<>
         <p className="small">Chart kind: <b>{slot.chart_kind}</b>. Data rewrites the native chart, so “Edit Data” still works in PowerPoint.</p>
-        <span className="label">Series styles (style key → template series index to copy formatting from)</span>
-        <JsonEditor label="Series styles" value={slot.series_styles} onChange={(v) => update({ series_styles: v })} rows={4} />
-        <label>Number format<input placeholder="General" value={slot.number_format ?? ""} onChange={(e) => update({ number_format: e.target.value || null })} /></label>
+        <span className="label">Series styles <span className="muted small">(a series sent with this style name looks like that series in the template)</span></span>
+        {dev ? <JsonEditor label="Series styles" value={slot.series_styles} onChange={(v) => update({ series_styles: v })} rows={4} />
+          : <SeriesStylesEditor value={slot.series_styles ?? {}} onChange={(v) => update({ series_styles: v })}
+            series={ctx?.analysis?.slides?.find((s: Json) => s.slide_id === slot.locator.slide_id)?.shapes.find((x: Json) => x.shape_id === slot.locator.shape_id)?.chart?.series ?? []} />}
+        <span className="label">Number format of the values</span>
+        <ChartFormatSelect value={slot.number_format ?? null} onChange={(v) => update({ number_format: v })} dev={dev} />
       </>)}
       {slot.type === "image" && (
         <label>Fit<select value={slot.fit} onChange={(e) => update({ fit: e.target.value })}><option>contain</option><option>cover</option><option>stretch</option></select></label>
       )}
       <label>Description (shown in the contract)<input value={slot.description ?? ""} onChange={(e) => update({ description: e.target.value })} /></label>
+      {ctx?.dev && <details><summary className="small">Component config (JSON)</summary><JsonEditor label="Component JSON" value={slot} onChange={(v) => update(v)} rows={14} /></details>}
     </div>
   );
 }
 
 // ====================================================================== 2. Data
-function DataStep({ focusField, manifest, setManifest, template, payload, setPayload, bindings, setBindings, dataWb, setDataWb, run }: Json) {
-  const [mode, setMode] = useState<"form" | "json" | "excel" | "pull">("form");
+function DataStep({ focusField, manifest, setManifest, template, payload, setPayload, bindings, setBindings, dataWb, setDataWb, run, analysis, dev }: Json) {
+  const [mode, setMode] = useState<"form" | "map" | "json" | "excel" | "pull">("form");
   const [summary, setSummary] = useState<Json>(null);
   // The form is generated from the contract; refresh it whenever the manifest changes.
   useEffect(() => {
@@ -488,11 +609,11 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
   const [params, setParams] = useState('{"portfolio_id": "GBP"}');
 
   return (
-    <div className="data-layout">
+    <div className={`data-layout ${mode === "map" ? "single" : ""}`}>
     <section className="card">
       <div className="card-head"><h2>Data</h2>
         <div className="tabs">
-          {([["form", "Form"], ["json", "JSON"], ["excel", "Excel workbook"], ["pull", "SQL bindings"]] as const).map(([k, l]) => (
+          {([["form", "Form"], ["map", "Rules → data"], ["json", "JSON"], ["excel", "Excel workbook"], ["pull", dev ? "SQL bindings (YAML)" : "SQL bindings"]] as const).map(([k, l]) => (
             <button key={k} className={mode === k ? "tab on" : "tab"} onClick={() => setMode(k)}>{l}</button>
           ))}
         </div>
@@ -505,6 +626,12 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
           {payload && <button className="secondary" onClick={() => download(new Blob([JSON.stringify(payload, null, 2)]), "payload.json")}>Download as JSON</button>}
         </div>
         <DataForm manifest={manifest} setManifest={setManifest} summary={summary} payload={payload} setPayload={setPayload} highlight={focusField} />
+      </>)}
+
+      {mode === "map" && (<>
+        <p className="muted small">How the deck's data is produced: each field's <b>rule</b> (a SQL query, a fixed value, or typed in the form), run with <b>test inputs</b>, gives the <b>output data</b>. Change a rule with <b>change</b>; the output updates.</p>
+        <DataMap manifest={manifest} analysis={analysis} template={template} payload={payload} setPayload={setPayload}
+          bindings={bindings} setBindings={setBindings} dataWb={dataWb} setDataWb={setDataWb} dev={dev} />
       </>)}
 
       {mode === "json" && (<>
@@ -529,7 +656,8 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
       </>)}
 
       {mode === "pull" && (<>
-        <p className="small">Pull mode: every field is a SQL query. Here the sheets of the data workbook become tables (DuckDB); in production the same queries run on Snowflake/Postgres. Use <code>:param</code> placeholders.</p>
+        <p className="small">Pull mode: every field is a SQL query. Here the sheets of the data workbook become tables (DuckDB); in production the same queries run on Snowflake/Postgres. Use <code>:param</code> placeholders.
+          The <code>fields:</code> section is the <b>rules</b>; <code>params:</code> only holds <b>test values</b> for trying them (a scheduler sets them per client). <b>Rules → data</b> shows the same rules field by field with their output.</p>
         <div className="row">
           <FilePick label={dataWb ? `Data workbook: ${dataWb.name}` : "Upload data workbook (.xlsx)"} accept=".xlsx" onFile={setDataWb} />
           <a className="button secondary" href="/api/sample/data.xlsx">Download sample data</a>
@@ -552,7 +680,7 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
       ) : <div className="banner good">Payload matches the contract.</div>)}
       {payload && (mode === "excel" || mode === "pull") && <details><summary>Resulting payload</summary><pre className="code">{JSON.stringify(payload, null, 2)}</pre></details>}
     </section>
-    {template && <LivePreview template={template} manifest={manifest} payload={payload} />}
+    {template && mode !== "map" && <LivePreview template={template} manifest={manifest} payload={payload} />}
     </div>
   );
 }

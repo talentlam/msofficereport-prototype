@@ -40,8 +40,11 @@ edit the text where it sits:
     one go.
   - **Checks:** invalid names, clashes with a component or a group name, and a name reused with a different kind of
     format are flagged before saving.
-- **Change a placeholder:** placeholders show as chips (with their current value, or their name: **Show values / Show
-  placeholder names**). Click one to rename it (in every place, with its data and SQL binding moved along), change its
+- **Change a placeholder:** placeholders show as `‹name›` chips with a small format badge ($, %, date); **Sample values**
+  shows the data instead. Slide previews on the Template step use a display copy of the deck
+  (`POST /api/template/display`) where every placeholder is a blue `‹name›`, so fixed text and data are easy to tell
+  apart. The panel for the selected shape (fixed/component switch, table text, component settings) sits to the right
+  of the slide on wide windows and below it on narrow ones. Click one to rename it (in every place, with its data and SQL binding moved along), change its
   format, switch its source to SQL, **Hard-code** it (pre-filled with the value as shown), or **Remove** it.
 - **Find values to turn into placeholders:** lists amounts, percentages, dates and large numbers in fixed text on the
   slide or the whole deck, each with a suggested name and format. Bare whole numbers ("Top 10") are listed but not
@@ -106,3 +109,17 @@ there's a house components deck.
 ## Word and Excel
 
 Tracked as a work item: [talentlam/msofficereport-prototype#9](https://github.com/talentlam/msofficereport-prototype/issues/9).
+
+## Placeholder syntax: why `{{ }}` stays in the file
+
+In the .pptx a placeholder stays `{{client.name|currency}}`:
+
+- It's the de-facto template syntax (Mustache, Jinja, Liquid, docx-templater), so data teams and other tools recognise it.
+- It's typed on any keyboard, PowerPoint doesn't autocorrect it (unlike quotes), and it never occurs in normal prose,
+  so detection has no false positives. `[client]` or `<client>` would clash with real text; `«client»` (Word
+  mail-merge style) is hard to type and gets mangled by copy/paste between apps.
+- The same syntax works for Word and Excel later.
+
+People shouldn't have to read or type the braces, though: the app shows placeholders as `‹name›` chips and coloured
+labels, inserts them for you (select → **Make placeholder**), and only someone editing the deck in PowerPoint sees the
+raw form.

@@ -206,6 +206,39 @@ async def template_edit_ep(template: UploadFile | None = File(None), ops: str = 
     return out
 
 
+@app.post("/api/template/display", dependencies=[Depends(require_key)])
+async def template_display_ep(template: UploadFile | None = File(None), template_blob: str = Form(""),
+                              payload: str = Form(""), locale: str = Form("en-US")):
+    """A preview copy of the template where each {{placeholder}} shows as a coloured ‹name›, so it's easy to see
+    what is filled from data and what is fixed text. With `payload` (JSON), placeholders show their formatted
+    sample values instead, still coloured. For display only."""
+    from .template_edit import display_copy
+
+    p = _json(payload, "payload") if payload else None
+    data = display_copy(await _read(template, "template", blob_ref=template_blob), p if isinstance(p, dict) else None, locale)
+    if HOSTED and len(data) > MAX_INLINE_OUTPUT:
+        raise HTTPException(413, "the template is too big for a preview copy here; the slides show the raw placeholders")
+    return Response(data, media_type=PPTX_MIME)
+
+
+@app.post("/api/datamap", dependencies=[Depends(require_key)])
+async def datamap_ep(manifest: str = Form(...), bindings: str = Form(""), params: str = Form(""), payload: str = Form(""),
+                     run: bool = Form(True), data: UploadFile | None = File(None), data_blob: str = Form("")):
+    """For every field the template needs: where its value comes from (SQL rule, fixed value, or typed in the
+    data form) and, with `run`, what each rule returns for the test parameters against the data file. Returns the
+    rows, rules no field uses, and the complete output payload (rules over typed values) with its validation."""
+    import yaml
+
+    from .datamap import data_map
+
+    m = _manifest(manifest)
+    wb = await _read(data, "data workbook", required=False, blob_ref=data_blob)
+    try:
+        return data_map(m, bindings, wb, _json(params, "params", {}), _json(payload, "payload", {}), run)
+    except (ValueError, yaml.YAMLError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 class FormatBody(BaseModel):
     value: Any = None
     formats: list[str] = []

@@ -5,6 +5,7 @@
     {"op": "set_name",      "slide_id": 256, "shape_id": 4, "name": "slot:summary"}
     {"op": "replace_all",   "find": "Acme Corp", "replace": "{{client.name}}", "shapes": [[256, 6], [257, 4]]}  # whole deck if no shapes
     {"op": "retoken",       "path": "client.name", "to": "client.legal_name"}   # every {{client.name|...}}, filters kept
+    {"op": "set_format",    "path": ".market_value", "format": "currency", "shapes": [[258, 15]]}  # every occurrence
 
 `frame` is the shape's text frame: 0 for a text box, row-major cell index for a table (as `analyze()` lists
 them in each shape's `paragraphs`). Offsets count the characters of the paragraph's runs. A replacement takes
@@ -157,6 +158,29 @@ def apply_edit(prs, op: dict[str, Any]) -> None:
         if not hits:
             raise ValueError(f"no {{{{{old}}}}} placeholder in the template")
         return
+    if kind == "set_format":
+        import re
+
+        from .text import KNOWN_FILTERS, TOKEN_RE, parse_filters
+
+        path, fmt = str(op.get("path") or ""), str(op.get("format") or "").strip().lstrip("|")
+        for name, _ in parse_filters(fmt):
+            if name not in KNOWN_FILTERS:
+                raise ValueError(f"unknown format '{name}'")
+        keep_default = re.compile(r"\|\s*default:[^|]*")
+        hits = 0
+        for sh in _all_shapes(prs, op.get("shapes")):
+            for tf in text_frames(sh):
+                for p in tf.paragraphs:
+                    full = "".join(r.text for r in p.runs)
+                    for m in reversed(list(TOKEN_RE.finditer(full))):
+                        if m.group(1) == path:
+                            dflt = "".join(keep_default.findall(m.group(2) or ""))  # a default value stays
+                            splice_paragraph(p, m.start(), m.end(), "{{" + path + (f"|{fmt}" if fmt else "") + dflt + "}}")
+                            hits += 1
+        if not hits:
+            raise ValueError(f"no {{{{{path}}}}} placeholder in the template")
+        return
     sh = _shape(prs, op["slide_id"], op["shape_id"])
     if kind == "replace_range":
         p = _paragraph(sh, int(op.get("frame", 0)), int(op.get("para", 0)))
@@ -232,3 +256,72 @@ def edit_and_analyze(template: bytes, manifest, ops: list[dict[str, Any]], name:
         out["manifest"]["version"] = base.version  # an in-place edit is not a new version
     out["template"] = data
     return out
+
+
+PLACEHOLDER_RGB = "3B82F6"  # readable on light and dark slides
+
+
+def _isolate(p, start: int, end: int):
+    """Split runs so characters [start, end) of the paragraph sit in one run of their own; return it."""
+    import copy
+
+    pos = 0
+    for r in list(p.runs):
+        n = len(r.text)
+        if pos <= start < pos + n and end <= pos + n:
+            text, a, b = r.text, start - pos, end - pos
+            if a:
+                before = copy.deepcopy(r._r)
+                r._r.addprevious(before)
+                before.find(qn("a:t")).text = text[:a]
+            if b < len(text):
+                after = copy.deepcopy(r._r)
+                r._r.addnext(after)
+                after.find(qn("a:t")).text = text[b:]
+            r.text = text[a:b]
+            return r
+        pos += n
+    return None
+
+
+def display_copy(template: bytes, payload: dict | None = None, locale: str = "en-US") -> bytes:
+    """A copy of the template for previews: every {{path|format}} shows as a coloured ‹path›, so placeholders
+    stand out from fixed text. With `payload`, a placeholder that has a value shows that value instead, formatted as
+    on the slide (still coloured). Table columns and page numbers stay as names: they're filled at render time.
+    Geometry, slide and shape ids are unchanged. Never rendered or saved as a template."""
+    from pptx.dml.color import RGBColor
+
+    from .text import TOKEN_RE, apply_filters, is_reserved, parse_filters
+
+    def value_of(path: str, filters: str) -> str | None:
+        if payload is None or path.startswith((".", "@")) or is_reserved(path):
+            return None
+        v: Any = payload
+        for k in path.split("."):
+            if not isinstance(v, dict) or k not in v:
+                v = None
+                break
+            v = v[k]
+        if v is None or isinstance(v, (dict, list)):
+            return None
+        try:
+            return apply_filters(v, parse_filters(filters or ""), locale)
+        except Exception:  # noqa: BLE001 - a value that doesn't fit its format shows raw
+            return str(v)
+
+    prs = Presentation(io.BytesIO(template))
+    for slide in prs.slides:
+        for sh in iter_shapes(slide.shapes):
+            for tf in text_frames(sh):
+                for p in tf.paragraphs:
+                    full = "".join(r.text for r in p.runs)
+                    for m in reversed(list(TOKEN_RE.finditer(full))):
+                        path = m.group(1)
+                        label = value_of(path, m.group(2) or "") or f"‹{path[1:] if path.startswith('.') else path}›"
+                        splice_paragraph(p, m.start(), m.end(), label)
+                        run = _isolate(p, m.start(), m.start() + len(label))
+                        if run is not None:
+                            run.font.color.rgb = RGBColor.from_string(PLACEHOLDER_RGB)
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()

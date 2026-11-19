@@ -332,6 +332,7 @@ def carry_over(base: Manifest, cand: Manifest, cand_slides: list[dict], table_ro
                     merged.row_types = cs.row_types  # prototype rows were removed: fall back to detection
                 if len(cs.columns) != len(merged.columns):
                     merged.columns = cs.columns
+                merged.column_formats = {**merged.column_formats, **cs.column_formats}  # formats typed in the file win
             out_slots.append(merged)
             matched.append({"slot": cs.id, "base_slot": b.id, "by": how})
             if b.id != cs.id:

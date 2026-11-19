@@ -1,6 +1,7 @@
 """Edit one field of the SQL bindings (YAML) from the app: point a placeholder at a query, or back to typed data.
 
     set_field(text, "report.kind", {"query": "SELECT kind FROM reports WHERE id = :portfolio_id", "shape": "value"})
+    set_field(text, "report.kind", {"value": "Quarterly"})   # a fixed value
     set_field(text, "report.kind", None)                     # remove: the value is typed in the data form again
     set_field(text, "report.kind", None, rename_to="report.type")
 
@@ -59,12 +60,14 @@ def set_field(text: str, path: str, binding: dict | None, rename_to: str | None 
         fields = spec["fields"] = {}
     if not isinstance(fields, dict):
         raise ValueError("`fields` must be a mapping")
-    if binding is not None:
+    if binding is not None and "value" in binding:  # a fixed value: the same in every deck
+        binding = {"value": binding["value"]}
+    elif binding is not None:
         query = str(binding.get("query") or "").strip()
         if not query:
             raise ValueError("the query is empty")
-        binding = {"query": query, "shape": binding.get("shape") or "value",
-                   **({"source": binding["source"]} if binding.get("source") else {})}
+        keep = {k: binding[k] for k in ("source", "map", "pivot", "series_styles") if binding.get(k)}
+        binding = {"query": query, "shape": binding.get("shape") or "value", **keep}
     if rename_to:
         if path not in fields:
             return text
