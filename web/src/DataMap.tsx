@@ -1,0 +1,270 @@
+// "Rules → data": how the deck's data is produced. For every field the template needs: where it's used, the rule
+// that supplies it (a SQL query, a fixed value, or typed in the data form), and what that rule returns for the test
+// inputs. Run the rules, then use the output as the deck's data, download it, or render a deck from it.
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { b64ToFile, download, getBlob, type Json, postForm, postJson, PPTX } from "./api";
+import { Badge, FilePick, SlideView } from "./components";
+import { TOKEN } from "./placeholders";
+
+type Filter = "all" | "sql" | "value" | "typed" | "problems";
+const KIND_LABEL: Record<string, string> = { scalar: "value", table: "table", chart: "chart", rich_text: "text", text: "text", image: "image" };
+const SQL_SHAPE: Record<string, string> = { scalar: "value", rich_text: "value", text: "value", table: "table", chart: "chart" };
+
+function usedIn(analysis: Json, path: string, kind: string): string[] {
+  const out: string[] = [];
+  for (const s of analysis?.slides ?? []) {
+    for (const sh of s.shapes) {
+      const hit = kind === "scalar"
+        ? (sh.paragraphs ?? []).some((p: Json) => [...p.text.matchAll(TOKEN)].some((m) => m[1].trim() === path))
+        : sh.slot_id === path;
+      if (hit) out.push(`slide ${s.index + 1} · ${sh.name.replace(/^slot:/, "")}`);
+    }
+  }
+  return [...new Set(out)];
+}
+
+/** The format a scalar placeholder is shown with (first place it's used), e.g. "signed_pct:1". */
+function formatIn(analysis: Json, path: string): string | null {
+  for (const s of analysis?.slides ?? []) for (const sh of s.shapes) for (const p of sh.paragraphs ?? []) for (const m of p.text.matchAll(TOKEN)) {
+    if (m[1].trim() === path) return (m[2] ?? "").replace(/^\|/, "");
+  }
+  return null;
+}
+
+function Output({ row, shown }: { row: Json; shown?: string | null }) {
+  const [open, setOpen] = useState(false);
+  if (row.status === "error") return <span className="error-text small">{row.error}</span>;
+  const v = row.output;
+  if (v === null || v === undefined || v === "") {
+    return <span className={row.status === "missing" || row.status === "empty" ? "error-text small" : "muted small"}>
+      {row.status === "missing" ? "no value: type it in the form" : row.error ?? "empty"}</span>;
+  }
+  if (row.kind === "table") {
+    return (
+      <div className="small">
+        <button className="link" onClick={() => setOpen(!open)}>{v.rows} row{v.rows === 1 ? "" : "s"}</button> · {v.columns.filter((c: string) => c !== "row_type").join(", ")}
+        {open && (
+          <table className="grid compact mini"><thead><tr>{v.columns.map((c: string) => <th key={c}>{c}</th>)}</tr></thead>
+            <tbody>{v.sample.map((r: Json, i: number) => <tr key={i}>{v.columns.map((c: string) => <td key={c}>{r[c] === null || r[c] === undefined ? "" : String(r[c])}</td>)}</tr>)}</tbody>
+          </table>
+        )}
+        {open && v.rows > v.sample.length && <div className="muted">… and {v.rows - v.sample.length} more</div>}
+      </div>
+    );
+  }
+  if (row.kind === "chart") return <span className="small">{v.series.length} series ({v.series.join(", ")}) × {v.categories} categories</span>;
+  if (typeof v === "object") return <code className="small">{JSON.stringify(v).slice(0, 120)}</code>;
+  return <span className="small out-val">{String(v)}{shown && shown !== String(v) && <span className="muted"> → shows as <b>{shown}</b></span>}</span>;
+}
+
+function RuleCell({ row, edit }: { row: Json; edit: () => void }) {
+  const r = row.rule;
+  return (
+    <div className="small rule-cell">
+      {!r && <><Badge tone="neutral">typed</Badge> <span className="muted">in the data form</span></>}
+      {r?.kind === "value" && <><Badge tone="warn">fixed</Badge> <code>{JSON.stringify(r.value).slice(0, 60)}</code></>}
+      {r?.kind === "template" && <><Badge tone="info">template</Badge> <code>{r.template}</code></>}
+      {r?.kind === "sql" && <>
+        <Badge tone="info">SQL</Badge>{" "}
+        {!r.exact && <span className="muted">column <code>{r.column}</code> of the <code>{r.field}</code> query </span>}
+        <code className="sql" title={r.query}>{String(r.query).replace(/\s+/g, " ").slice(0, 70)}{r.query.length > 70 ? "…" : ""}</code>
+      </>}
+      {" "}<button className="link" onClick={edit}>change</button>
+    </div>
+  );
+}
+
+function RuleEditor({ row, bindings, onSaved, cancel }: { row: Json; bindings: string; onSaved: (b: string) => void; cancel: () => void }) {
+  const r = row.rule;
+  const exact = r?.exact ? r : null;
+  const [kind, setKind] = useState<"typed" | "value" | "sql">(exact?.kind === "value" ? "value" : exact?.kind === "sql" ? "sql" : "typed");
+  const [value, setValue] = useState(exact?.kind === "value" ? (typeof exact.value === "string" ? exact.value : JSON.stringify(exact.value)) : "");
+  const [sql, setSql] = useState(exact?.kind === "sql" ? exact.query : "");
+  const [err, setErr] = useState<string | null>(null);
+  const shape = SQL_SHAPE[row.kind] ?? "value";
+
+  async function save() {
+    setErr(null);
+    try {
+      let body: Json = { bindings, path: row.path };
+      if (kind === "typed") body = { ...body, remove: true };
+      else if (kind === "value") {
+        let v: unknown = value;
+        try { if (/^[\[{\d-]|^(true|false|null)$/.test(value.trim())) v = JSON.parse(value); } catch { /* keep text */ }
+        body = { ...body, set: { value: v } };
+      } else body = { ...body, set: { query: sql, shape, ...(exact?.map ? { map: exact.map } : {}), ...(exact?.pivot ? { pivot: exact.pivot } : {}) } };
+      onSaved((await postJson("/api/bindings/field", body)).bindings);
+    } catch (e) { setErr(String((e as Error).message ?? e)); }
+  }
+
+  return (
+    <div className="rule-editor">
+      <div className="row small">
+        <b>Where does <code>{row.path}</code> come from?</b>
+        <label className="inline"><input type="radio" checked={kind === "typed"} onChange={() => setKind("typed")} /> typed in the data form{r && !r.exact ? ` (or the ${r.field} query)` : ""}</label>
+        <label className="inline"><input type="radio" checked={kind === "value"} onChange={() => setKind("value")} /> a fixed value</label>
+        <label className="inline"><input type="radio" checked={kind === "sql"} onChange={() => setKind("sql")} /> a SQL query</label>
+      </div>
+      {kind === "value" && <input value={value} onChange={(e) => setValue(e.target.value)} placeholder="The same in every deck" aria-label="Fixed value" />}
+      {kind === "sql" && (<>
+        <textarea rows={Math.min(8, Math.max(3, sql.split("\n").length + 1))} className="mono small" value={sql} onChange={(e) => setSql(e.target.value)} aria-label="SQL"
+          placeholder={shape === "value" ? "SELECT name FROM clients WHERE portfolio_id = :portfolio_id" : "SELECT … FROM … WHERE portfolio_id = :portfolio_id"} />
+        <p className="muted small">{shape === "value" ? "The first column of the first row is used." : shape === "table" ? "One row per table row; column names match the table's columns (add row_type for group, subtotal and total rows)." : "First column = categories, other columns = series."}{" "}
+          Each sheet of the data file is a table; <code>:portfolio_id</code> and other <code>:params</code> are the test inputs above.</p>
+      </>)}
+      {err && <div className="error-text small">{err}</div>}
+      <div className="row"><button onClick={save}>Save rule</button><button className="link" onClick={cancel}>cancel</button></div>
+    </div>
+  );
+}
+
+export function DataMap({ manifest, analysis, template, payload, setPayload, bindings, setBindings, dataWb, setDataWb, dev }: {
+  manifest: Json; analysis: Json; template: File | null; payload: Json; setPayload: (p: Json) => void;
+  bindings: string; setBindings: (b: string) => void; dataWb: File | null; setDataWb: (f: File) => void; dev: boolean;
+}) {
+  const [map, setMap] = useState<Json>(null);
+  const [plan, setPlan] = useState<Json[]>([]);
+  const [params, setParams] = useState<Record<string, unknown>>({});
+  const [filter, setFilter] = useState<Filter>("all");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [deck, setDeck] = useState<{ file: File; preview: Json; report: Json } | null>(null);
+  const [looks, setLooks] = useState<Record<string, string | null>>({});
+
+  // the :parameters the rules use, and the values the data file has for them
+  useEffect(() => {
+    if (!bindings.trim()) { setPlan([]); return; }
+    postForm("/api/batch/plan", { bindings, data: dataWb ?? undefined }).then((r) => setPlan(r.params)).catch(() => setPlan([]));
+  }, [bindings, dataWb]);
+
+  async function runRules(b = bindings) {
+    setBusy("Running the rules"); setErr(null); setDeck(null);
+    try {
+      setMap(await postForm("/api/datamap", { manifest: JSON.stringify(manifest), bindings: b, params: JSON.stringify(params), payload: JSON.stringify(payload ?? {}), data: dataWb ?? undefined }));
+    } catch (e) { setErr(String((e as Error).message ?? e)); } finally { setBusy(null); }
+  }
+  useEffect(() => { runRules(); }, [manifest, bindings, dataWb, JSON.stringify(params)]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // how each value will look on the slide, using the placeholder's format in the template
+  useEffect(() => {
+    if (!map) return;
+    let live = true;
+    const todo = (map.fields as Json[]).filter((r) => r.kind === "scalar" && r.output !== null && r.output !== undefined && typeof r.output !== "object")
+      .map((r) => [r.path, r.output, formatIn(analysis, r.path)] as const).filter(([, , f]) => f);
+    Promise.all(todo.map(([p, v, f]) => postJson("/api/format", { value: v, formats: [f], locale: manifest.locale })
+      .then((r) => [p, r.results[f!]] as const).catch(() => [p, null] as const)))
+      .then((pairs) => { if (live) setLooks(Object.fromEntries(pairs)); });
+    return () => { live = false; };
+  }, [map, analysis, manifest.locale]);
+
+  async function renderDeck() {
+    if (!template || !map) return;
+    setBusy("Rendering a deck from the output"); setErr(null);
+    try {
+      const r = await postForm("/api/render", { template, manifest: JSON.stringify(manifest), payload: JSON.stringify(map.payload) });
+      const name = `${manifest.template}-${Object.values(map.params).join("-") || "rules"}.pptx`;
+      const f = r.file_b64 ? b64ToFile(r.file_b64, name, PPTX) : new File([await getBlob(r.download)], name, { type: PPTX });
+      setDeck({ file: f, preview: r.preview, report: r.report });
+    } catch (e) { setErr(String((e as Error).message ?? e)); } finally { setBusy(null); }
+  }
+
+  const rows: Json[] = map?.fields ?? [];
+  const problems = rows.filter((r) => ["error", "missing", "empty"].includes(r.status));
+  const shown = rows.filter((r) => filter === "all" ? true : filter === "problems" ? problems.includes(r)
+    : filter === "typed" ? !r.rule : r.rule?.kind === filter);
+  const where = useMemo(() => Object.fromEntries(rows.map((r) => [r.path, usedIn(analysis, r.path, r.kind)])), [rows, analysis]);
+  const c = map?.counts ?? {};
+  const testParams = plan.length ? plan : Object.keys(map?.params ?? {}).map((name) => ({ name, values: [] }));
+
+  return (
+    <div className="datamap">
+      <div className="pipeline">
+        <div className="stage">
+          <div className="stage-n">1</div>
+          <div><b>Rules</b> <span className="muted small">where each value comes from</span>
+            <div className="small">{c.sql ?? 0} from SQL · {c.value ?? 0} fixed · {c.typed ?? 0} typed in the form{c.template ? ` · ${c.template} built from a pattern` : ""}</div>
+            <div className="muted small">Saved with the template (the SQL bindings). {dev ? "Edit them as YAML on the SQL bindings tab." : ""}</div>
+          </div>
+        </div>
+        <div className="arrow">+</div>
+        <div className="stage">
+          <div className="stage-n">2</div>
+          <div><b>Test inputs</b> <span className="muted small">only for trying the rules here</span>
+            {testParams.map((p: Json) => (
+              <label key={p.name} className="inline small">{p.name}
+                {p.values?.length ? (
+                  <select value={String(params[p.name] ?? map?.params?.[p.name] ?? p.default ?? "")} onChange={(e) => setParams({ ...params, [p.name]: p.values.find((v: Json) => String(v.value) === e.target.value)?.value ?? e.target.value })}>
+                    {p.values.map((v: Json) => <option key={String(v.value)} value={String(v.value)}>{v.label !== String(v.value) ? `${v.value} · ${v.label}` : String(v.value)}</option>)}
+                  </select>
+                ) : <input style={{ width: 110 }} value={String(params[p.name] ?? map?.params?.[p.name] ?? "")} onChange={(e) => setParams({ ...params, [p.name]: e.target.value })} />}
+              </label>
+            ))}
+            <div className="row small">
+              <span>Data file: <b>{dataWb?.name ?? "none"}</b></span>
+              <FilePick label={dataWb ? "Replace" : "Upload .xlsx"} accept=".xlsx" onFile={setDataWb} />
+            </div>
+            <div className="muted small">In production a scheduler sets these for each client and the queries run against the warehouse.</div>
+          </div>
+        </div>
+        <div className="arrow">→</div>
+        <div className="stage">
+          <div className="stage-n">3</div>
+          <div><b>Output data</b> <span className="muted small">what the deck is filled with</span>
+            {map && <div className="small">{rows.length - problems.length} of {rows.length} fields ready{problems.length ? <>, <span className="error-text">{problems.length} need attention</span></> : ""}
+              {map.errors?.length ? <span className="error-text"> · {map.errors.length} contract issue(s)</span> : ""}</div>}
+            <div className="row small">
+              <button className="secondary" disabled={!map} onClick={() => setPayload(map.payload)}>Use as the deck's data</button>
+              <button className="secondary" disabled={!map} onClick={() => download(new Blob([JSON.stringify(map.payload, null, 2)], { type: "application/json" }), `${manifest.template}-data.json`)}>Download output (.json)</button>
+              <button disabled={!map || !template} onClick={renderDeck}>Render a deck from it</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="row small">
+        <button className="secondary" onClick={() => runRules()} disabled={!!busy}>↻ Run the rules again</button>
+        {busy && <span className="muted">{busy}…</span>}
+        {err && <span className="error-text">{err}</span>}
+        <div className="segmented" role="group" aria-label="Show">
+          {([["all", `All (${rows.length})`], ["sql", "SQL"], ["value", "Fixed"], ["typed", "Typed"], ["problems", `Problems (${problems.length})`]] as const).map(([k, l]) => (
+            <button key={k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>{l}</button>))}
+        </div>
+      </div>
+
+      {deck && (
+        <div className="deck-out">
+          <div className="row"><b>Deck rendered from the output</b>
+            <Badge tone={deck.report.ok ? "good" : "bad"}>{deck.report.ok ? "ok" : "has errors"}</Badge>
+            <span className="small">{deck.report.slides_out} slides</span>
+            <button className="good" onClick={() => download(deck.file, deck.file.name)}>Download {deck.file.name}</button>
+            <button className="link" onClick={() => setDeck(null)}>close</button></div>
+          {deck.preview && <SlideView slides={deck.preview.slides} size={deck.preview.slide_size} compact file={deck.file} />}
+        </div>
+      )}
+
+      <table className="grid datamap-table">
+        <thead><tr><th>Field</th><th>Used in the template</th><th>Rule</th><th>Output for these inputs</th></tr></thead>
+        <tbody>
+          {shown.map((r) => (<Fragment key={r.path}>
+            <tr className={`dm-${r.status}`}>
+              <td><code>{r.path}</code><div className="small muted">{KIND_LABEL[r.kind] ?? r.kind}{r.format ? ` · ${r.format}` : ""}{r.required ? "" : " · optional"}</div></td>
+              <td className="small">{where[r.path]?.length ? where[r.path].join(", ") : <span className="muted">—</span>}</td>
+              <td><RuleCell row={r} edit={() => setEditing(editing === r.path ? null : r.path)} /></td>
+              <td><Output row={r} shown={looks[r.path]} /></td>
+            </tr>
+            {editing === r.path && (
+              <tr><td colSpan={4}>
+                <RuleEditor row={r} bindings={bindings} cancel={() => setEditing(null)} onSaved={(b) => { setBindings(b); setEditing(null); }} />
+              </td></tr>
+            )}
+          </Fragment>))}
+        </tbody>
+      </table>
+      {map?.unused?.length > 0 && (
+        <p className="small muted">Rules no field of the template uses: {map.unused.map((u: Json) => <code key={u.field}>{u.field}</code>).reduce((a: Json[], x: Json) => a.length ? [...a, ", ", x] : [x], [])}.</p>
+      )}
+      {dev && map && <details className="small"><summary>Output data (JSON)</summary><pre className="code">{JSON.stringify(map.payload, null, 2)}</pre></details>}
+    </div>
+  );
+}

@@ -100,7 +100,7 @@ Click a box to see its settings. The ones worth checking:
 - **Keep with next row:** a group header never ends up alone at the bottom of a slide.
 - **Min rows on last slide:** avoids a lonely total row on the last slide.
 
-The style map, rules and merge settings further down are optional; see [When to ask for help](#when-to-ask-for-help).
+Further down, a table's settings show its **number formats** per column (pick "dollars", "percent, 1 decimal"… with a live example), its **styles** (named looks with fill, text colour and bold/italic/underline, previewed) and **conditional formatting** written as sentences ("When difference is below -0.02, style the difference cell as negative"). Tick **Developer view** in the left sidebar to see the underlying config (JSON) instead.
 
 ### Fixing what the app guessed, without going back to PowerPoint
 
@@ -142,6 +142,16 @@ Go to **2 · Data**. The form already holds example values; replace them with yo
 - **Repeated slides** (one per fund, for example) appear as a list: **+ Add item** copies the last one so you only change what differs.
 
 If something's missing or wrong, the preview lists **What needs fixing** in plain words, for example "no data for required slot".
+
+### Where the data comes from: **Rules → data**
+
+The **Rules → data** tab answers "where does each number on the deck come from?" It reads left to right:
+
+1. **Rules:** for every field the template needs, its rule: a **SQL** query, a **fixed** value (the same in every deck), or **typed** in the form.
+2. **Test inputs:** which client or portfolio to try (in production a scheduler sets this for each client) and the data file standing in for the database.
+3. **Output data:** what the rules return, field by field, shown the way the deck will show it (`0.0436 → +4.4%`). Problems (a broken query, a required value with no data) are highlighted.
+
+Click **change** on any field to switch its rule (for example from SQL to a fixed value). Then **Use as the deck's data**, **Download output (.json)**, or **Render a deck from it** to get the .pptx that production would produce for that client.
 
 ### Prefer Excel? Use the workbook
 

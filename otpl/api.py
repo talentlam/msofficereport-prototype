@@ -218,6 +218,24 @@ async def template_display_ep(template: UploadFile | None = File(None), template
     return Response(data, media_type=PPTX_MIME)
 
 
+@app.post("/api/datamap", dependencies=[Depends(require_key)])
+async def datamap_ep(manifest: str = Form(...), bindings: str = Form(""), params: str = Form(""), payload: str = Form(""),
+                     run: bool = Form(True), data: UploadFile | None = File(None), data_blob: str = Form("")):
+    """For every field the template needs: where its value comes from (SQL rule, fixed value, or typed in the
+    data form) and, with `run`, what each rule returns for the test parameters against the data file. Returns the
+    rows, rules no field uses, and the complete output payload (rules over typed values) with its validation."""
+    import yaml
+
+    from .datamap import data_map
+
+    m = _manifest(manifest)
+    wb = await _read(data, "data workbook", required=False, blob_ref=data_blob)
+    try:
+        return data_map(m, bindings, wb, _json(params, "params", {}), _json(payload, "payload", {}), run)
+    except (ValueError, yaml.YAMLError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 class FormatBody(BaseModel):
     value: Any = None
     formats: list[str] = []
