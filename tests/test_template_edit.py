@@ -1,5 +1,6 @@
 """In-place template edits: change a label, make a placeholder, hard-code it, switch fixed <-> component."""
 import io
+import json
 
 from fastapi.testclient import TestClient
 from pptx import Presentation
@@ -15,6 +16,15 @@ from otpl.template_edit import edit_and_analyze, edit_template, splice_paragraph
 T = build_template("v1")
 M = sample_manifest(T)
 COVER, SUMMARY = 256, 258
+
+
+def _id(name: str, slide_id: int = COVER) -> int:
+    """Shape id by name, so tests don't depend on how many shapes come before it."""
+    prs = Presentation(io.BytesIO(T))
+    return next(sh.shape_id for sh in prs.slides.get(slide_id).shapes if sh.name == name)
+
+
+KICKER, CLIENT, DATE, NOTE = (_id(n) for n in ("cover_kicker", "cover_client", "cover_date", "cover_note"))
 
 
 def _shape(data: bytes, slide_id: int, shape_id: int):
@@ -38,23 +48,23 @@ def test_splice_keeps_formatting_of_untouched_runs():
 
 def test_edit_label_and_make_placeholder_then_render():
     data = edit_template(T, [
-        {"op": "replace_text", "slide_id": COVER, "shape_id": 4, "find": "QUARTERLY", "replace": "ANNUAL"},
-        {"op": "replace_range", "slide_id": COVER, "shape_id": 8, "frame": 0, "para": 0, "start": 0, "end": 4, "text": "{{note.kind}}"},
+        {"op": "replace_text", "slide_id": COVER, "shape_id": KICKER, "find": "QUARTERLY", "replace": "ANNUAL"},
+        {"op": "replace_range", "slide_id": COVER, "shape_id": NOTE, "frame": 0, "para": 0, "start": 0, "end": 4, "text": "{{note.kind}}"},
     ])
-    assert _shape(data, COVER, 4).text_frame.text == "ANNUAL INVESTMENT REPORT"
+    assert _shape(data, COVER, KICKER).text_frame.text == "ANNUAL INVESTMENT REPORT"
     a = analyze(data, "x", M)
     assert "note.kind" in a["manifest"]["tokens"]
     m = Manifest.model_validate(a["manifest"])
     payload = {**sample_payload(), "note": {"kind": "Sample"}}
     out, rep = render(data, m, payload)
     assert rep.ok, [f.message for f in rep.findings if f.level == "error"]
-    assert _shape(out, COVER, 8).text_frame.text == "Sample data for illustration only"
+    assert _shape(out, COVER, NOTE).text_frame.text == "Sample data for illustration only"
 
 
 def test_hard_code_a_placeholder():
-    data = edit_template(T, [{"op": "replace_text", "slide_id": COVER, "shape_id": 6, "find": "{{client.name}}", "replace": "Acme Corp"}])
-    assert _shape(data, COVER, 6).text_frame.text == "Prepared for Acme Corp"
-    assert "{{" not in _shape(data, COVER, 6).text_frame.text
+    data = edit_template(T, [{"op": "replace_text", "slide_id": COVER, "shape_id": CLIENT, "find": "{{client.name}}", "replace": "Acme Corp"}])
+    assert _shape(data, COVER, CLIENT).text_frame.text == "Prepared for Acme Corp"
+    assert "{{" not in _shape(data, COVER, CLIENT).text_frame.text
 
 
 def test_make_fixed_and_back_survives_reupload():
@@ -76,23 +86,23 @@ def test_make_fixed_and_back_survives_reupload():
 
 
 def test_make_text_box_a_component():
-    out = edit_and_analyze(T, M, [{"op": "make_component", "slide_id": COVER, "shape_id": 8, "slot_id": "Cover note"}])
+    out = edit_and_analyze(T, M, [{"op": "make_component", "slide_id": COVER, "shape_id": NOTE, "slot_id": "Cover note"}])
     slot = next(s for s in out["manifest"]["slots"] if s["id"] == "cover_note")
-    assert slot["type"] == "rich_text" and _shape(out["template"], COVER, 8).name == "slot:cover_note"
+    assert slot["type"] == "rich_text" and _shape(out["template"], COVER, NOTE).name == "slot:cover_note"
     assert out["mapping"]["new"] == ["cover_note"]
 
 
 def test_api_template_edit():
     c = TestClient(app)
     r = c.post("/api/template/edit", files={"template": ("t.pptx", T)},
-               data={"manifest": M.model_dump_json(), "ops": '[{"op":"replace_text","slide_id":256,"shape_id":4,"find":"QUARTERLY","replace":"HALF-YEAR"}]'})
+               data={"manifest": M.model_dump_json(), "ops": json.dumps([{"op": "replace_text", "slide_id": 256, "shape_id": KICKER, "find": "QUARTERLY", "replace": "HALF-YEAR"}])})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["template_b64"] and body["filename"] == "t.pptx"
-    cover = next(s for s in body["slides"][0]["shapes"] if s["shape_id"] == 4)
+    cover = next(s for s in body["slides"][0]["shapes"] if s["shape_id"] == KICKER)
     assert cover["paragraphs"][0]["text"] == "HALF-YEAR INVESTMENT REPORT"
     bad = c.post("/api/template/edit", files={"template": ("t.pptx", T)},
-                 data={"ops": '[{"op":"replace_text","slide_id":256,"shape_id":4,"find":"nope","replace":"x"}]'})
+                 data={"ops": json.dumps([{"op": "replace_text", "slide_id": 256, "shape_id": KICKER, "find": "nope", "replace": "x"}])})
     assert bad.status_code == 400 and "not found" in bad.text
 
 
@@ -105,7 +115,7 @@ def test_replace_all_and_retoken_across_the_deck():
     renamed = edit_template(data, [{"op": "retoken", "path": "period.end", "to": "period.close"}])
     toks = analyze(renamed)["manifest"]
     assert "period.end" not in toks["tokens"] and "period.close" in toks["tokens"]
-    cover = _shape(renamed, COVER, 7).text_frame.text
+    cover = _shape(renamed, COVER, DATE).text_frame.text
     assert cover == "Period ending {{period.close|date:%B %d, %Y}}"  # filters kept
 
 
@@ -148,27 +158,30 @@ def test_display_copy_marks_placeholders():
     from otpl.template_edit import display_copy
 
     data = display_copy(T)
-    sh = _shape(data, COVER, 6)
+    sh = _shape(data, COVER, CLIENT)
     assert sh.text_frame.text == "Prepared for ‹client.name›"
     runs = sh.text_frame.paragraphs[0].runs
     label = next(r for r in runs if r.text == "‹client.name›")
     assert str(label.font.color.rgb) == "3B82F6"
     assert all(str(r.font.color.rgb) != "3B82F6" for r in runs if r is not label and r.font.color and r.font.color.type)
-    assert "{{" not in _shape(data, COVER, 7).text_frame.text
-    assert TestClient(app).post("/api/template/display", files={"template": ("t.pptx", T)}).status_code == 200
+    assert "{{" not in _shape(data, COVER, DATE).text_frame.text
+    r = TestClient(app).post("/api/template/display", files={"template": ("t.pptx", T)})
+    assert r.status_code == 200 and r.json()["file_b64"] and r.json()["values"] is False
+    raw = TestClient(app).post("/api/template/display?format=pptx", files={"template": ("t.pptx", T)})
+    assert raw.headers["content-type"].startswith("application/vnd.openxmlformats")
 
 
 def test_display_copy_with_values():
     from otpl.template_edit import display_copy
 
     data = display_copy(T, sample_payload(), "en-US")
-    assert _shape(data, COVER, 6).text_frame.text.startswith("Prepared for ") and "‹" not in _shape(data, COVER, 6).text_frame.text
-    cover_date = _shape(data, COVER, 7).text_frame.text
+    assert _shape(data, COVER, CLIENT).text_frame.text.startswith("Prepared for ") and "‹" not in _shape(data, COVER, CLIENT).text_frame.text
+    cover_date = _shape(data, COVER, DATE).text_frame.text
     assert cover_date.startswith("Period ending ") and "{{" not in cover_date and "‹" not in cover_date
     page = [sh for sh in Presentation(io.BytesIO(data)).slides[1].shapes if sh.name == "page_number"][0]
     assert page.text_frame.text == "‹slide.number› / ‹slide.count›"  # filled at render time
     missing = display_copy(T, {}, "en-US")
-    assert _shape(missing, COVER, 6).text_frame.text == "Prepared for ‹client.name›"
+    assert _shape(missing, COVER, CLIENT).text_frame.text == "Prepared for ‹client.name›"
 
 
 def test_display_copy_fills_components_with_values():

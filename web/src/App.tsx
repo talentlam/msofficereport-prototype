@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { b64ToFile, download, getBlob, getJson, Json, postForm, postFormBlob, postJson, postJsonBlob, PPTX, setLimits, uploadLimitLabel, XLSX } from "./api";
+import { b64ToFile, download, getBlob, getJson, Json, postForm, postJson, postJsonBlob, PPTX, setLimits, uploadLimitLabel, XLSX } from "./api";
 import { Badge, FilePick, Findings, JsonEditor, SlideView, SLOT_COLORS } from "./components";
 import { LibraryStep, type Link } from "./Library";
 import { BRAND, Logo } from "./brand";
@@ -285,17 +285,25 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
   const useValues = values && !!payload;
   const [display, setDisplay] = useState<{ for: File; values: boolean; file: Blob | null } | null>(null);
   const [updating, setUpdating] = useState(false);
+  const [displayErr, setDisplayErr] = useState<string | null>(null);
   useEffect(() => {
     if (!file) return;
     let cancelled = false;
     setUpdating(true);
     const t = setTimeout(() => {
-      postFormBlob("/api/template/display", {
+      postForm("/api/template/display", {
         template: file,
         ...(useValues ? { payload: JSON.stringify(payload), locale: manifest.locale, manifest: JSON.stringify(manifest) } : {}),
       })
-        .then((b) => { if (!cancelled) setDisplay({ for: file, values: useValues, file: b }); })
-        .catch(() => { if (!cancelled) setDisplay({ for: file, values: useValues, file: null }); })
+        .then(async (r) => {
+          const b = r.file_b64 ? b64ToFile(r.file_b64, "preview.pptx", PPTX) : await getBlob(r.download);
+          if (!cancelled) { setDisplay({ for: file, values: useValues, file: b }); setDisplayErr(null); }
+        })
+        .catch((e) => {
+          if (cancelled) return;
+          setDisplay({ for: file, values: useValues, file: null });
+          setDisplayErr(String((e as Error).message ?? e));
+        })
         .finally(() => { if (!cancelled) setUpdating(false); });
     }, useValues ? 400 : 0); // values follow the data as it's typed
     return () => { cancelled = true; clearTimeout(t); };
@@ -303,7 +311,7 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
   // keep showing the previous copy of the same file while the other mode loads (no flash to the wireframe)
   const previewFile = display?.for === file ? display.file ?? file : null;
   const namesValues = (
-    <div className="segmented small" role="group" aria-label="Placeholders show">
+    <div className="segmented small placeholders-toggle" role="group" aria-label="Placeholders show" title="What placeholders show on the slides">
       <button className={!values ? "on" : ""} onClick={() => setValues(false)}>Placeholder names</button>
       <button className={values ? "on" : ""} title="Show the current data in place of each placeholder (example data is made up if there's none yet)"
         onClick={async () => {
@@ -312,7 +320,8 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
         }}>Sample values</button>
     </div>
   );
-  const viewNote = updating ? <span className="view-busy">Updating the slides…</span>
+  const viewNote = displayErr ? <span className="error-text">Couldn't update the slides ({displayErr}); they show the template as uploaded.</span>
+    : updating ? <span className="view-busy">Updating the slides…</span>
     : values ? <span className="muted">Blue text and the components show the current data (2 · Data); a table shows one example row of each kind.</span>
     : <span className="muted">Blue <code>‹names›</code> are filled from the data; everything else is fixed.</span>;
   const pick = (p: { slide: number; shape: number | null } | null) => {
@@ -349,9 +358,10 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
           <div className="legend">{Object.entries({ table: "table", chart: "chart", rich_text: "text", image: "image", toc: "contents" }).map(([k, v]) => <span key={k}><i style={{ background: SLOT_COLORS[k] }} />{v}</span>)}</div>
         </div>
         <p className="muted small">Click a coloured box to edit that component. Click any other text (it's <b>fixed</b>: the same in every deck) to change its wording, turn part of it into a <code>{"{{placeholder}}"}</code>, or make it a component. In the wireframe, dashed boxes are fixed shapes.</p>
-        <div className="row small" style={{ marginBottom: 6 }}><span className="muted">Placeholders show:</span>{namesValues}{viewNote}</div>
+        <p className="small view-note">{viewNote}</p>
         {analysis && <SlideView slides={slides} size={analysis.slide_size} manifest={manifest} selected={selected} onSelect={setSelected} file={previewFile}
           picked={picked?.shape != null ? `${picked.slide}:${picked.shape}` : null} onPick={(sl, sh) => pick({ slide: sl, shape: sh })}
+          controls={namesValues}
           inline={picked && analysis ? { slideId: picked.slide, node: (
             <div ref={editorRef}>
               <SlideEditor slides={slides} size={analysis.slide_size} file={previewFile} manifest={manifest} payload={payload} bindings={bindings} dataWb={dataWb}

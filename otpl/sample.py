@@ -167,7 +167,6 @@ def build_template(variant: str = "v1") -> bytes:
     # ---- 1. cover
     s = prs.slides.add_slide(blank)
     _rect(s, 0, 0, 13.333, 7.5, INK, "cover_background")
-    _rect(s, 0.8, 2.15, 1.2, 0.08, accent, "cover_bar")
     _tb(s, "cover_kicker", 0.8, 1.5, 11, 0.5, [[("QUARTERLY INVESTMENT REPORT", True)]], 14, MID)
     _tb(s, "cover_title", 0.8, 2.4, 11.5, 1.2, [[("{{portfolio.name}}", True)]], 44, WHITE)
     _tb(s, "cover_client", 0.8, 3.6, 11.5, 0.6, [[("Prepared for ", False), ("{{client.name}}", True)]], 20, WHITE)

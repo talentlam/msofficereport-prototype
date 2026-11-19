@@ -208,7 +208,8 @@ async def template_edit_ep(template: UploadFile | None = File(None), ops: str = 
 
 @app.post("/api/template/display", dependencies=[Depends(require_key)])
 async def template_display_ep(template: UploadFile | None = File(None), template_blob: str = Form(""),
-                              payload: str = Form(""), locale: str = Form("en-US"), manifest: str = Form("")):
+                              payload: str = Form(""), locale: str = Form("en-US"), manifest: str = Form(""),
+                              format: str = Query("json", pattern="^(json|pptx)$")):
     """A preview copy of the template where each {{placeholder}} shows as a coloured ‹name›, so it's easy to see
     what is filled from data and what is fixed text. With `payload` (JSON), placeholders show their formatted
     sample values instead, still coloured. For display only."""
@@ -216,10 +217,18 @@ async def template_display_ep(template: UploadFile | None = File(None), template
 
     p = _json(payload, "payload") if payload else None
     m = _manifest(manifest) if manifest else None
-    data = display_copy(await _read(template, "template", blob_ref=template_blob), p if isinstance(p, dict) else None, locale, m)
+    try:
+        data = display_copy(await _read(template, "template", blob_ref=template_blob), p if isinstance(p, dict) else None, locale, m)
+    except Exception as exc:  # noqa: BLE001 - the UI says what went wrong instead of silently showing raw slides
+        raise HTTPException(400, f"could not build the preview copy: {type(exc).__name__}: {exc}") from exc
+    if format == "pptx":
+        return Response(data, media_type=PPTX_MIME)
+    # JSON with the file in base64, like /api/render: the form every hosted client already handles
     if HOSTED and len(data) > MAX_INLINE_OUTPUT:
-        raise HTTPException(413, "the template is too big for a preview copy here; the slides show the raw placeholders")
-    return Response(data, media_type=PPTX_MIME)
+        if not blobstore.enabled():
+            raise HTTPException(413, "the template is too big for a preview copy here; the slides show the raw placeholders")
+        return {"download": "/api/blob/download?pathname=" + await blobstore.store_output("preview", data), "values": p is not None}
+    return {"file_b64": base64.b64encode(data).decode(), "values": p is not None}
 
 
 @app.post("/api/datamap", dependencies=[Depends(require_key)])
