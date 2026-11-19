@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { b64ToFile, download, getBlob, getJson, Json, postForm, postFormBlob, postJson, postJsonBlob, PPTX, setLimits, uploadLimitLabel, XLSX } from "./api";
+import { b64ToFile, download, getBlob, getJson, Json, postForm, postJson, postJsonBlob, PPTX, setLimits, uploadLimitLabel, XLSX } from "./api";
 import { Badge, FilePick, Findings, JsonEditor, SlideView, SLOT_COLORS } from "./components";
 import { LibraryStep, type Link } from "./Library";
 import { BRAND, Logo } from "./brand";
@@ -285,17 +285,25 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
   const useValues = values && !!payload;
   const [display, setDisplay] = useState<{ for: File; values: boolean; file: Blob | null } | null>(null);
   const [updating, setUpdating] = useState(false);
+  const [displayErr, setDisplayErr] = useState<string | null>(null);
   useEffect(() => {
     if (!file) return;
     let cancelled = false;
     setUpdating(true);
     const t = setTimeout(() => {
-      postFormBlob("/api/template/display", {
+      postForm("/api/template/display", {
         template: file,
         ...(useValues ? { payload: JSON.stringify(payload), locale: manifest.locale, manifest: JSON.stringify(manifest) } : {}),
       })
-        .then((b) => { if (!cancelled) setDisplay({ for: file, values: useValues, file: b }); })
-        .catch(() => { if (!cancelled) setDisplay({ for: file, values: useValues, file: null }); })
+        .then(async (r) => {
+          const b = r.file_b64 ? b64ToFile(r.file_b64, "preview.pptx", PPTX) : await getBlob(r.download);
+          if (!cancelled) { setDisplay({ for: file, values: useValues, file: b }); setDisplayErr(null); }
+        })
+        .catch((e) => {
+          if (cancelled) return;
+          setDisplay({ for: file, values: useValues, file: null });
+          setDisplayErr(String((e as Error).message ?? e));
+        })
         .finally(() => { if (!cancelled) setUpdating(false); });
     }, useValues ? 400 : 0); // values follow the data as it's typed
     return () => { cancelled = true; clearTimeout(t); };
@@ -312,7 +320,8 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
         }}>Sample values</button>
     </div>
   );
-  const viewNote = updating ? <span className="view-busy">Updating the slides…</span>
+  const viewNote = displayErr ? <span className="error-text">Couldn't update the slides ({displayErr}); they show the template as uploaded.</span>
+    : updating ? <span className="view-busy">Updating the slides…</span>
     : values ? <span className="muted">Blue text and the components show the current data (2 · Data); a table shows one example row of each kind.</span>
     : <span className="muted">Blue <code>‹names›</code> are filled from the data; everything else is fixed.</span>;
   const pick = (p: { slide: number; shape: number | null } | null) => {

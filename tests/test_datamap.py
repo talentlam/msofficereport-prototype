@@ -1,7 +1,9 @@
 """Data map: rules -> output per field, one bad rule doesn't hide the others."""
+import io
 import json
 
 from fastapi.testclient import TestClient
+from pptx import Presentation
 
 from otpl.api import app
 from otpl.bindings_edit import set_field
@@ -71,6 +73,7 @@ def test_set_format_keeps_default_and_updates_column_formats():
     assert "{{.market_value|number:1}}" in texts
     holdings = [p["text"] for s in a["slides"] for sh in s["shapes"] if sh["slot_id"] == "holdings" for p in sh["paragraphs"]]
     assert "{{.market_value|currency}}" in holdings  # other tables untouched
-    d = edit_template(T, [{"op": "replace_text", "slide_id": 256, "shape_id": 6, "find": "{{client.name}}", "replace": "{{client.name|default:n/a}}"}])
+    client = next(sh.shape_id for sh in Presentation(io.BytesIO(T)).slides.get(256).shapes if sh.name == "cover_client")
+    d = edit_template(T, [{"op": "replace_text", "slide_id": 256, "shape_id": client, "find": "{{client.name}}", "replace": "{{client.name|default:n/a}}"}])
     d = edit_template(d, [{"op": "set_format", "path": "client.name", "format": "upper"}])
     assert "{{client.name|upper|default:n/a}}" in str([p["text"] for s in analyze(d)["slides"] for sh in s["shapes"] for p in sh["paragraphs"]])
