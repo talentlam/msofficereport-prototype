@@ -68,3 +68,23 @@ def test_api_rejects_bad_input():
     assert r.status_code in (400, 422)
     r = client.post("/api/contract", json={"manifest": {"slots": [{"id": "x", "type": "table"}]}})
     assert r.status_code == 422
+
+
+def test_batch_plan_and_run():
+    import io
+    import zipfile
+
+    s = client.get("/api/sample").json()
+    data = base64.b64decode(s["files"]["data"])
+    plan = client.post("/api/batch/plan", files={"data": ("d.xlsx", data)}, data={"bindings": s["bindings"]}).json()
+    p = next(x for x in plan["params"] if x["name"] == "portfolio_id")
+    assert p["source"] == "portfolios.portfolio_id" and [v["value"] for v in p["values"]] == ["GBP", "GGP"]
+    assert p["values"][0]["label"] == "Global Balanced Portfolio"
+    r = client.post("/api/batch", files={"template": ("t.pptx", base64.b64decode(s["files"]["template_v1"])), "data": ("d.xlsx", data)},
+                    data={"manifest": json.dumps(s["manifest"]), "bindings": s["bindings"], "param": "portfolio_id",
+                          "values": json.dumps(["GBP", "GGP", "MISSING"])}).json()
+    assert [(x["value"], x["ok"], x["slides"]) for x in r["runs"]][:2] == [("GBP", True, 9), ("GGP", True, 10)]
+    assert r["runs"][2]["ok"] is False and r["runs"][2]["errors"]
+    names = zipfile.ZipFile(io.BytesIO(base64.b64decode(r["zip_b64"]))).namelist()
+    assert "quarterly-investment-report-GBP.pptx" in names and "failed/quarterly-investment-report-MISSING.pptx" in names
+    assert "report.json" in names

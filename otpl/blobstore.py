@@ -31,7 +31,7 @@ ALLOWED_TYPES = [
     "application/octet-stream",
 ]
 UPLOAD_PATH = re.compile(r"^uploads/[A-Za-z0-9._\-/]{1,200}\.(pptx|xlsx|json)$")
-OUTPUT_PATH = re.compile(r"^outputs/[A-Za-z0-9._\-/]{1,200}\.pptx$")
+OUTPUT_PATH = re.compile(r"^outputs/[A-Za-z0-9._\-/]{1,200}\.(pptx|zip)$")
 
 
 API_URL = os.environ.get("VERCEL_BLOB_API_URL", "https://vercel.com/api/blob")
@@ -186,12 +186,12 @@ async def read_upload(ref: str) -> bytes:
     return res.body
 
 
-async def store_output(name: str, data: bytes) -> str:
+async def store_output(name: str, data: bytes, ext: str = "pptx") -> str:
     from vercel import blob
 
     safe = re.sub(r"[^A-Za-z0-9._-]+", "-", name)[:80] or "deck"
-    res = await blob.put_blob(f"outputs/{safe}.pptx", data, access="private", add_random_suffix=True,
-                              content_type="application/vnd.openxmlformats-officedocument.presentationml.presentation")
+    ctype = "application/zip" if ext == "zip" else "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    res = await blob.put_blob(f"outputs/{safe}.{ext}", data, access="private", add_random_suffix=True, content_type=ctype)
     return res.pathname
 
 

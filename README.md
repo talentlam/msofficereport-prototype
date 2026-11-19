@@ -81,6 +81,7 @@ The authoring, render and diff endpoints are stateless: files travel with each r
 | `POST /api/validate` | Dry run: full render in memory, report only |
 | `POST /api/render?format=json\|pptx` | Render; JSON returns `{report, file_b64}` |
 | `POST /api/diff` | Regression report for a candidate template |
+| `POST /api/batch/plan`, `POST /api/batch?format=json\|zip` | Production-style run: find the bindings' parameters and their values in a data workbook, then render one deck per client/portfolio (zip; failed decks under `failed/`) |
 | `POST /api/blob/upload`, `GET /api/blob/download` | Large files via Vercel Blob (any file field also accepts `<field>_blob` = an uploaded pathname) |
 | `GET/POST /api/templates` | Template library: list, or save a template (creates draft v1) |
 | `GET /api/templates/{slug}`, `POST …/versions` | Versions, channels, client pins, golden payloads; start a draft (optionally from a new .pptx: settings carry over, renames become migrations) |

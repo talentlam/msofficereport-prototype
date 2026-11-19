@@ -5,6 +5,7 @@ import { LibraryStep, type Link } from "./Library";
 import { BRAND, Logo } from "./brand";
 import { DataForm } from "./DataForm";
 import { LivePreview } from "./LivePreview";
+import { ProductionRun } from "./ProductionRun";
 
 type Step = "template" | "data" | "render" | "compare" | "library";
 const STEPS: { id: Step; label: string; hint: string }[] = [
@@ -146,7 +147,8 @@ export default function App() {
               dataWb={dataWb} setDataWb={setDataWb} run={run} />
           )}
           {manifest && payload && step === "render" && template && (
-            <RenderStep template={template} manifest={manifest} payload={payload} health={health} run={run} />
+            <RenderStep template={template} manifest={manifest} payload={payload} health={health} run={run}
+              bindings={bindings} dataWb={dataWb} setDataWb={setDataWb} />
           )}
           {step === "library" && (
             <LibraryStep health={health} template={template} manifest={manifest} payload={payload} link={link} setLink={setLink} open={openVersion} run={run} />
@@ -459,7 +461,7 @@ function DataStep({ manifest, setManifest, template, payload, setPayload, bindin
 }
 
 // ====================================================================== 3. Render
-function RenderStep({ template, manifest, payload, health, run }: Json) {
+function RenderStep({ template, manifest, payload, health, run, bindings, dataWb, setDataWb }: Json) {
   const [result, setResult] = useState<Json>(null);
   const [preview, setPreview] = useState<Json>(null);
   const [outFile, setOutFile] = useState<Blob | null>(null);
@@ -519,6 +521,7 @@ function RenderStep({ template, manifest, payload, health, run }: Json) {
           <SlideView slides={preview.slides} size={preview.slide_size} compact file={outFile} />
         </section>
       )}
+      <ProductionRun template={template} manifest={manifest} bindings={bindings ?? ""} dataWb={dataWb} setDataWb={setDataWb} run={run} />
     </>
   );
 }

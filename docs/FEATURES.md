@@ -263,6 +263,20 @@ In the sample, 24 transactions fill slides 4–5, so the contents read "Transact
 
 Always check first with `POST /api/validate`. It runs a full render in memory and returns only the report: contract errors, missing tokens, unknown styles, overflow decisions and the page plan.
 
+## 12a. Production run (one deck per client)
+
+The Render step's **Production run** panel mocks what a scheduler does in production. An **Excel file stands in for the warehouse**: each sheet is a SQL table.
+
+1. **Data file:** upload one, or use the one loaded with the sample. The sample's has two portfolios.
+2. **Parameter and values:** the app finds the `:parameters` your SQL bindings use (e.g. `:portfolio_id`) and lists their values from the data file. It prefers a "master" sheet where each value appears once, and labels values with that sheet's `name` column.
+3. **Run:** tick the clients to run. For each one the bindings pull its data, the payload is checked against the contract, and a deck is rendered and validated.
+4. **Results:** a table per client shows status, slides, rows pulled per table and notes (e.g. "32 rows over 3 slides").
+   - **Preview** shows any deck in the browser.
+   - **Download all (.zip)** gets every deck plus `report.json`.
+   - Decks with errors go in a `failed/` folder, the way a scheduler would hold them back.
+
+API: `POST /api/batch/plan` (bindings + data file → parameters and values) and `POST /api/batch` (template, manifest, bindings, data file, `param`, `values` → per-run results and the zip). Up to 50 decks per run. On Vercel a zip too big to return inline goes through the Blob store. In code: `otpl.batch.discover_params` and `otpl.batch.batch_render`.
+
 ## 13. Template changes and regression
 
 - **Re-upload a changed deck:** `POST /api/analyze` with `base_manifest`, or `otpl analyze new.pptx --base old.json`. Slots are matched to the old version by name or position, and their settings are carried over. The response lists matched, new, missing and renamed slots.
