@@ -294,6 +294,60 @@ async def render_response(data: bytes, rep, name: str, format: str, preview: boo
     return out
 
 
+# ------------------------------------------------------------------ production-style batch runs
+@app.post("/api/batch/plan", dependencies=[Depends(require_key)])
+async def batch_plan(bindings: str = Form(...), data: UploadFile | None = File(None), data_blob: str = Form("")):
+    """Which :parameters the SQL bindings use, and the values found for each in the data workbook
+    (e.g. every portfolio_id), so a run can be done per client."""
+    from .batch import discover_params
+
+    wb = await _read(data, "data workbook", required=False, blob_ref=data_blob)
+    try:
+        return {"params": discover_params(bindings, wb)}
+    except Exception as exc:  # noqa: BLE001 - YAML / workbook problems go back to the caller
+        raise HTTPException(400, f"{type(exc).__name__}: {exc}") from exc
+
+
+@app.post("/api/batch", dependencies=[Depends(require_key)])
+async def batch_ep(template: UploadFile | None = File(None), manifest: str = Form(...), bindings: str = Form(...),
+                   data: UploadFile | None = File(None), param: str = Form(...), values: str = Form(...),
+                   template_blob: str = Form(""), data_blob: str = Form(""),
+                   format: str = Query("json", pattern="^(json|zip)$")):
+    """Production-style run: for each value of `param` (e.g. each portfolio), run the SQL bindings against the
+    data workbook (standing in for the warehouse), validate and render. Returns per-run results and a zip of
+    the decks (failed ones under failed/), or the zip itself with format=zip."""
+    from .batch import batch_render
+
+    m = _manifest(manifest)
+    vals = _json(values, "values")
+    if not isinstance(vals, list):
+        raise HTTPException(400, "values must be a JSON list, e.g. [\"GBP\", \"GGP\"]")
+    tpl = await _read(template, "template", blob_ref=template_blob)
+    wb = await _read(data, "data workbook", blob_ref=data_blob)
+    try:
+        zbytes, runs = batch_render(tpl, m, bindings, wb, param, vals)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    name = f"{m.template}-batch"
+    download = None
+    if HOSTED and len(zbytes) > MAX_INLINE_OUTPUT:
+        if not blobstore.enabled():
+            raise HTTPException(413, "the batch is too big to return inline here; connect a Vercel Blob store, or render fewer decks")
+        download = "/api/blob/download?pathname=" + await blobstore.store_output(name, zbytes, "zip")
+    if format == "zip":
+        if download:
+            from fastapi.responses import RedirectResponse
+
+            return RedirectResponse(download, status_code=303)
+        return Response(zbytes, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}.zip"'})
+    out: dict[str, Any] = {"runs": runs, "filename": f"{name}.zip", "ok": sum(r["ok"] for r in runs), "failed": sum(not r["ok"] for r in runs)}
+    if download:
+        out["download"] = download
+    else:
+        out["zip_b64"] = base64.b64encode(zbytes).decode()
+    return out
+
+
 # ------------------------------------------------------------------ large files (Vercel Blob)
 @app.post("/api/blob/upload", dependencies=[Depends(require_key)])
 async def blob_upload(body: dict):
@@ -327,7 +381,7 @@ async def blob_download(pathname: str):
         await stack.aclose()
         raise HTTPException(404, "not found (outputs are kept for 24 hours)") from exc
     name = pathname.rsplit("/", 1)[-1]
-    return StreamingResponse(dl, media_type=PPTX_MIME, background=BackgroundTask(stack.aclose),
+    return StreamingResponse(dl, media_type="application/zip" if name.endswith(".zip") else PPTX_MIME, background=BackgroundTask(stack.aclose),
                              headers={"Content-Disposition": f'attachment; filename="{name}"', "X-Content-Type-Options": "nosniff"})
 
 

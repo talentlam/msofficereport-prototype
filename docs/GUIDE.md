@@ -184,6 +184,8 @@ The check gives one of three results:
 
 If your data team has connected the template to a database, step 2 is done for you (the **SQL bindings** tab).
 
+**Many clients at once:** in **3 · Render**, the **Production run** panel takes a data file (an Excel export standing in for the database), finds every client or portfolio in it, and renders all their decks in one go. It shows a status per client, a preview, and a zip with every deck. Any deck with problems is set aside in a `failed/` folder.
+
 ---
 
 ## Changing the template later

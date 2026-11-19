@@ -121,3 +121,5 @@ fieldset.group textarea { width: 100%; font: inherit; }
 .paste-box textarea { width: 100%; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 details.list-item { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin-bottom: 8px; }
 details.list-item summary { cursor: pointer; }
+label.chip { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+label.chip input { width: auto; margin: 0; }
