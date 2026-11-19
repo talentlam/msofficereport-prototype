@@ -134,11 +134,31 @@ function sentence(r: Json): string {
   const target = r.cell ? `the ${r.cell} cell` : r.cells?.length ? `cells ${r.cells.join(", ")}` : "the whole row";
   const within = r.scope === "group" ? (r.group_by ? ` within each ${r.group_by}` : " within each group") : "";
   if (r.scale) return `Colour scale on ${r.cell ?? r.cells?.[0]}: ${r.scale.stops.map(([v, c]: [number, string]) => `${v} → ${c}`).join(", ")}`;
-  if (r.top || r.bottom) return `${r.top ? `Top ${r.top}` : `Bottom ${r.bottom}`} by ${r.by ?? r.cell}${within}: style ${target} as “${r.style}”`;
-  return `When ${r.when}${within}: style ${target} as “${r.style}”`;
+  if (r.top || r.bottom) return `${r.top ? `Top ${r.top}` : `Bottom ${r.bottom}`} by ${r.by ?? r.cell}${within}: apply the style “${r.style}” to ${target}`;
+  return `When ${r.when}${within}: apply the style “${r.style}” to ${target}`;
 }
 
-export function RulesEditor({ rules, columns, styles, onChange }: { rules: Json[]; columns: string[]; styles: string[]; onChange: (r: Json[]) => void }) {
+/** "red text, bold" — what a style does, in words. */
+function describe(spec: Json): string {
+  if (!spec) return "";
+  const colour = (c?: string | null) => {
+    if (!c) return "";
+    if (!c.startsWith("#")) return THEME_LABEL[c]?.toLowerCase() ?? c;
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+    if (r > 150 && g < 90 && b < 90) return "red";
+    if (g > 100 && r < 90 && b < 140) return "green";
+    if (b > 150 && r < 100) return "blue";
+    if (r > 200 && g > 160 && b < 120) return "amber";
+    if (r > 230 && g > 230 && b > 200) return "pale yellow";
+    return c;
+  };
+  return [spec.font_color && `${colour(spec.font_color)} text`, spec.fill && `${colour(spec.fill)} fill`,
+    spec.bold && "bold", spec.italic && "italic", spec.underline && "underlined"].filter(Boolean).join(", ");
+}
+
+export function RulesEditor({ rules, columns, styles, specs = {}, onChange }: {
+  rules: Json[]; columns: string[]; styles: string[]; specs?: Record<string, Json>; onChange: (r: Json[]) => void;
+}) {
   const set = (i: number, p: Json) => onChange(rules.map((r, k) => (k === i ? { ...r, ...p } : r)));
   const del = (i: number) => onChange(rules.filter((_, k) => k !== i));
   return (
@@ -146,10 +166,16 @@ export function RulesEditor({ rules, columns, styles, onChange }: { rules: Json[
       {!rules?.length && <p className="muted small">No rules yet. Rules colour cells or rows from the data on every render, e.g. negative amounts in red.</p>}
       {(rules ?? []).map((r, i) => {
         const m = typeof r.when === "string" && !/\b(and|or)\b/i.test(r.when) ? r.when.match(SIMPLE) : null;
+        // the style is a named look (from the style map), not another value: say so and show it
         const styleSel = (
-          <select value={r.style ?? ""} onChange={(e) => set(i, { style: e.target.value })} aria-label="Style">
-            {[...new Set([...(styles ?? []), ...(r.style ? [r.style] : [])])].map((s) => <option key={s} value={s}>{s}</option>)}
-          </select>
+          <span className="rule-style">
+            <span className="muted">apply the style</span>
+            <select value={r.style ?? ""} onChange={(e) => set(i, { style: e.target.value })} aria-label="Style to apply">
+              {[...new Set([...(styles ?? []), ...(r.style ? [r.style] : [])])].map((s) => (
+                <option key={s} value={s}>“{s}”{describe(specs[s]) ? ` (${describe(specs[s])})` : ""}</option>))}
+            </select>
+            <StylePreview spec={specs[r.style]} text="Aa 1.2%" />
+          </span>
         );
         const targetSel = (
           <select value={r.cell ?? (r.cells?.length ? "__cells" : "")} onChange={(e) => set(i, e.target.value === "" ? { cell: null, cells: [] } : { cell: e.target.value, cells: [] })} aria-label="Apply to">
@@ -163,10 +189,10 @@ export function RulesEditor({ rules, columns, styles, onChange }: { rules: Json[
           const when = (f: string, o: string, v: string) => set(i, { when: `${f} ${o} ${v}` });
           return (
             <div key={i} className="rule-row small">
-              When <select value={field} onChange={(e) => when(e.target.value, op, val)} aria-label="Field">{[...new Set([...columns, field])].map((c) => <option key={c}>{c}</option>)}</select>
+              <b>When</b> <select value={field} onChange={(e) => when(e.target.value, op, val)} aria-label="Field">{[...new Set([...columns, field])].map((c) => <option key={c}>{c}</option>)}</select>
               <select value={op} onChange={(e) => when(field, e.target.value, val)} aria-label="Comparison">{OPS.map(([o, l]) => <option key={o} value={o}>{l}</option>)}</select>
               <input list="rule-values" value={val} onChange={(e) => when(field, op, e.target.value)} style={{ width: 90 }} aria-label="Value" />
-              , style {targetSel} as {styleSel}
+              <span className="muted">→ then on</span> {targetSel} {styleSel}
               {r.scope === "group" && <span className="muted"> (within each group)</span>}
               {r.row_types?.length > 0 && <span className="muted"> · only {r.row_types.join(", ")} rows</span>}
               <button className="link" onClick={() => del(i)}>remove</button>
@@ -182,7 +208,7 @@ export function RulesEditor({ rules, columns, styles, onChange }: { rules: Json[
               <input type="number" min={1} value={n} onChange={(e) => set(i, r.top ? { top: Number(e.target.value) } : { bottom: Number(e.target.value) })} style={{ width: 56 }} aria-label="How many" />
               by <select value={r.by ?? r.cell ?? ""} onChange={(e) => set(i, { by: e.target.value })} aria-label="Ranked by">{columns.map((c) => <option key={c}>{c}</option>)}</select>
               <label className="inline"><input type="checkbox" checked={r.scope === "group"} onChange={(e) => set(i, { scope: e.target.checked ? "group" : "table" })} /> within each group</label>
-              , style {targetSel} as {styleSel}
+              <span className="muted">→ then on</span> {targetSel} {styleSel}
               <button className="link" onClick={() => del(i)}>remove</button>
             </div>
           );
