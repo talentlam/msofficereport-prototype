@@ -12,7 +12,7 @@ from pptx.oxml.ns import qn
 
 from . import text as T
 from .fonts import FontResolver
-from .models import (ChartSlot, ImageSlot, Locator, Manifest, RowTypeSpec, SlideSpec, TableSlot, TextSlot)
+from .models import (ChartSlot, ImageSlot, Locator, Manifest, RowTypeSpec, SlideSpec, TableSlot, TextSlot, TocSlot)
 from .ooxml import iter_shapes
 from .render import XY_TYPES
 
@@ -182,7 +182,7 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
                     full = "".join(r.text for r in p.runs)
                     for m in T.TOKEN_RE.finditer(full):
                         path, filters = m.group(1), m.group(2) or ""
-                        if path.startswith((".", "@")):
+                        if path.startswith((".", "@")) or T.is_reserved(path):
                             continue
                         tokens[path] = tokens.get(path, False) or T.token_has_default(filters)
                         first = next((n for n, _ in T.parse_filters(filters) if n != "default"), None)
@@ -199,7 +199,13 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
                             pos += len(r.text)
             loc = Locator(slide_id=slide.slide_id, shape_id=sh.shape_id, shape_name=sh.name)
             sid = None
-            if kind == "table":
+            if kind == "table" and explicit and slugify(base_name) in ("toc", "table_of_contents", "contents"):
+                sid = unique(slugify(base_name))
+                proto = 1 if len(sh.table._tbl.tr_lst) > 1 else 0
+                cells = [_cell_text(tc) for tc in sh.table._tbl.tr_lst[proto].findall(qn("a:tc"))]
+                cols = [next((p[1:] for p, _ in T.find_tokens(c) if p.startswith(".")), f"col{k + 1}") for k, c in enumerate(cells)]
+                slots.append(TocSlot(id=sid, locator=loc, columns=cols, header_rows=proto, proto_row=proto))
+            elif kind == "table":
                 sid = unique(slugify(base_name) if (explicit or not _is_default_name(base_name)) else f"table_s{idx + 1}")
                 slot, notes = analyze_table(sh, sid, loc)
                 slots.append(slot)

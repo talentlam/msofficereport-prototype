@@ -2,7 +2,7 @@ from otpl.contract import diff_contracts, sample_payload, validate_payload
 from otpl.data import excel_payload_template, payload_from_excel, resolve_bindings
 from otpl.engine import render
 from otpl.models import Manifest
-from otpl.sample import SAMPLE_BINDINGS, sample_data_workbook
+from otpl.fixtures_review import SAMPLE_BINDINGS, sample_data_workbook
 
 
 def test_sample_payloads_validate(m1, payload):

@@ -1,6 +1,6 @@
 import pytest
 
-from otpl.sample import build_template, sample_manifest, sample_payload
+from otpl.fixtures_review import build_template, sample_manifest, sample_payload
 
 
 @pytest.fixture(scope="session")

@@ -125,14 +125,25 @@ def token_has_default(filters: str) -> bool:
 
 
 # ------------------------------------------------------------------ paragraph replace
+RESERVED_PREFIXES = ("slide.",)
+
+
+def is_reserved(path: str) -> bool:
+    """Tokens the engine fills itself after layout, e.g. {{slide.number}} and {{slide.count}}: not payload fields."""
+    return path.startswith(RESERVED_PREFIXES)
+
+
 @dataclass
 class FillContext:
     data: dict
     locale: str = "en-US"
     missing: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    defer_reserved: bool = True
 
     def resolve(self, path: str, filters: str) -> str:
+        if self.defer_reserved and is_reserved(path):
+            return "{{" + path + filters + "}}"  # filled after pagination (page numbers)
         value = lookup(self.data, path)
         flist = parse_filters(filters)
         if value is MISSING and not any(n == "default" for n, _ in flist):
@@ -177,7 +188,38 @@ def replace_tokens_in_paragraph(p, resolver, dot: bool = False) -> int:
     for r in runs:
         if r.text == "" and len(p.runs) > 1:
             r._r.getparent().remove(r._r)
+    keep_empty_paragraph_size(p._p)
     return len(matches)
+
+
+def keep_empty_paragraph_size(p_el) -> None:
+    """An empty paragraph takes its line height from a:endParaRPr, not from its (empty) runs; without one,
+    PowerPoint and LibreOffice fall back to 18pt, so a table row whose value is blank grows taller than the
+    template's other rows. Copy the first run's formatting there so the line keeps the template's size."""
+    from copy import deepcopy
+
+    from pptx.oxml.ns import qn
+
+    rs = p_el.findall(qn("a:r"))
+    if not rs or any((r.findtext(qn("a:t")) or "") for r in rs):
+        return
+    rPr = rs[0].find(qn("a:rPr"))
+    if rPr is None:
+        return
+    existing = p_el.find(qn("a:endParaRPr"))
+    if existing is not None:  # often just lang="en-US": add the size/weight it is missing
+        for k, v in rPr.attrib.items():
+            existing.attrib.setdefault(k, v)
+    else:
+        end = deepcopy(rPr)
+        end.tag = qn("a:endParaRPr")
+        for child in list(end):  # endParaRPr may carry run properties but not a hyperlink
+            if child.tag in (qn("a:hlinkClick"), qn("a:hlinkMouseOver")):
+                end.remove(child)
+        p_el.append(end)
+    # an empty run is drawn at the renderer's default size by LibreOffice: leave only the paragraph end
+    for r in rs:
+        p_el.remove(r)
 
 
 def iter_text_frames(shapes):

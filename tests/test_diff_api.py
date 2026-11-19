@@ -42,21 +42,25 @@ def test_api_end_to_end():
     s = client.get("/api/sample").json()
     t1 = base64.b64decode(s["files"]["template_v1"])
     a = client.post("/api/analyze", files={"template": ("deck.pptx", t1)}).json()
-    assert {x["id"] for x in a["manifest"]["slots"]} >= {"sales_table", "summary"}
+    assert {x["id"] for x in a["manifest"]["slots"]} >= {"transactions", "holdings", "toc", "market_commentary"}
     c = client.post("/api/contract", json={"manifest": s["manifest"]}).json()
-    assert "sales_table" in c["schema"]["properties"]
+    assert "transactions" in c["schema"]["properties"] and "toc" not in c["schema"]["properties"]
+    assert "slide" not in c["schema"]["properties"], "{{slide.number}} is filled by the engine, not the payload"
     r = client.post("/api/render", files={"template": ("t.pptx", t1)},
                     data={"manifest": json.dumps(s["manifest"]), "payload": json.dumps(s["payload"])}).json()
-    assert r["report"]["ok"] and r["report"]["slides_out"] == 8
+    assert r["report"]["ok"] and r["report"]["slides_out"] == 9  # transactions spill onto a second slide
     raw = client.post("/api/render?format=pptx", files={"template": ("t.pptx", t1)},
                       data={"manifest": json.dumps(s["manifest"]), "payload": json.dumps(s["payload"])})
     assert raw.headers["X-Render-Ok"] == "true" and raw.content[:2] == b"PK"
     res = client.post("/api/resolve", files={"data": ("d.xlsx", base64.b64decode(s["files"]["data"]))},
-                      data={"bindings": s["bindings"], "params": json.dumps({"client_id": "ACME"}), "manifest": json.dumps(s["manifest"])}).json()
-    assert res["errors"] == []
+                      data={"bindings": s["bindings"], "params": json.dumps({"portfolio_id": "GGP"}), "manifest": json.dumps(s["manifest"])}).json()
+    assert res["errors"] == [] and len(res["payload"]["transactions"]["rows"]) == 32  # 31 trades + net cash flow
+    r = client.post("/api/render", files={"template": ("t.pptx", t1)},
+                    data={"manifest": json.dumps(s["manifest"]), "payload": json.dumps(res["payload"])}).json()
+    assert r["report"]["ok"], r["report"]["findings"]
     d = client.post("/api/diff?visual=false", files={"base_template": ("a.pptx", t1), "cand_template": ("b.pptx", base64.b64decode(s["files"]["template_v2"]))},
                     data={"base_manifest": json.dumps(s["manifest"]), "payloads": json.dumps([s["payload"]])}).json()
-    assert d["verdict"] == "review" and d["mapping"]["renamed"] == {"revenue_trend": "revenue_chart"}
+    assert d["verdict"] == "review" and d["mapping"]["renamed"] == {"performance_chart": "growth_chart"}
 
 
 def test_api_rejects_bad_input():

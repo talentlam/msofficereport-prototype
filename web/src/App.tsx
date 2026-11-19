@@ -41,12 +41,12 @@ export default function App() {
   async function loadSample() {
     await run("Loading sample", async () => {
       const s = await getJson("/api/sample");
-      const t1 = b64ToFile(s.files.template_v1, "monthly-client-review-v1.pptx", PPTX);
-      const a = await postForm("/api/analyze", { template: t1, name: "monthly-client-review" });
+      const t1 = b64ToFile(s.files.template_v1, "quarterly-investment-report-v1.pptx", PPTX);
+      const a = await postForm("/api/analyze", { template: t1, name: s.manifest.template });
       setTemplate(t1); setAnalysis(a); setManifest(s.manifest); setPayload(s.payload); setBindings(s.bindings); setLink(null);
-      setDataWb(b64ToFile(s.files.data, "sample-data.xlsx", XLSX));
-      setSampleV2(b64ToFile(s.files.template_v2, "monthly-client-review-v2.pptx", PPTX));
-      setNotice("Sample loaded: a 4-slide monthly client review, an author-configured manifest (repeat + conditional slides, row types, rules), a payload, a data workbook and SQL bindings.");
+      setDataWb(b64ToFile(s.files.data, "investment-data.xlsx", XLSX));
+      setSampleV2(b64ToFile(s.files.template_v2, "quarterly-investment-report-v2.pptx", PPTX));
+      setNotice("Sample loaded: a mock quarterly investment report (8 template slides: cover, contents, summary, transactions, top 10 holdings, performance, commentary, disclosures) with its settings, mock data, a data workbook and SQL bindings. All data is mock data.");
     });
   }
 
@@ -198,7 +198,7 @@ function TemplateStep({ analysis, manifest, setManifest, run, file }: { analysis
       <section className="card">
         <div className="card-head">
           <h2>Slides and slots</h2>
-          <div className="legend">{Object.entries({ table: "table", chart: "chart", rich_text: "text", image: "image" }).map(([k, v]) => <span key={k}><i style={{ background: SLOT_COLORS[k] }} />{v}</span>)}</div>
+          <div className="legend">{Object.entries({ table: "table", chart: "chart", rich_text: "text", image: "image", toc: "contents" }).map(([k, v]) => <span key={k}><i style={{ background: SLOT_COLORS[k] }} />{v}</span>)}</div>
         </div>
         <p className="muted small">Click a coloured box to edit that slot. In the wireframe, dashed boxes are static shapes (their <code>{"{{tokens}}"}</code> are still filled).</p>
         {analysis && <SlideView slides={slides} size={analysis.slide_size} manifest={manifest} selected={selected} onSelect={setSelected} file={file} />}
@@ -226,17 +226,19 @@ function TemplateStep({ analysis, manifest, setManifest, run, file }: { analysis
           </div>
           <h3>Slide structure</h3>
           <table className="grid">
-            <thead><tr><th>Slide</th><th>Repeat for each item in…</th><th>Include only if…</th></tr></thead>
+            <thead><tr><th>Slide</th><th title="Listed in a table of contents, with its page numbers worked out after pagination">Section (contents)</th><th>Repeat for each item in…</th><th>Include only if…</th></tr></thead>
             <tbody>
               {manifest.slides.map((s: Json, i: number) => (
                 <tr key={s.slide_id}>
                   <td>{i + 1}</td>
+                  <td><input placeholder="e.g. Performance" value={s.section ?? ""} onChange={(e) => updateSlide(s.slide_id, { section: e.target.value || null })} /></td>
                   <td><input placeholder="e.g. regions" value={s.repeat ?? ""} onChange={(e) => updateSlide(s.slide_id, { repeat: e.target.value || null })} /></td>
                   <td><input placeholder="e.g. incidents.rows" value={s.include_if ?? ""} onChange={(e) => updateSlide(s.slide_id, { include_if: e.target.value || null })} /></td>
                 </tr>
               ))}
             </tbody>
           </table>
+          <p className="small muted">Slides with a section are listed in a table named <code>slot:toc</code> (cells <code>{"{{.title}}"}</code>, <code>{"{{.page}}"}</code> or <code>{"{{.pages}}"}</code>), and <code>{"{{slide.number}}"}</code> / <code>{"{{slide.count}}"}</code> work in any text. Both are filled after tables have spilled onto extra slides and conditional slides were dropped.</p>
           <h3>Inline tokens</h3>
           <p className="small">{manifest.tokens.length ? manifest.tokens.map((t: string) => <code key={t} className="tok">{t}{manifest.token_formats?.[t] ? ` | ${manifest.token_formats[t]}` : ""}</code>) : <span className="muted">none</span>}</p>
           <div className="row">
@@ -384,7 +386,7 @@ function DataStep({ manifest, setManifest, template, payload, setPayload, bindin
   }, [payload === null]); // eslint-disable-line react-hooks/exhaustive-deps
   const [errors, setErrors] = useState<Json[] | null>(null);
   const [log, setLog] = useState<Json[] | null>(null);
-  const [params, setParams] = useState('{"client_id": "ACME", "period": "2026-10"}');
+  const [params, setParams] = useState('{"portfolio_id": "GBP"}');
 
   return (
     <div className="data-layout">
@@ -433,10 +435,10 @@ function DataStep({ manifest, setManifest, template, payload, setPayload, bindin
           <FilePick label={dataWb ? `Data workbook: ${dataWb.name}` : "Upload data workbook (.xlsx)"} accept=".xlsx" onFile={setDataWb} />
           <a className="button secondary" href="/api/sample/data.xlsx">Download sample data</a>
           <label className="inline">Params <input className="mono" style={{ width: 320 }} value={params} onChange={(e) => setParams(e.target.value)} /></label>
-          <button className="link" onClick={() => setParams('{"client_id": "ACME", "period": "2026-10"}')}>ACME</button>
-          <button className="link" onClick={() => setParams('{"client_id": "GLOBEX", "period": "2026-10"}')}>GLOBEX</button>
+          <button className="link" onClick={() => setParams('{"portfolio_id": "GBP"}')}>Balanced (GBP)</button>
+          <button className="link" onClick={() => setParams('{"portfolio_id": "GGP"}')}>Growth (GGP)</button>
         </div>
-        <textarea aria-label="Bindings YAML" className="mono" rows={22} value={bindings} spellCheck={false} onChange={(e) => setBindings(e.target.value)} placeholder="fields:\n  client:\n    query: SELECT name FROM clients WHERE client_id = :client_id\n    shape: row" />
+        <textarea aria-label="Bindings YAML" className="mono" rows={22} value={bindings} spellCheck={false} onChange={(e) => setBindings(e.target.value)} placeholder="fields:\n  client:\n    query: SELECT client AS name FROM portfolios WHERE portfolio_id = :portfolio_id\n    shape: row" />
         <div className="row">
           <button onClick={() => run("Running bindings", async () => {
             const r = await postForm("/api/resolve", { bindings, params, data: dataWb ?? undefined, manifest: JSON.stringify(manifest) });

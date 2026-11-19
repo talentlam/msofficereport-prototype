@@ -8,6 +8,7 @@ export const SLOT_COLORS: Record<string, string> = {
   rich_text: "#059669",
   text: "#059669",
   image: "#7c3aed",
+  toc: "#0e7490",
 };
 
 export function Badge({ tone = "neutral", children }: { tone?: "neutral" | "good" | "warn" | "bad" | "info"; children: React.ReactNode }) {
@@ -108,6 +109,7 @@ export function SlideView({
     const spec = slideSpec[s.slide_id];
     return (<>
       <span>Slide {s.index + 1}</span>
+      {spec?.section && <Badge tone="neutral">{spec.section}</Badge>}
       {spec?.repeat && <Badge tone="info">repeat: {spec.repeat}</Badge>}
       {spec?.include_if && <Badge tone="info">if: {spec.include_if}</Badge>}
     </>);

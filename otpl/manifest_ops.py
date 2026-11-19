@@ -8,7 +8,7 @@
     {"op": "set_merge", "slot": "sales_table", "merge": {"columns": ["region"]}}   # null removes it
     {"op": "set_style", "key": "best", "spec": {"bold": true}}            # add "slot" for a table's own style map
     {"op": "remove_style", "key": "best"}
-    {"op": "set_slide", "slide_id": 258, "repeat": "regions", "include_if": null}
+    {"op": "set_slide", "slide_id": 258, "repeat": "regions", "include_if": null, "section": "Regions"}
     {"op": "rename_slot", "from": "rev_chart", "to": "revenue_chart"}    # also records a migration
 
 Pure: (manifest dict, op) -> (new manifest dict, migrations dict). The result is validated as a Manifest,
@@ -98,7 +98,7 @@ def apply_op(manifest: dict, op: dict, migrations: dict[str, str] | None = None)
         spec = next((s for s in m.get("slides", []) if s["slide_id"] == sid), None)
         if spec is None:
             raise ValueError(f"no slide {sid}")
-        for k in ("repeat", "include_if"):
+        for k in ("repeat", "include_if", "section"):
             if k in op:
                 spec[k] = op[k] or None
     elif kind == "rename_slot":

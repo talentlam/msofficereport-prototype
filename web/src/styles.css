@@ -111,7 +111,7 @@ fieldset.group legend { font-weight: 600; padding: 0 6px; display: flex; gap: 6p
 fieldset.group textarea { width: 100%; font: inherit; }
 .grid-scroll { overflow-x: auto; margin-bottom: 6px; }
 .grid.edit td, .grid.edit th { padding: 2px 4px; }
-.grid.edit input { width: 100%; min-width: 70px; border: 1px solid transparent; background: transparent; padding: 3px 4px; font: inherit; }
+.grid.edit input { width: 100%; min-width: 96px; border: 1px solid transparent; background: transparent; padding: 3px 4px; font: inherit; }
 .grid.edit input:focus { border-color: var(--info); background: #fff; outline: none; }
 .grid.edit th input { font-weight: 600; }
 .grid.edit select { font: inherit; font-size: 12.5px; min-width: 96px; }

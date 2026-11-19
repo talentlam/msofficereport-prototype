@@ -68,6 +68,13 @@ If you want a specific name (for example `summary` for a commentary box), use Po
 
 > **Tip:** only one table per slide can spill onto extra slides. Put a long table on a slide of its own.
 
+### Contents page and page numbers
+
+Slide numbers change with the data: a long transactions list adds slides, and an empty one removes its slide. So don't type page numbers; let the report fill them in.
+
+- **Contents page:** add a two-column table, name it `slot:toc` in the Selection Pane, and type `{{.title}}` and `{{.pages}}` in its second row. Then, in step 2, give each slide that should be listed a **Section** name. Each section gets a line with its page, or a range like "4–5" when it runs over several slides.
+- **Page numbers:** type `{{slide.number}}` (and `{{slide.count}}` for the total) in a footer text box, e.g. `{{slide.number}} / {{slide.count}}`.
+
 ---
 
 ## 2. Upload it and check the components
@@ -86,7 +93,7 @@ Click a box to see its settings. The ones worth checking:
 
 ![Settings of a table](guide/03-component-settings.png)
 
-- **Slot id:** the component's name in the data. Short and clear, like `sales_table`.
+- **Slot id:** the component's name in the data. Short and clear, like `transactions`.
 - **optional:** tick it if the component can be left empty some months.
 - **Row types:** which example row each kind of line uses (group header, detail, subtotal, total). These are found from your formatting; just confirm them.
 - **If rows don't fit:** usually "spill onto continuation slides".
@@ -95,7 +102,10 @@ Click a box to see its settings. The ones worth checking:
 
 The style map, rules and merge settings further down are optional; see [When to ask for help](#when-to-ask-for-help).
 
-Under **Template settings** you can also make a slide **repeat** for each item in a list (one slide per region), or **include it only if** there's data (e.g. an incidents slide).
+Under **Template settings** you can also:
+- give a slide a **Section** name, so it's listed in the contents page (see below)
+- make a slide **repeat** for each item in a list (one slide per fund, say)
+- **include a slide only if** there's data (the sample's transactions slide disappears in a quarter with no trades)
 
 ---
 
@@ -112,7 +122,7 @@ Go to **2 · Data**. The form already holds example values; replace them with yo
 ![Pasting a table from Excel](guide/06-paste-from-excel.png)
 
 - **Copy as spreadsheet** does the reverse: it copies the table to paste into Excel, edit there, and paste back.
-- **Repeated slides** (one per region, for example) appear as a list: **+ Add item** copies the last one so you only change what differs.
+- **Repeated slides** (one per fund, for example) appear as a list: **+ Add item** copies the last one so you only change what differs.
 
 If something's missing or wrong, the preview lists **What needs fixing** in plain words, for example "no data for required slot".
 
@@ -128,7 +138,7 @@ The **Data shape** tab lists everything the template expects.
 
 ![Data shape](guide/07-data-shape.png)
 
-- **Rename** a component, e.g. `table_note` → `footnote`. Your current data moves with it, and once you save the template, data prepared under the old name still works.
+- **Rename** a component, e.g. `market_commentary` → `commentary`. Your current data moves with it, and once you save the template, data prepared under the old name still works.
 - **Untick "required"** for things that may be empty some months.
 - **Adding** a new value, table column or chart happens in PowerPoint: add the placeholder (or column) to the deck and upload it again. Every setting you made is carried over to the new file automatically.
 

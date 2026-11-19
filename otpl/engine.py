@@ -18,7 +18,8 @@ from . import text as T
 from .contract import validate_payload
 from .fonts import FontResolver, row_heights_pt
 from .layout import plan_pages
-from .models import EMU_PER_INCH, EMU_PER_PT, ChartSlot, ImageSlot, Manifest, RenderReport, SlotReport, TableSlot, TextSlot
+from .models import (EMU_PER_INCH, EMU_PER_PT, ChartSlot, ImageSlot, Manifest, RenderReport, RowTypeSpec, SlotReport, TableOptions,
+                     TableSlot, TextSlot, TocSlot)
 from .ooxml import clone_slide, delete_slide, find_shape, iter_shapes, remove_shape, renumber_slide_parts, slide_index
 from .render import apply_font_scale, apply_merges, normalize_chart_ids, fill_chart, fill_image, fill_table, fill_text_slot, table_font_bases
 
@@ -84,6 +85,8 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
         for e in ctx.errors:
             report.add("warning", "format_error", e, slide=src_id)
         for slot in slot_by_slide.get(src_id, []):
+            if isinstance(slot, TocSlot):
+                continue  # filled after pagination, once page numbers are known
             sh = find_shape(slide, slot.locator.shape_id, slot.locator.shape_name)
             if sh is None:
                 report.add("error", "shape_missing", f"shape {slot.locator.shape_id} ('{slot.locator.shape_name}') not found", slot.id, src_id)
@@ -138,6 +141,9 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
                 n += apply_merges(tsh, slot, page_types)
             sr.details["merged_spans"] = n
 
+    # ---- 5. navigation: table of contents and {{slide.number}} / {{slide.count}}, now that the slide order is final
+    _finalize_navigation(prs, manifest, {inst.slide_id: sid for inst, sid, _ in work}, report)
+
     renumber_slide_parts(prs)
     out = io.BytesIO()
     prs.save(out)
@@ -164,6 +170,58 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
 
         report.qa = qa_check(data, report)
     return data, report
+
+
+def section_pages(slide_origins: list[int | None], sections: dict[int, str]) -> list[dict]:
+    """Pure: where each section landed. slide_origins[i] = template slide id of output slide i+1.
+
+    A section's entry spans every output slide that came from its template slides (repeats and
+    continuation slides included); sections whose slides were all dropped don't appear.
+    """
+    found: dict[str, list[int]] = {}
+    for i, src in enumerate(slide_origins, start=1):
+        title = sections.get(src) if src is not None else None
+        if title:
+            found.setdefault(title, []).append(i)
+    return [{"title": t, "page": p[0], "last_page": p[-1], "pages": str(p[0]) if p[0] == p[-1] else f"{p[0]}–{p[-1]}",
+             "slides": len(p)} for t, p in found.items()]
+
+
+def _finalize_navigation(prs, manifest: Manifest, origin: dict[int, int], report: RenderReport) -> None:
+    slides = list(prs.slides)
+    # continuation slides are inserted right after the slide they continue: they inherit its origin
+    src_of: list[int | None] = []
+    cur = None
+    for s in slides:
+        cur = origin.get(s.slide_id, cur)
+        src_of.append(cur)
+    sections = {sp.slide_id: sp.section for sp in manifest.slides if sp.section}
+    entries = section_pages(src_of, sections)
+    for slot in manifest.slots:
+        if not isinstance(slot, TocSlot):
+            continue
+        targets = [s for s, src in zip(slides, src_of) if src == slot.locator.slide_id]
+        if not targets:
+            report.slots.append(SlotReport(slot=slot.id, type="toc", status="skipped"))
+            continue
+        as_table = TableSlot(id=slot.id, locator=slot.locator, columns=slot.columns, header_rows=slot.header_rows,
+                             row_types={"detail": RowTypeSpec(proto_row=slot.proto_row)}, options=TableOptions(overflow="none"))
+        for s in targets:
+            sh = find_shape(s, slot.locator.shape_id, slot.locator.shape_name)
+            if sh is None or not getattr(sh, "has_table", False) or not sh.has_table:
+                report.add("error", "toc_shape", "the table of contents must be a table", slot.id, slot.locator.slide_id)
+                continue
+            fill_table(sh, as_table, {"rows": [{"row_type": "detail", "cells": e} for e in entries]}, {}, manifest.locale, report)
+        if not entries:
+            report.add("warning", "toc_empty", "no slide has a section title: set `section` on the slides to list", slot.id)
+        report.slots.append(SlotReport(slot=slot.id, type="toc", rows=len(entries), details={"sections": entries}))
+    n = len(slides)
+    for i, (s, src) in enumerate(zip(slides, src_of), start=1):
+        ctx = T.FillContext({"slide": {"number": i, "count": n, "section": sections.get(src, "") if src else ""}},
+                            manifest.locale, defer_reserved=False)
+        for _sh, tf in T.iter_text_frames(s.shapes):
+            for p in tf.paragraphs:
+                T.replace_tokens_in_paragraph(p, ctx.resolve)
 
 
 def _page_shapes(prs, slide, sh, slot, n_pages: int) -> list:
