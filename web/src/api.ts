@@ -58,6 +58,14 @@ export async function postJsonBlob(path: string, body: Json): Promise<Blob> {
 }
 
 export async function postForm(path: string, fields: Record<string, string | Blob | File | undefined | null>): Promise<Json> {
+  return (await handle(await fetch(path, { method: "POST", body: await formData(fields) }))).json();
+}
+
+export async function postFormBlob(path: string, fields: Record<string, string | Blob | File | undefined | null>): Promise<Blob> {
+  return (await handle(await fetch(path, { method: "POST", body: await formData(fields) }))).blob();
+}
+
+async function formData(fields: Record<string, string | Blob | File | undefined | null>): Promise<FormData> {
   const fd = new FormData();
   for (const [k, v] of Object.entries(fields)) {
     if (v === undefined || v === null) continue;
@@ -70,7 +78,7 @@ export async function postForm(path: string, fields: Record<string, string | Blo
       } else fd.append(k, v, name);
     } else fd.append(k, v);
   }
-  return (await handle(await fetch(path, { method: "POST", body: fd }))).json();
+  return fd;
 }
 
 export function b64ToFile(b64: string, name: string, mime: string): File {

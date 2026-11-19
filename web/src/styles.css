@@ -148,8 +148,8 @@ rect.pick.on { stroke: #0f172a; fill: rgba(15, 23, 42, .07); }
 .edit-box { position: absolute; z-index: 5; background: rgba(255, 255, 255, .97); border: 2px solid #0f172a; border-radius: 4px; padding: 4px 6px;
   box-shadow: 0 8px 28px rgba(15, 23, 42, .25); user-select: text; color: #0f172a; }
 .edit-box.table { max-height: 70%; overflow: auto; font-size: 13px; }
-.edit-box .para-row { display: flex; gap: 6px; align-items: baseline; }
-.edit-box .cellref { font-size: 10px; color: #94a3b8; min-width: 34px; }
+.para-row { display: flex; gap: 6px; align-items: baseline; }
+.para-row .cellref { font-size: 10px; color: #94a3b8; min-width: 34px; }
 .para-edit { flex: 1; min-height: 1.2em; outline: none; line-height: 1.25; white-space: pre-wrap; word-break: break-word; padding: 1px 2px; border-radius: 2px; }
 .para-edit:focus { background: #f8fafc; box-shadow: inset 0 0 0 1px #cbd5e1; }
 .edit-actions { margin-top: 4px; }
@@ -186,3 +186,19 @@ label.flash input { animation: flash 2.4s ease-out 2; }
 @keyframes flash { 0%, 40% { box-shadow: 0 0 0 3px #facc15; } 100% { box-shadow: none; } }
 .popover label.inline { display: flex; align-items: center; gap: 6px; }
 .popover label.inline input { width: auto; margin: 0; }
+
+/* editor beside the slide on wide windows, below it on narrow ones */
+.editor-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
+.editor-side { border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; background: #fff; min-width: 0; }
+.editor-side .component-bar { margin-top: 0; flex-wrap: wrap; }
+.editor-side .side-section { margin-top: 10px; border-top: 1px solid #f1f5f9; padding-top: 8px; }
+.editor-side h3 { margin: 0 0 6px; font-size: 14px; }
+.editor-side .side-paras { max-height: 340px; overflow: auto; font-size: 13px; }
+.editor-side .form { grid-template-columns: 1fr; }
+@media (min-width: 1240px) {
+  .editor-layout { grid-template-columns: minmax(0, 1fr) clamp(320px, 30vw, 440px); }
+  .editor-side { position: sticky; top: 60px; max-height: calc(100vh - 76px); overflow: auto; }
+}
+.tok .tok-fmt { font-style: normal; font-weight: 500; font-size: .8em; margin-left: 4px; padding: 0 4px; border-radius: 999px; background: rgba(255, 255, 255, .7); color: #1d4ed8; }
+.tok-val::before { content: "‹"; opacity: .55; margin-right: 1px; }
+.tok-val::after { content: "›"; opacity: .55; margin-left: 1px; }

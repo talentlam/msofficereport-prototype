@@ -232,3 +232,54 @@ def edit_and_analyze(template: bytes, manifest, ops: list[dict[str, Any]], name:
         out["manifest"]["version"] = base.version  # an in-place edit is not a new version
     out["template"] = data
     return out
+
+
+PLACEHOLDER_RGB = "3B82F6"  # readable on light and dark slides
+
+
+def _isolate(p, start: int, end: int):
+    """Split runs so characters [start, end) of the paragraph sit in one run of their own; return it."""
+    import copy
+
+    pos = 0
+    for r in list(p.runs):
+        n = len(r.text)
+        if pos <= start < pos + n and end <= pos + n:
+            text, a, b = r.text, start - pos, end - pos
+            if a:
+                before = copy.deepcopy(r._r)
+                r._r.addprevious(before)
+                before.find(qn("a:t")).text = text[:a]
+            if b < len(text):
+                after = copy.deepcopy(r._r)
+                r._r.addnext(after)
+                after.find(qn("a:t")).text = text[b:]
+            r.text = text[a:b]
+            return r
+        pos += n
+    return None
+
+
+def display_copy(template: bytes) -> bytes:
+    """A copy of the template for previews: every {{path|format}} shows as a coloured ‹path›, so placeholders
+    stand out from fixed text. Geometry, slide and shape ids are unchanged. Never rendered or saved as a template."""
+    from pptx.dml.color import RGBColor
+
+    from .text import TOKEN_RE
+
+    prs = Presentation(io.BytesIO(template))
+    for slide in prs.slides:
+        for sh in iter_shapes(slide.shapes):
+            for tf in text_frames(sh):
+                for p in tf.paragraphs:
+                    full = "".join(r.text for r in p.runs)
+                    for m in reversed(list(TOKEN_RE.finditer(full))):
+                        path = m.group(1)
+                        label = f"‹{path[1:] if path.startswith('.') else path}›"
+                        splice_paragraph(p, m.start(), m.end(), label)
+                        run = _isolate(p, m.start(), m.start() + len(label))
+                        if run is not None:
+                            run.font.color.rgb = RGBColor.from_string(PLACEHOLDER_RGB)
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()

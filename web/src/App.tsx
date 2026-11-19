@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { b64ToFile, download, getBlob, getJson, Json, postForm, postJson, postJsonBlob, PPTX, setLimits, uploadLimitLabel, XLSX } from "./api";
+import { b64ToFile, download, getBlob, getJson, Json, postForm, postFormBlob, postJson, postJsonBlob, PPTX, setLimits, uploadLimitLabel, XLSX } from "./api";
 import { Badge, FilePick, Findings, JsonEditor, SlideView, SLOT_COLORS } from "./components";
 import { LibraryStep, type Link } from "./Library";
 import { BRAND, Logo } from "./brand";
@@ -254,6 +254,17 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, edi
   const [selected, setSelected] = useState<string | null>(manifest.slots[0]?.id ?? null);
   const [picked, setPicked] = useState<{ slide: number; shape: number | null } | null>(null); // open in the slide editor
   const editorRef = useRef<HTMLDivElement>(null);
+  // Slides are previewed from a copy where each {{placeholder}} shows as a coloured ‹name› (fixed text stays as is).
+  const [display, setDisplay] = useState<{ for: File; file: Blob | null } | null>(null);
+  useEffect(() => {
+    if (!file) return;
+    let cancelled = false;
+    postFormBlob("/api/template/display", { template: file })
+      .then((b) => { if (!cancelled) setDisplay({ for: file, file: b }); })
+      .catch(() => { if (!cancelled) setDisplay({ for: file, file: null }); });
+    return () => { cancelled = true; };
+  }, [file]);
+  const previewFile = display?.for === file ? display.file ?? file : null;
   const pick = (p: { slide: number; shape: number | null } | null) => {
     const opening = p && !picked;
     setPicked(p);
@@ -288,7 +299,7 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, edi
           <div className="legend">{Object.entries({ table: "table", chart: "chart", rich_text: "text", image: "image", toc: "contents" }).map(([k, v]) => <span key={k}><i style={{ background: SLOT_COLORS[k] }} />{v}</span>)}</div>
         </div>
         <p className="muted small">Click a coloured box to edit that component. Click any other text (it's <b>fixed</b>: the same in every deck) to change its wording, turn part of it into a <code>{"{{placeholder}}"}</code>, or make it a component. In the wireframe, dashed boxes are fixed shapes.</p>
-        {analysis && <SlideView slides={slides} size={analysis.slide_size} manifest={manifest} selected={selected} onSelect={setSelected} file={file}
+        {analysis && <SlideView slides={slides} size={analysis.slide_size} manifest={manifest} selected={selected} onSelect={setSelected} file={previewFile}
           picked={picked?.shape != null ? `${picked.slide}:${picked.shape}` : null} onPick={(sl, sh) => pick({ slide: sl, shape: sh })} />}
         {analysis && !picked && <div className="row"><button className="secondary" onClick={() => pick({ slide: slides[0]?.slide_id, shape: null })}>✎ Edit text on the slides</button>
           <span className="muted small">Change wording, add placeholders, find values to templatize.</span></div>}
@@ -296,9 +307,10 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, edi
 
       <div ref={editorRef}>
         {picked && analysis && (
-          <SlideEditor slides={slides} size={analysis.slide_size} file={file} manifest={manifest} payload={payload} bindings={bindings} dataWb={dataWb}
+          <SlideEditor slides={slides} size={analysis.slide_size} file={previewFile} manifest={manifest} payload={payload} bindings={bindings} dataWb={dataWb}
             picked={picked} setPicked={(p) => { setPicked(p); const sh = p && slides.find((x: Json) => x.slide_id === p.slide)?.shapes.find((x: Json) => x.shape_id === p.shape); if (sh?.slot_id) setSelected(sh.slot_id); }}
-            apply={editTemplate} history={history} close={() => setPicked(null)} />
+            apply={editTemplate} history={history} close={() => setPicked(null)}
+            slotPanel={(id) => { const s = manifest.slots.find((x: Json) => x.id === id); return s ? <SlotEditor key={s.id} slot={s} update={(p) => updateSlot(s.id, p)} /> : null; }} />
         )}
       </div>
 

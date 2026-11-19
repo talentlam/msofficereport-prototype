@@ -142,3 +142,17 @@ def test_bindings_field_set_rename_remove():
     assert gone["binding"] is None and "report.type" not in gone["bindings"]
     bad = c.post("/api/bindings/field", json={"bindings": "", "path": "x", "set": {"query": " "}})
     assert bad.status_code == 400
+
+
+def test_display_copy_marks_placeholders():
+    from otpl.template_edit import display_copy
+
+    data = display_copy(T)
+    sh = _shape(data, COVER, 6)
+    assert sh.text_frame.text == "Prepared for ‹client.name›"
+    runs = sh.text_frame.paragraphs[0].runs
+    label = next(r for r in runs if r.text == "‹client.name›")
+    assert str(label.font.color.rgb) == "3B82F6"
+    assert all(str(r.font.color.rgb) != "3B82F6" for r in runs if r is not label and r.font.color and r.font.color.type)
+    assert "{{" not in _shape(data, COVER, 7).text_frame.text
+    assert TestClient(app).post("/api/template/display", files={"template": ("t.pptx", T)}).status_code == 200

@@ -110,7 +110,8 @@ Click **✎ Edit text on the slides** (or any text on a slide). The slide opens 
 - **Make part of it change each month:** select the words (e.g. "Acme Corp"). A small **Make placeholder** button appears (or press **Ctrl+K**, or type `{{`). The app suggests a name and how it's shown, with a live example; press **Enter** to accept. The data form gets "Acme Corp" as its starting value, and **Show … in the data form** takes you there.
 - **The same text in other places** (a client name on every slide) is listed and replaced in one go.
 - **Values from the database:** in the same box, choose **a SQL query**, type it and click **Test**. The query is saved in the SQL bindings for that value.
-- **Placeholders show as blue chips** with this month's value. Click one to rename it, change how it's shown, hard-code it back to fixed text, or remove it.
+- **Placeholders show as blue `‹name›` chips** (switch to **Sample values** to see this month's data instead); on the slide previews they're blue `‹name›` labels, so anything in normal text is fixed. Click a chip to rename it, change how it's shown, hard-code it back to fixed text, or remove it.
+- **Settings sit next to the slide** on a wide window (below it on a narrow one): click a table or chart to see its settings there.
 - **Find values to turn into placeholders** lists the amounts, percentages and dates still typed into the slide (or the whole deck), with names ready; tick the ones you want.
 - **Made a mistake?** **Undo** (Ctrl+Z) steps back through every change.
 - **A table or chart that never changes** (a fee schedule, say): click it and **Make fixed (hard-code)**. It stays fixed when you upload a new version of the deck.

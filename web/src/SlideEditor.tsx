@@ -54,14 +54,22 @@ function offsetOf(root: Node, node: Node, offset: number, side: "start" | "end")
   return total;
 }
 
+/** A short badge for a placeholder's format: $, %, ±%, #, date, Aa. */
+function fmtHint(f: string) {
+  const n = f.split("|")[0].split(":")[0];
+  return ({ currency: f.includes("EUR") ? "€" : f.includes("GBP") ? "£" : "$", pct: "%", signed_pct: "±%", number: "#", date: "date",
+    arrow: "▲▼", upper: "AA", title: "Aa" } as Record<string, string>)[n] ?? "";
+}
+
 function html(text: string, labels: Record<string, string>) {
   let out = "", k = 0;
   for (const m of text.matchAll(TOKEN)) {
     out += esc(text.slice(k, m.index));
     const path = m[1].trim();
     const kind = path.startsWith(".") ? "col" : path.startsWith("slide.") || path.startsWith("@") ? "sys" : "val";
-    const label = kind === "val" ? labels[m[0]] ?? path : kind === "col" ? `column ${path.slice(1)}` : path.replace("slide.", "slide ");
-    out += `<span class="tok tok-${kind}" contenteditable="false" data-tok="${esc(m[0])}" data-start="${m.index}" data-end="${m.index! + m[0].length}" title="${esc(m[0])}">${esc(label)}</span>`;
+    const label = kind === "val" ? labels[m[0]] ?? path : kind === "col" ? path.slice(1) : path.replace("slide.", "slide ");
+    const hint = kind === "val" && !(m[0] in labels) ? fmtHint(filtersOf(m[2] ?? "")) : "";
+    out += `<span class="tok tok-${kind}" contenteditable="false" data-tok="${esc(m[0])}" data-start="${m.index}" data-end="${m.index! + m[0].length}" title="${esc(m[0])}">${esc(label)}${hint ? `<i class="tok-fmt">${esc(hint)}</i>` : ""}</span>`;
     k = m.index! + m[0].length;
   }
   return out + esc(text.slice(k));
@@ -88,10 +96,12 @@ function ParaEdit({ p, labels, reset, onDirty, onKeyDown, onChip, style }: {
 type Sel = { key: string; start: number; end: number; rect: DOMRect };
 type Pop = { mode: "new" | "edit"; shape: Json; para: Json; start: number; end: number; rect: DOMRect; raw?: string; path?: string; filters?: string };
 
-export function SlideEditor({ slides, size, file, manifest, payload, bindings, dataWb, picked, setPicked, apply, history, close }: {
-  slides: Json[]; size: [number, number]; file: File | null; manifest: Json; payload: Json; bindings: string; dataWb: File | null;
+export function SlideEditor({ slides, size, file, manifest, payload, bindings, dataWb, picked, setPicked, apply, history, close, slotPanel }: {
+  slides: Json[]; size: [number, number]; file: Blob | null; manifest: Json; payload: Json; bindings: string; dataWb: File | null;
   picked: { slide: number; shape: number | null }; setPicked: (p: { slide: number; shape: number | null } | null) => void;
   apply: Apply; history: History; close: () => void;
+  /** The settings editor for a component, shown beside the slide when one is selected. */
+  slotPanel?: (slotId: string) => React.ReactNode;
 }) {
   const slide = slides.find((s) => s.slide_id === picked.slide) ?? slides[0];
   const idx = slides.indexOf(slide);
@@ -100,7 +110,7 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(900);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [values, setValues] = useState(true);
+  const [values, setValues] = useState(false); // chips show the placeholder's name; values on request
   const [labels, setLabels] = useState<Record<string, string>>({});
   const [sel, setSel] = useState<Sel | null>(null);
   const [pop, setPop] = useState<Pop | null>(null);
@@ -215,6 +225,23 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
     setPop({ mode: "edit", shape, para: p, start: Number(chip.dataset.start), end: Number(chip.dataset.end), rect: chip.getBoundingClientRect(), raw, path, filters: filtersOf(m?.[2] ?? "") });
   }
 
+  const paraEditors = (table: boolean) => (<>
+    {(shape?.paragraphs ?? []).filter((p: Json) => !table || p.text.trim()).map((p: Json) => (
+      <div key={`${p.frame}:${p.para}`} className="para-row">
+        {p.cell && <span className="cellref">r{p.cell[0] + 1}c{p.cell[1] + 1}</span>}
+        <ParaEdit p={p} labels={labels} reset={reset}
+          style={table ? {} : { fontSize: Math.max(11, Math.min(64, (p.size ?? 18) * scale)), fontWeight: p.bold ? 700 : 400 }}
+          onDirty={(t) => setDrafts((d) => ({ ...d, [`${p.frame}:${p.para}`]: t }))}
+          onKeyDown={onKeyDown} onChip={(c) => onChip(p, c)} />
+      </div>
+    ))}
+    {dirty.length > 0 && (
+      <div className="row small edit-actions">
+        <button onClick={() => save()}>Save ⏎</button>
+        <button className="link" onClick={() => { setDrafts({}); setReset((r) => r + 1); }}>Cancel</button>
+      </div>
+    )}
+  </>);
   const shapeBox = (sh: Json) => ({ left: (sh.left / K) * scale, top: (sh.top / K) * scale, width: (sh.width / K) * scale, height: (sh.height / K) * scale });
   const editable = (sh: Json) => (sh.paragraphs ?? []).some((p: Json) => p.text.trim()) || sh.kind === "chart" || sh.kind === "picture" || sh.fixed;
 
@@ -230,8 +257,8 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
       </div>
       <div className="row small editor-bar">
         <div className="segmented" role="group" aria-label="Placeholders show">
-          <button className={values ? "on" : ""} onClick={() => setValues(true)}>Show values</button>
-          <button className={!values ? "on" : ""} onClick={() => setValues(false)}>Show placeholder names</button>
+          <button className={!values ? "on" : ""} onClick={() => setValues(false)}>Placeholder names</button>
+          <button className={values ? "on" : ""} onClick={() => setValues(true)}>Sample values</button>
         </div>
         <button className="secondary" onClick={() => setFind(!find)}>{find ? "Hide" : "Find"} values to turn into placeholders</button>
         <span className="row">
@@ -247,6 +274,7 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
       <p className="muted small">Click any text to edit it in place. <b>Select words</b> to turn them into a placeholder (or press <kbd>Ctrl</kbd>+<kbd>K</kbd>, or type <kbd>{"{{"}</kbd>). Click a <span className="tok tok-val">chip</span> to change a placeholder. <kbd>Enter</kbd> saves, <kbd>Esc</kbd> cancels.</p>
       {hint && <div className="banner info small" onClick={() => setHint(null)}>{hint}</div>}
 
+      <div className="editor-layout">
       <div className="edit-canvas" ref={box} style={{ aspectRatio: `${size[0]} / ${size[1]}` }}
         onClick={() => { if (!dirty.length) setPicked({ slide: slide.slide_id, shape: null }); }}>
         {images?.[slide.index] ? <img src={images[slide.index]} alt={`Slide ${idx + 1}`} draggable={false} />
@@ -263,31 +291,37 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
             </div>
           );
         })}
-        {shape && (shape.paragraphs ?? []).some((p: Json) => p.text.trim() || shape.kind === "text") && (() => {
+        {shape && shape.kind === "text" && (() => {
           const b = shapeBox(shape);
-          const table = shape.kind === "table";
-          const w = Math.min(width - 8, Math.max(b.width, table ? 380 : 240));
+          const w = Math.min(width - 8, Math.max(b.width, 240));
           return (
-            <div className={`edit-box ${table ? "table" : ""}`} onClick={(e) => e.stopPropagation()}
-              style={{ left: Math.max(0, Math.min(b.left, width - w - 4)), top: b.top, width: w, minHeight: table ? undefined : b.height }}>
-              {(shape.paragraphs ?? []).filter((p: Json) => !table || p.text.trim()).map((p: Json) => (
-                <div key={`${p.frame}:${p.para}`} className="para-row">
-                  {p.cell && <span className="cellref">r{p.cell[0] + 1}c{p.cell[1] + 1}</span>}
-                  <ParaEdit p={p} labels={labels} reset={reset}
-                    style={table ? {} : { fontSize: Math.max(11, Math.min(64, (p.size ?? 18) * scale)), fontWeight: p.bold ? 700 : 400 }}
-                    onDirty={(t) => setDrafts((d) => ({ ...d, [`${p.frame}:${p.para}`]: t }))}
-                    onKeyDown={onKeyDown} onChip={(c) => onChip(p, c)} />
-                </div>
-              ))}
-              {dirty.length > 0 && (
-                <div className="row small edit-actions">
-                  <button onClick={() => save()}>Save ⏎</button>
-                  <button className="link" onClick={() => { setDrafts({}); setReset((r) => r + 1); }}>Cancel</button>
-                </div>
-              )}
+            <div className="edit-box" onClick={(e) => e.stopPropagation()}
+              style={{ left: Math.max(0, Math.min(b.left, width - w - 4)), top: b.top, width: w, minHeight: b.height }}>
+              {paraEditors(false)}
             </div>
           );
         })()}
+      </div>
+
+      <aside className="editor-side" aria-label="Selected shape">
+        {shape ? (<>
+          <ComponentBar key={`${slide.slide_id}:${shape.shape_id}`} shape={shape} slot={shape.slot_id ? slotById[shape.slot_id] : null} base={base!} apply={apply} payload={payload} />
+          {shape.kind === "table" && (shape.paragraphs ?? []).some((p: Json) => p.text.trim()) && (
+            <div className="side-section">
+              <h3>Text in this table</h3>
+              <p className="muted small">Headers and typed labels can be edited; <span className="tok tok-col">column</span> chips are filled from each row.</p>
+              <div className="side-paras">{paraEditors(true)}</div>
+            </div>
+          )}
+          {shape.kind === "text" && <p className="muted small side-section">Editing the text on the slide. Select words to make a placeholder; click a chip to change one.</p>}
+          {shape.slot_id && slotPanel && <div className="side-section"><h3>Component settings</h3>{slotPanel(shape.slot_id)}</div>}
+        </>) : (
+          <div className="muted small">
+            <p><b>Click text</b> on the slide to edit it where it is, or a <b>component</b> (coloured outline on hover) to see its settings here.</p>
+            <p>Placeholders show as <span className="tok tok-val">‹name›</span> chips; anything else is fixed text.</p>
+          </div>
+        )}
+      </aside>
       </div>
 
       {sel && !pop && shape && (
@@ -302,7 +336,6 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
           submit={async (label, ops, extra) => { const ok = await apply(label, ops, extra); if (ok) setPop(null); return ok; }} />
       )}
 
-      {shape && <ComponentBar shape={shape} slot={shape.slot_id ? slotById[shape.slot_id] : null} base={base!} apply={apply} payload={payload} />}
 
       {find && <FindValues slides={slides} slide={slide} payload={payload} tokens={manifest.tokens ?? []} apply={apply} />}
     </section>

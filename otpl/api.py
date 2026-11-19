@@ -206,6 +206,18 @@ async def template_edit_ep(template: UploadFile | None = File(None), ops: str = 
     return out
 
 
+@app.post("/api/template/display", dependencies=[Depends(require_key)])
+async def template_display_ep(template: UploadFile | None = File(None), template_blob: str = Form("")):
+    """A preview copy of the template where each {{placeholder}} shows as a coloured ‹name›, so it's easy to see
+    what is filled from data and what is fixed text. For display only."""
+    from .template_edit import display_copy
+
+    data = display_copy(await _read(template, "template", blob_ref=template_blob))
+    if HOSTED and len(data) > MAX_INLINE_OUTPUT:
+        raise HTTPException(413, "the template is too big for a preview copy here; the slides show the raw placeholders")
+    return Response(data, media_type=PPTX_MIME)
+
+
 class FormatBody(BaseModel):
     value: Any = None
     formats: list[str] = []
