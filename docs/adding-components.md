@@ -79,4 +79,4 @@ there's a house components deck.
 
 ## Word and Excel
 
-Tracked as a work item on GitHub: "Equivalent template editing and authoring for Word and Excel".
+Tracked as a work item: [talentlam/msofficereport-prototype#9](https://github.com/talentlam/msofficereport-prototype/issues/9).
