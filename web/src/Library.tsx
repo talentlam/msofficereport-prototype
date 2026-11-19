@@ -205,7 +205,7 @@ export function LibraryStep({ health, template, manifest, payload, link, setLink
               <div className="row">
                 <input placeholder="client key, e.g. ACME" value={pin.client} onChange={(e) => setPin({ ...pin, client: e.target.value })} aria-label="Client key" />
                 <select value={pin.target} onChange={(e) => setPin({ ...pin, target: e.target.value })} aria-label="Pin target">
-                  {Object.keys(detail.channels).map((c) => <option key={c} value={c}>follow {c}</option>)}
+                  {[...new Set(["published", ...Object.keys(detail.channels)])].map((c) => <option key={c} value={c}>follow {c}</option>)}
                   {detail.versions.filter((v: Json) => v.status === "published").map((v: Json) => <option key={v.version} value={`v${v.version}`}>pin v{v.version}</option>)}
                 </select>
                 <button className="secondary" disabled={!pin.client.trim()} onClick={() => run("Saving pin", async () => {

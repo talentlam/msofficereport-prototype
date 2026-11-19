@@ -351,11 +351,25 @@ Locally, nothing is needed: the library uses SQLite at `.otpl/library.db` and fi
 
 **UI:** `/` on the deployment, or `uvicorn app:app --reload` locally. The steps are Template → Data → Render → Compare.
 
-**Slide previews:** the Template step shows your uploaded deck, and the Render step shows the output deck.
-- **How it works:** slides are rendered in the browser with [PptxViewJS](https://github.com/gptsci/pptxviewjs) (MIT, canvas, charts via Chart.js). Nothing is sent anywhere, so it works on Vercel.
-- **Template step:** the slot boxes are drawn on top of the rendered slides; click one to edit that slot.
-- **Wireframe:** switch to it for the analyzer's raw view: every shape, including static ones.
+**Slide previews:** the Template step shows your uploaded deck, the Data step a live preview, and the Render step the output deck.
+- **How it works:** slides are rendered in the browser with [PptxViewJS](https://github.com/gptsci/pptxviewjs) (MIT, canvas, charts via Chart.js), at about twice the on-screen size so they stay sharp. Nothing is sent anywhere, so it works on Vercel.
+- **Size:** Small / Medium / Large switches the grid. Click a slide (or **⤢ full size**) for a full-screen view: ← → move between slides, Esc closes, and "component boxes" toggles the overlay.
+- **Template step:** the component boxes sit on top of the rendered slides; click one to edit that slot. **Wireframe** shows the analyzer's raw view of every shape, including static ones.
 - **Accuracy:** the rendering is approximate. Fonts, line breaks and chart styling can differ from PowerPoint. Use it to spot layout problems, not as the final check. Package validity is covered by §13a, and exact rendering by LibreOffice locally or in CI.
+
+**Data step:**
+- **Form** (default) is generated from the contract:
+  - inputs for values, with format hints ("0.124 = 12.4%")
+  - text areas for rich text
+  - grids for tables (row type, columns, style key) and charts (categories × series, series style, highlight)
+  - cards for repeated slides
+- **Spreadsheet round-trip:** grids accept **Paste from Excel** (a tab-separated block with a header row; headers are matched to columns, and a `row_type` column sets group/subtotal/total rows). **Copy as spreadsheet** goes the other way.
+- **Live preview:** re-renders about 0.9 s after the last edit and lists what needs fixing.
+- **Data shape:** the contract as a table. Rename a slot (the loaded data follows; saved through the library, the rename becomes a migration) or toggle required/optional. New fields and columns come from the template: add the `{{placeholder}}` in PowerPoint and upload the deck again.
+- **Re-uploading a deck** in step 1 re-matches it against the current manifest (`/api/analyze` with `base_manifest`), so every setting carries over and renamed slots keep their data.
+- **JSON**, **Excel workbook** and **SQL bindings** tabs are unchanged.
+
+**For business users:** [`GUIDE.md`](GUIDE.md) is a plain-language walkthrough with screenshots.
 
 **CLI:**
 

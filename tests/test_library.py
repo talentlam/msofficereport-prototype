@@ -165,3 +165,24 @@ def test_library_off_without_database(client, monkeypatch):
         monkeypatch.delenv(var, raising=False)
     r = client.get("/api/templates")
     assert r.status_code == 503 and "DATABASE_URL" in r.json()["detail"]
+
+
+def test_renames_in_an_edited_manifest_become_migrations(client, t1, m1, payload):
+    """The UI's data dictionary renames slots in the manifest; saving it must keep old payloads working."""
+    _create(client, t1, m1)
+    client.put(f"/api/templates/{SLUG}/golden/acme", json={"payload": payload})
+    client.post(f"/api/templates/{SLUG}/versions/1/regress")
+    client.post(f"/api/templates/{SLUG}/versions/1/publish")
+    m = m1.model_dump(mode="json")
+    for s in m["slots"]:
+        if s["id"] == "summary":
+            s["id"] = "commentary"
+    v2 = client.post(f"/api/templates/{SLUG}/versions", data={"base_version": "1", "manifest": json.dumps(m)}).json()
+    assert v2["migrations"] == {"summary": "commentary"} and v2["compat"]["level"] == "breaking"
+    for s in m["slots"]:
+        if s["id"] == "commentary":
+            s["id"] = "narrative"
+    v2 = client.put(f"/api/templates/{SLUG}/versions/2/manifest", json={"manifest": m}).json()
+    assert v2["migrations"] == {"summary": "narrative"}
+    r = client.post(f"/api/templates/{SLUG}/render", json={"payload": payload, "version": 2}).json()
+    assert r["report"]["ok"], r["report"]["findings"]

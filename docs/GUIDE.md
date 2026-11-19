@@ -1,0 +1,208 @@
+# Setting up a report: a guide for business users
+
+This guide turns a PowerPoint deck you already produce every month into a **template**. Once that's done, each new month is: paste the new numbers, check the preview, download the deck.
+
+You need PowerPoint and a browser. No coding. The first setup takes about an hour; after that a monthly deck takes minutes.
+
+> Developers and data teams: the technical reference is [`FEATURES.md`](FEATURES.md).
+
+**Contents:** [Words you'll see](#words-youll-see) · [1. Prepare your deck](#1-prepare-your-deck-in-powerpoint) · [2. Upload it and check the components](#2-upload-it-and-check-the-components) · [3. Fill in the data](#3-fill-in-the-data) · [4. Render and download](#4-render-and-download) · [5. Save and publish](#5-save-and-publish-it) · [Every month](#every-month) · [Changing the template later](#changing-the-template-later) · [Troubleshooting](#troubleshooting) · [When to ask for help](#when-to-ask-for-help)
+
+---
+
+## Words you'll see
+
+| In the app | Means |
+| --- | --- |
+| **Template** | Your deck with placeholders where the numbers go. It keeps all your formatting. |
+| **Component** (or *slot*) | A part of a slide that gets filled with data: a table, a chart, a text box or a picture. |
+| **Placeholder** | Text in double braces, like `{{client.name}}`, that gets replaced with a value. |
+| **Data** (or *payload*) | This month's numbers and text. You type or paste them into a form. |
+| **Data shape** | The list of everything the template needs: which values, tables and charts. |
+| **Golden data** | A saved copy of real data, used to test any change to the template before it goes live. |
+| **Publish** | Make a template version the official one. Older versions stay available. |
+
+---
+
+## 1. Prepare your deck (in PowerPoint)
+
+Start from last month's finished deck and save a copy as `template.pptx`. Then make three kinds of changes.
+
+### Values inside text: type a placeholder
+
+Wherever a number or name changes each month, replace it with a placeholder in double braces. Keep the formatting you want (font, colour, bold); the value takes it on.
+
+| Instead of | Type | You'll see |
+| --- | --- | --- |
+| Acme Corp | `{{client.name}}` | Acme Corp |
+| October 2026 | `{{period.end\|date:%B %Y}}` | October 2026 |
+| $524,400 | `{{kpi.revenue\|currency}}` | $524,400 |
+| 12.4% | `{{kpi.growth\|pct:1}}` | 12.4% |
+| +12.4% | `{{kpi.growth\|signed_pct:1}}` | +12.4% |
+| 18,250 | `{{kpi.users\|number}}` | 18,250 |
+
+The part after `|` only controls how the value **looks**. The data itself stays a plain number: you'll type `0.124`, and the slide shows `12.4%`.
+
+Name things the way you'd describe them. `kpi.revenue` and `client.name` are just labels; the dot groups related values together in the form.
+
+### Tables: keep one example row of each kind
+
+1. Keep the **header row**.
+2. Below it, keep **one row for each kind of row** your table has, formatted exactly as it should look. For example:
+   - a navy **group header** row, e.g. "North"
+   - a plain **detail** row
+   - a shaded **subtotal** row
+   - a bold **total** row
+3. In each example row, type a placeholder with a dot where data goes: `{{.product}}`, `{{.units|number}}`, `{{.revenue|currency}}`. Text you type directly, like **Total**, stays as it is.
+4. Delete all the other rows.
+
+The app copies the right example row for every line of data, so long tables keep your formatting. When a table doesn't fit on the slide, it continues on extra slides, repeating the header.
+
+### Charts and pictures: leave them as they are
+
+Style the chart the way you want it (colours, axis, labels). The app replaces only the numbers, and "Edit Data" in PowerPoint keeps working.
+
+### Optional: name your components
+
+If you want a specific name (for example `summary` for a commentary box), use PowerPoint's Selection Pane: **Home → Arrange → Selection Pane**, double-click the shape and rename it `slot:summary`. Tables and charts are found automatically even without names.
+
+> **Tip:** only one table per slide can spill onto extra slides. Put a long table on a slide of its own.
+
+---
+
+## 2. Upload it and check the components
+
+Open the app and click **Upload .pptx**. Or click **Load sample** first to explore a finished example.
+
+![Start page](guide/01-start.png)
+
+The app shows your slides with a coloured box around each component it found: blue for tables, orange for charts, green for text, purple for pictures. Click **⤢ full size** (or the slide itself) to see a slide large; use ← → to move between slides.
+
+![Slides with their components](guide/02-components.png)
+
+![A slide at full size](guide/04-full-size.png)
+
+Click a box to see its settings. The ones worth checking:
+
+![Settings of a table](guide/03-component-settings.png)
+
+- **Slot id:** the component's name in the data. Short and clear, like `sales_table`.
+- **optional:** tick it if the component can be left empty some months.
+- **Row types:** which example row each kind of line uses (group header, detail, subtotal, total). These are found from your formatting; just confirm them.
+- **If rows don't fit:** usually "spill onto continuation slides".
+- **Keep with next row:** a group header never ends up alone at the bottom of a slide.
+- **Min rows on last slide:** avoids a lonely total row on the last slide.
+
+The style map, rules and merge settings further down are optional; see [When to ask for help](#when-to-ask-for-help).
+
+Under **Template settings** you can also make a slide **repeat** for each item in a list (one slide per region), or **include it only if** there's data (e.g. an incidents slide).
+
+---
+
+## 3. Fill in the data
+
+Go to **2 · Data**. The form already holds example values; replace them with yours. The **Live preview** on the right redraws the deck about a second after you stop typing.
+
+![Data form and live preview](guide/05-data-form.png)
+
+- **Values** (names, dates, totals): type them in. Numbers can have thousands separators (`524,400`). Percentages are fractions: `0.124` for 12.4%.
+- **Text boxes:** type normally. `**bold**`, `_italic_` and `[link text](https://…)` work, and lines starting with `- ` become bullets.
+- **Tables and charts:** edit cells directly, or copy a block from Excel and click **Paste from Excel…**. Include the header row. For tables, add a `row_type` column saying which kind each line is (`group0`, `detail`, `subtotal`, `total`).
+
+![Pasting a table from Excel](guide/06-paste-from-excel.png)
+
+- **Copy as spreadsheet** does the reverse: it copies the table to paste into Excel, edit there, and paste back.
+- **Repeated slides** (one per region, for example) appear as a list: **+ Add item** copies the last one so you only change what differs.
+
+If something's missing or wrong, the preview lists **What needs fixing** in plain words, for example "no data for required slot".
+
+### Prefer Excel? Use the workbook
+
+On the **Excel workbook** tab, click **Download Excel payload template**. It has a sheet for single values and a sheet per table and chart. Fill it in (or pass it to a colleague) and upload it back.
+
+![Excel workbook option](guide/08-excel-workbook.png)
+
+### Changing the shape of the data
+
+The **Data shape** tab lists everything the template expects.
+
+![Data shape](guide/07-data-shape.png)
+
+- **Rename** a component, e.g. `table_note` → `footnote`. Your current data moves with it, and once you save the template, data prepared under the old name still works.
+- **Untick "required"** for things that may be empty some months.
+- **Adding** a new value, table column or chart happens in PowerPoint: add the placeholder (or column) to the deck and upload it again. Every setting you made is carried over to the new file automatically.
+
+---
+
+## 4. Render and download
+
+Go to **3 · Render** and click **Render deck**, then **Download .pptx**.
+
+![Render results](guide/09-render.png)
+
+The report tells you:
+- how many slides came out
+- how long tables were split ("31 rows over 3 slides")
+- anything to look at, such as text shrunk to fit or a value that couldn't be formatted
+
+The file is also checked against PowerPoint's file format, so it opens without a "repair" message.
+
+---
+
+## 5. Save and publish it
+
+Go to **5 · Library** and click **Save as new template**. Then:
+
+1. **Add the current payload** saves this month's data as *golden data*. It becomes the test case for every future change.
+2. **Run regression** renders the template with the golden data and checks it works.
+3. **Publish v1** makes it the official version.
+
+![Library: run the check, then publish](guide/10-library-before-publish.png)
+
+The check gives one of three results:
+- **pass:** nothing changed for existing data. Publish.
+- **review:** something visible changed, such as a renamed component or a table that moved. Look at what's listed, tick **I reviewed the changes**, then publish.
+- **fail:** existing data wouldn't work any more, for example a required component was removed. Fix the draft first.
+
+---
+
+## Every month
+
+1. **5 · Library** → **Open in editor** on the published version.
+2. **2 · Data**: paste the new numbers, or upload the filled-in workbook. Watch the preview.
+3. **3 · Render** → **Download .pptx**.
+
+If your data team has connected the template to a database, step 2 is done for you (the **SQL bindings** tab).
+
+---
+
+## Changing the template later
+
+1. Edit the deck in PowerPoint (colours, layout, a new chart), or change settings in the app.
+2. Upload the new deck (step 1) or make your changes, then in **5 · Library** click **Save edits as a new draft**.
+3. **Run regression.** It tests the change against all golden data and shows exactly what's different.
+4. **Publish.** If anything goes wrong, **Make published** on the previous version switches back instantly.
+
+Clients can also stay on an older version while you try a new one: use **Client pins**.
+
+---
+
+## Troubleshooting
+
+| What you see | What to do |
+| --- | --- |
+| `{{something}}` still visible on a slide | The data has no value for it: fill it in on the Data step, or untick "required" under **Data shape** if it may be empty. |
+| A table looks squashed, or a total sits alone on a slide | In the table's settings, raise **Min rows on last slide**, or set **Continuation slides: table top** to give continuation slides more room. |
+| A component isn't found | Name the shape `slot:<name>` in PowerPoint's Selection Pane and upload again. |
+| Numbers show as text (e.g. "12%") | Type the plain number (`0.12`); the template adds the % sign. |
+| The preview looks slightly different from PowerPoint | The preview is drawn in your browser and is approximate. The downloaded file is what counts. |
+
+---
+
+## When to ask for help
+
+Ask your data or IT team for:
+- **Connecting to a database** (SQL bindings), so the data fills in automatically.
+- **Colour rules:** highlight the best region, red for negative numbers, heat-map colours. These are a few lines of settings, explained in [`FEATURES.md`](FEATURES.md) §5.
+- **Merging repeated cells** in tables (§6).
+- **Automating** monthly decks for many clients at once.

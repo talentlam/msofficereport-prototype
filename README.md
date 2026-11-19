@@ -2,7 +2,7 @@
 
 Reuse an Office file as a data-driven template. Upload a PowerPoint deck, confirm the **slots** the engine finds (tables, charts, rich text, images, `{{tokens}}`), get a **data contract** (JSON Schema), and render a fresh deck for a new month or a different client from JSON, an Excel workbook or SQL. Tables that overflow spill onto continuation slides. Template tweaks are **regression-tested** against the same data before they're published.
 
-PowerPoint first; the contract and payload are format-agnostic so Word and Excel renderers can plug in later. The full design is in [`docs/PLAN.md`](docs/PLAN.md); a how-to for every feature is in [`docs/FEATURES.md`](docs/FEATURES.md).
+PowerPoint first; the contract and payload are format-agnostic so Word and Excel renderers can plug in later. The full design is in [`docs/PLAN.md`](docs/PLAN.md); a how-to for every feature is in [`docs/FEATURES.md`](docs/FEATURES.md); a plain-language setup walkthrough for business users, with screenshots, is in [`docs/GUIDE.md`](docs/GUIDE.md).
 
 ## Try it
 
