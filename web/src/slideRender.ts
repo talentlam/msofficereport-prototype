@@ -54,6 +54,21 @@ export async function renderSlides(file: Blob, size: [number, number], width = 9
   }
 }
 
+// Several views show the same file (slide grid, slide editor): render each file once per width.
+const cache = new WeakMap<Blob, Map<string, Promise<string[]>>>();
+export function renderSlidesCached(file: Blob, size: [number, number], width = 960): Promise<string[]> {
+  let m = cache.get(file);
+  if (!m) { m = new Map(); cache.set(file, m); }
+  const key = `${width}:${size[0]}x${size[1]}`;
+  let p = m.get(key);
+  if (!p) {
+    p = renderSlides(file, size, width);
+    p.catch(() => m!.delete(key));
+    m.set(key, p);
+  }
+  return p;
+}
+
 export type SlideImages = { images: string[] | null; status: "idle" | "rendering" | "ready" | "failed"; error?: string };
 
 /** Render `file` whenever it changes; null file = nothing to render. */
@@ -63,7 +78,7 @@ export function useSlideImages(file: Blob | null | undefined, size: [number, num
     if (!file || !size) { setState({ images: null, status: "idle" }); return; }
     let cancelled = false;
     setState({ images: null, status: "rendering" });
-    renderSlides(file, size, width)
+    renderSlidesCached(file, size, width)
       .then((images) => { if (!cancelled) setState({ images, status: "ready" }); })
       .catch((e) => { if (!cancelled) setState({ images: null, status: "failed", error: String((e as Error)?.message ?? e) }); });
     return () => { cancelled = true; };

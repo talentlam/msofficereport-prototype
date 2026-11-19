@@ -33,9 +33,10 @@ A slot is a shape the engine fills with data.
 - **Tag in PowerPoint (recommended).** In the Selection Pane (Home → Arrange → Selection Pane), name a shape `slot:sales_table`. The id becomes `sales_table`.
 - **Let the analyzer find them.** Tables and charts are detected automatically; you confirm or rename them in step 2.
 - Mark a slot `optional: true` if the data may leave it out.
-- **Correct it in the app.** On the Template step, click any shape to edit its wording in place, turn selected text into
-  a `{{placeholder}}` (the data is seeded with the original text), hard-code a placeholder, make a component fixed, or
-  make a fixed text box/picture a component. Fixed choices are kept in `manifest.static_shapes` across re-uploads.
+- **Correct it in the app.** On the Template step, **✎ Edit text on the slides** opens an on-slide editor: edit wording in
+  place, select words → **Make placeholder** (Ctrl+K or `{{`; name, format and starting value suggested, live examples,
+  replace-all, optional SQL source), click a placeholder chip to rename / reformat / hard-code / remove it, find values
+  still typed into slides, undo/redo, make a component fixed or a fixed box a component. Fixed choices are kept in `manifest.static_shapes` across re-uploads.
   How the analyzer decides, the API ops, and the proposal for adding tables/charts: [`adding-components.md`](adding-components.md).
 
 ## 2. Tokens and formatters

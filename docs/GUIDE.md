@@ -104,11 +104,15 @@ The style map, rules and merge settings further down are optional; see [When to 
 
 ### Fixing what the app guessed, without going back to PowerPoint
 
-Anything without a coloured box is **fixed**: it's the same in every deck. Click it (it highlights when you hover) to open an editor:
+Click **✎ Edit text on the slides** (or any text on a slide). The slide opens large; click a text box and edit it where it is.
 
-- **Change the wording:** edit the line and click **Save**. The formatting stays.
-- **Make part of it change each month:** select the words (e.g. "Acme Corp"), name the placeholder (`client.name`), choose how it's shown, and click **Make placeholder**. The data form gets "Acme Corp" as its starting value.
-- **Make a placeholder fixed again:** click **hard-code it** next to it and type the text.
+- **Change the wording:** type, then press **Enter**. The formatting stays.
+- **Make part of it change each month:** select the words (e.g. "Acme Corp"). A small **Make placeholder** button appears (or press **Ctrl+K**, or type `{{`). The app suggests a name and how it's shown, with a live example; press **Enter** to accept. The data form gets "Acme Corp" as its starting value, and **Show … in the data form** takes you there.
+- **The same text in other places** (a client name on every slide) is listed and replaced in one go.
+- **Values from the database:** in the same box, choose **a SQL query**, type it and click **Test**. The query is saved in the SQL bindings for that value.
+- **Placeholders show as blue chips** with this month's value. Click one to rename it, change how it's shown, hard-code it back to fixed text, or remove it.
+- **Find values to turn into placeholders** lists the amounts, percentages and dates still typed into the slide (or the whole deck), with names ready; tick the ones you want.
+- **Made a mistake?** **Undo** (Ctrl+Z) steps back through every change.
 - **A table or chart that never changes** (a fee schedule, say): click it and **Make fixed (hard-code)**. It stays fixed when you upload a new version of the deck.
 - **A whole text box that should come from the data** (a commentary paragraph): click it, give it an id, **Make it a component**.
 

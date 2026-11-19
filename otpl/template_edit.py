@@ -3,6 +3,8 @@
     {"op": "replace_range", "slide_id": 256, "shape_id": 4, "frame": 0, "para": 0, "start": 6, "end": 15, "text": "{{client.name}}"}
     {"op": "replace_text",  "slide_id": 256, "shape_id": 4, "find": "Acme Corp", "replace": "{{client.name}}"}
     {"op": "set_name",      "slide_id": 256, "shape_id": 4, "name": "slot:summary"}
+    {"op": "replace_all",   "find": "Acme Corp", "replace": "{{client.name}}", "shapes": [[256, 6], [257, 4]]}  # whole deck if no shapes
+    {"op": "retoken",       "path": "client.name", "to": "client.legal_name"}   # every {{client.name|...}}, filters kept
 
 `frame` is the shape's text frame: 0 for a text box, row-major cell index for a table (as `analyze()` lists
 them in each shape's `paragraphs`). Offsets count the characters of the paragraph's runs. A replacement takes
@@ -41,14 +43,25 @@ def text_frames(sh) -> list:
     return []
 
 
-def paragraphs(sh, limit: int = 400) -> list[dict]:
-    """Editable paragraphs of a shape: [{frame, para, text, cell}]; text is the join of its runs."""
+def paragraphs(sh, limit: int = 400, fonts=None) -> list[dict]:
+    """Editable paragraphs of a shape: [{frame, para, text, cell, size, bold}]; text is the join of its runs.
+
+    `size` (pt) and `bold` come from the paragraph's first run when a FontResolver is given, so an editor can draw
+    the text roughly as it looks on the slide.
+    """
     out = []
     ncols = len(sh.table.columns) if getattr(sh, "has_table", False) and sh.has_table else 0
     for fi, tf in enumerate(text_frames(sh)):
         for pi, p in enumerate(tf.paragraphs):
-            out.append({"frame": fi, "para": pi, "text": "".join(r.text for r in p.runs),
-                        "cell": [fi // ncols, fi % ncols] if ncols else None})
+            item = {"frame": fi, "para": pi, "text": "".join(r.text for r in p.runs),
+                    "cell": [fi // ncols, fi % ncols] if ncols else None}
+            if fonts is not None:
+                try:
+                    f = fonts.resolve(p.runs[0]._r if p.runs else None, p._p, tf._txBody)
+                    item.update(size=f.size, bold=f.bold)
+                except Exception:  # noqa: BLE001 - styling hints only
+                    pass
+            out.append(item)
             if len(out) >= limit:
                 return out
     return out
@@ -91,8 +104,59 @@ def _paragraph(sh, frame: int, para: int):
     return ps[para]
 
 
+def _replace_in_shape(sh, find: str, repl: str) -> int:
+    hits = 0
+    for tf in text_frames(sh):
+        for p in tf.paragraphs:
+            k = 0
+            while True:
+                full = "".join(r.text for r in p.runs)
+                i = full.find(find, k)
+                if i < 0:
+                    break
+                splice_paragraph(p, i, i + len(find), repl)
+                hits += 1
+                k = i + len(repl)
+    return hits
+
+
+def _all_shapes(prs, only: list | None):
+    keep = {(int(a), int(b)) for a, b in only} if only else None
+    for slide in prs.slides:
+        for sh in iter_shapes(slide.shapes):
+            if keep is None or (slide.slide_id, sh.shape_id) in keep:
+                yield sh
+
+
 def apply_edit(prs, op: dict[str, Any]) -> None:
     kind = op.get("op")
+    if kind == "replace_all":
+        find = str(op.get("find") or "")
+        if not find:
+            raise ValueError("'find' is required")
+        if not sum(_replace_in_shape(sh, find, str(op.get("replace", ""))) for sh in _all_shapes(prs, op.get("shapes"))):
+            raise ValueError(f"'{find}' not found")
+        return
+    if kind == "retoken":
+        import re
+
+        from .text import TOKEN_RE
+
+        old, new = str(op.get("path") or ""), str(op.get("to") or "")
+        if not re.fullmatch(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*", new):
+            raise ValueError(f"'{new}' is not a valid placeholder name (letters, digits, _ and dots)")
+        hits = 0
+        for sh in _all_shapes(prs, op.get("shapes")):
+            for tf in text_frames(sh):
+                for p in tf.paragraphs:
+                    full = "".join(r.text for r in p.runs)
+                    for m in reversed(list(TOKEN_RE.finditer(full))):  # right to left keeps earlier offsets valid
+                        if m.group(1) == old:
+                            splice_paragraph(p, m.start(), m.end(), "{{" + new + (m.group(2) or "") + "}}")
+                            hits += 1
+        if not hits:
+            raise ValueError(f"no {{{{{old}}}}} placeholder in the template")
+        return
     sh = _shape(prs, op["slide_id"], op["shape_id"])
     if kind == "replace_range":
         p = _paragraph(sh, int(op.get("frame", 0)), int(op.get("para", 0)))
@@ -101,19 +165,7 @@ def apply_edit(prs, op: dict[str, Any]) -> None:
         find, repl = str(op.get("find") or ""), str(op.get("replace", ""))
         if not find:
             raise ValueError("'find' is required")
-        hits = 0
-        for tf in text_frames(sh):
-            for p in tf.paragraphs:
-                k = 0
-                while True:
-                    full = "".join(r.text for r in p.runs)
-                    i = full.find(find, k)
-                    if i < 0:
-                        break
-                    splice_paragraph(p, i, i + len(find), repl)
-                    hits += 1
-                    k = i + len(repl)
-        if not hits:
+        if not _replace_in_shape(sh, find, repl):
             raise ValueError(f"'{find}' not found in shape '{sh.name}'")
     elif kind == "set_name":
         name = str(op.get("name") or "").strip()

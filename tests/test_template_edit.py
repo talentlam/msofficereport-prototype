@@ -94,3 +94,51 @@ def test_api_template_edit():
     bad = c.post("/api/template/edit", files={"template": ("t.pptx", T)},
                  data={"ops": '[{"op":"replace_text","slide_id":256,"shape_id":4,"find":"nope","replace":"x"}]'})
     assert bad.status_code == 400 and "not found" in bad.text
+
+
+def test_replace_all_and_retoken_across_the_deck():
+    data = edit_template(T, [{"op": "replace_all", "find": "Quarterly investment report", "replace": "{{report.title}}"}])
+    a = analyze(data)
+    assert "report.title" in a["manifest"]["tokens"]
+    footers = [p["text"] for s in a["slides"] for sh in s["shapes"] if sh["name"] == "footer" for p in sh["paragraphs"]]
+    assert footers and all("{{report.title}}" in f for f in footers)
+    renamed = edit_template(data, [{"op": "retoken", "path": "period.end", "to": "period.close"}])
+    toks = analyze(renamed)["manifest"]
+    assert "period.end" not in toks["tokens"] and "period.close" in toks["tokens"]
+    cover = _shape(renamed, COVER, 7).text_frame.text
+    assert cover == "Period ending {{period.close|date:%B %d, %Y}}"  # filters kept
+
+
+def test_paragraphs_carry_font_hints():
+    a = analyze(T)
+    kicker = next(sh for sh in a["slides"][0]["shapes"] if sh["name"] == "cover_kicker")
+    assert kicker["paragraphs"][0]["size"] > 0 and "bold" in kicker["paragraphs"][0]
+
+
+def test_format_endpoint():
+    c = TestClient(app)
+    r = c.post("/api/format", json={"value": 524400, "formats": ["currency", "number", "pct:1", "date:%B %Y", ""]}).json()["results"]
+    assert r["currency"] == "$524,400" and r["number"] == "524,400" and r[""] == "524400" and r["date:%B %Y"] is None
+
+
+def test_bindings_field_set_rename_remove():
+    from otpl.sample import SAMPLE_BINDINGS
+
+    c = TestClient(app)
+    covered = c.post("/api/bindings/field", json={"bindings": SAMPLE_BINDINGS, "path": "client.name"}).json()["binding"]
+    assert covered["field"] == "client" and not covered["exact"] and "SELECT client" in covered["query"]
+    q = "SELECT 'Annual' AS kind"
+    r = c.post("/api/bindings/field", json={"bindings": SAMPLE_BINDINGS, "path": "report.kind", "set": {"query": q}}).json()
+    assert r["binding"] == {"field": "report.kind", "exact": True, "query": q, "shape": "value"}
+    assert r["bindings"].startswith(SAMPLE_BINDINGS.rstrip("\n"))  # appended: comments kept
+    from otpl.data import resolve_bindings
+    from otpl.sample import sample_data_workbook
+
+    payload, _ = resolve_bindings(r["bindings"], sample_data_workbook())
+    assert payload["report"]["kind"] == "Annual" and payload["client"]["name"]
+    ren = c.post("/api/bindings/field", json={"bindings": r["bindings"], "path": "report.kind", "rename_to": "report.type"}).json()
+    assert ren["binding"]["field"] == "report.type"
+    gone = c.post("/api/bindings/field", json={"bindings": ren["bindings"], "path": "report.type", "remove": True}).json()
+    assert gone["binding"] is None and "report.type" not in gone["bindings"]
+    bad = c.post("/api/bindings/field", json={"bindings": "", "path": "x", "set": {"query": " "}})
+    assert bad.status_code == 400

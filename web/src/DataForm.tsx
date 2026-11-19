@@ -1,7 +1,7 @@
 // A form for the payload, generated from the template's data contract: text boxes for values,
 // grids for tables and charts (paste straight from Excel), cards for repeated slides. Plus a data
 // dictionary to adjust the shape (rename fields, make them optional) without touching JSON.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Json } from "./api";
 import { Badge } from "./components";
 
@@ -46,8 +46,10 @@ const FORMAT_HINT: Record<string, string> = {
 };
 
 // ------------------------------------------------------------------ the form
-export function DataForm({ manifest, setManifest, summary, payload, setPayload }: {
+export function DataForm({ manifest, setManifest, summary, payload, setPayload, highlight }: {
   manifest: Json; setManifest: (m: Json) => void; summary: Summary | null; payload: Json; setPayload: (p: Json) => void;
+  /** A field to scroll to and flash, e.g. a placeholder just added on the Template step. */
+  highlight?: string | null;
 }) {
   const [tab, setTab] = useState<"values" | "shape">("values");
   if (!summary) return <p className="muted">Loading the data contract…</p>;
@@ -81,7 +83,7 @@ export function DataForm({ manifest, setManifest, summary, payload, setPayload }
         {Object.entries(scalars).map(([group, paths]) => (
           <fieldset key={group} className="group"><legend>{group}</legend>
             <div className="form-grid">{paths.map((path) => (
-              <ScalarField key={path} label={path.split(".").slice(1).join(".") || path} path={path} info={summary[path]}
+              <ScalarField key={path} hl={path === highlight} label={path.split(".").slice(1).join(".") || path} path={path} info={summary[path]}
                 fmt={manifest.token_formats?.[path]} value={getPath(p, path)} onChange={(v) => setPayload(setPath(p, path, v))} />
             ))}</div>
           </fieldset>
@@ -97,10 +99,12 @@ export function DataForm({ manifest, setManifest, summary, payload, setPayload }
   );
 }
 
-function ScalarField({ label, path, info, fmt, value, onChange }: { label: string; path: string; info?: Json; fmt?: string; value: Json; onChange: (v: Json) => void }) {
+function ScalarField({ label, path, info, fmt, value, onChange, hl }: { label: string; path: string; info?: Json; fmt?: string; value: Json; onChange: (v: Json) => void; hl?: boolean }) {
   const kind = (fmt ?? "").split(":")[0];
+  const ref = useRef<HTMLLabelElement>(null);
+  useEffect(() => { if (hl) ref.current?.scrollIntoView({ behavior: "smooth", block: "center" }); }, [hl]);
   return (
-    <label title={path}>{label}{info && !info.required && <span className="muted"> (optional)</span>}
+    <label title={path} ref={ref} className={hl ? "flash" : undefined}>{label}{info && !info.required && <span className="muted"> (optional)</span>}
       <input value={show(value)} placeholder={FORMAT_HINT[kind] ?? ""} onChange={(e) => onChange(parseValue(e.target.value))} />
     </label>
   );
