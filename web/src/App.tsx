@@ -575,11 +575,12 @@ function SlotEditor({ slot, update, ctx }: { slot: Json; update: (p: Json) => vo
           <span className="muted small">Style map: semantic key → formatting; colours #RRGGBB or theme names like accent2</span>
           <JsonEditor label="Style map" value={slot.style_map} onChange={(v) => update({ style_map: v })} rows={6} />
         </> : <StyleMapEditor value={slot.style_map ?? {}} onChange={(v) => update({ style_map: v })} used={(slot.rules ?? []).map((r: Json) => r.style).filter(Boolean)} />}
-        <span className="label">Conditional formatting <span className="muted small">(re-checked against the data on every render)</span></span>
+        <span className="label">Conditional formatting <span className="muted small">(re-checked against the data on every render: when a condition is true, a <b>style</b> from the list above is applied)</span></span>
         {dev ? <>
           <span className="muted small">Rules: <code>{`{"when": "revenue < 0", "cell": "revenue", "style": "negative"}`}</code>, aggregates (<code>revenue &gt;= @avg</code>), ranks (<code>{`"top": 1, "by": "revenue", "scope": "group", "group_by": "region"`}</code>) and colour scales (<code>{`"cell": "margin", "scale": {"stops": [[0, "#F8696B"], [0.4, "#63BE7B"]]}`}</code>)</span>
           <JsonEditor label="Rules" value={slot.rules} onChange={(v) => update({ rules: v })} rows={5} />
-        </> : <RulesEditor rules={slot.rules ?? []} columns={slot.columns} styles={[...new Set([...Object.keys(slot.style_map ?? {}), ...Object.keys(ctx?.manifest?.style_map ?? {})])]} onChange={(v) => update({ rules: v })} />}
+        </> : <RulesEditor rules={slot.rules ?? []} columns={slot.columns} styles={[...new Set([...Object.keys(slot.style_map ?? {}), ...Object.keys(ctx?.manifest?.style_map ?? {})])]}
+          specs={{ ...(ctx?.manifest?.style_map ?? {}), ...(slot.style_map ?? {}) }} onChange={(v) => update({ rules: v })} />}
         <div className="form-row">
           <label>Merge repeated values in columns (in order, e.g. region, product)<input value={csv(slot.merge?.columns)} onChange={(e) => {
             const cols = parseCsv(e.target.value);

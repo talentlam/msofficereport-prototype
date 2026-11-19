@@ -247,3 +247,5 @@ label.flash input { animation: flash 2.4s ease-out 2; }
 .view-busy { color: #2563eb; }
 .view-note { margin: 0 0 6px; min-height: 1.2em; }
 .placeholders-toggle button { font-weight: 600; }
+.rule-style { display: inline-flex; align-items: center; gap: 6px; padding: 2px 6px; border: 1px dashed #cbd5e1; border-radius: 6px; background: #f8fafc; }
+.rule-style .style-preview { font-size: 12px; padding: 1px 6px; }
