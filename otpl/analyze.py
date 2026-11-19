@@ -15,6 +15,7 @@ from .fonts import FontResolver
 from .models import (ChartSlot, ImageSlot, Locator, Manifest, RowTypeSpec, SlideSpec, TableSlot, TextSlot, TocSlot)
 from .ooxml import iter_shapes
 from .render import XY_TYPES
+from .template_edit import paragraphs
 
 _DATAISH = re.compile(r"(\d[\d,.]*\s*%?|\$\s?\d|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\bq[1-4]\b|\b20\d\d\b)", re.I)
 
@@ -150,6 +151,13 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
         used_ids.add(sid)
         return sid
 
+    # shapes marked fixed in the previous version, by slide position (slide ids can change between files)
+    static: set[tuple[int, int]] = set()
+    if base is not None:
+        base_pos = {sp.slide_id: k for k, sp in enumerate(base.slides)}
+        static = {(base_pos[loc.slide_id], loc.shape_id) for loc in base.static_shapes if loc.slide_id in base_pos}
+    static_out: list[Locator] = []
+
     for idx, slide in enumerate(prs.slides):
         sinfo = {"slide_id": slide.slide_id, "index": idx, "layout": slide.slide_layout.name, "shapes": []}
         for sh in iter_shapes(slide.shapes):
@@ -170,7 +178,8 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
             info = {"shape_id": sh.shape_id, "name": sh.name, "kind": kind, "left": sh.left or 0, "top": sh.top or 0,
                     "width": sh.width or 0, "height": sh.height or 0, "text": text_preview, "slot_id": None,
                     "title": _title_like(sh) if kind == "text" else False,
-                    "rows": len(sh.table._tbl.tr_lst) if kind == "table" else None}
+                    "rows": len(sh.table._tbl.tr_lst) if kind == "table" else None,
+                    "paragraphs": paragraphs(sh) if kind in ("text", "table") else [], "fixed": False}
             # inline tokens
             frames = []
             if kind == "text":
@@ -199,7 +208,10 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
                             pos += len(r.text)
             loc = Locator(slide_id=slide.slide_id, shape_id=sh.shape_id, shape_name=sh.name)
             sid = None
-            if kind == "table" and explicit and slugify(base_name) in ("toc", "table_of_contents", "contents"):
+            if (idx, sh.shape_id) in static and kind in ("table", "chart", "picture", "text"):
+                info["fixed"] = True
+                static_out.append(loc)
+            elif kind == "table" and explicit and slugify(base_name) in ("toc", "table_of_contents", "contents"):
                 sid = unique(slugify(base_name))
                 proto = 1 if len(sh.table._tbl.tr_lst) > 1 else 0
                 cells = [_cell_text(tc) for tc in sh.table._tbl.tr_lst[proto].findall(qn("a:tc"))]
@@ -262,7 +274,8 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
 
     manifest = Manifest(template=template_name, tokens=sorted(tokens), optional_tokens=sorted(p for p, d in tokens.items() if d),
                         token_formats=token_formats,
-                        slides=[SlideSpec(slide_id=s["slide_id"]) for s in slides_out], slots=slots)
+                        slides=[SlideSpec(slide_id=s["slide_id"]) for s in slides_out], slots=slots,
+                        static_shapes=static_out)
     mapping = None
     if base is not None:
         table_rows = {}
@@ -331,7 +344,8 @@ def carry_over(base: Manifest, cand: Manifest, cand_slides: list[dict], table_ro
     base_slides_by_pos = {k: sp for k, sp in enumerate(base.slides)}
     for s in cand_slides:
         prev = base_slides_by_pos.get(s["index"])
-        slides.append(SlideSpec(slide_id=s["slide_id"], include_if=prev.include_if if prev else None, repeat=prev.repeat if prev else None))
+        slides.append(SlideSpec(slide_id=s["slide_id"], include_if=prev.include_if if prev else None, repeat=prev.repeat if prev else None,
+                                section=prev.section if prev else None))
     merged_manifest = cand.model_copy(update={
         "slots": out_slots, "slides": slides, "version": base.version + 1, "template": base.template,
         "locale": base.locale, "style_map": base.style_map,

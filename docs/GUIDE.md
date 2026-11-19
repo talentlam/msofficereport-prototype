@@ -102,6 +102,18 @@ Click a box to see its settings. The ones worth checking:
 
 The style map, rules and merge settings further down are optional; see [When to ask for help](#when-to-ask-for-help).
 
+### Fixing what the app guessed, without going back to PowerPoint
+
+Anything without a coloured box is **fixed**: it's the same in every deck. Click it (it highlights when you hover) to open an editor:
+
+- **Change the wording:** edit the line and click **Save**. The formatting stays.
+- **Make part of it change each month:** select the words (e.g. "Acme Corp"), name the placeholder (`client.name`), choose how it's shown, and click **Make placeholder**. The data form gets "Acme Corp" as its starting value.
+- **Make a placeholder fixed again:** click **hard-code it** next to it and type the text.
+- **A table or chart that never changes** (a fee schedule, say): click it and **Make fixed (hard-code)**. It stays fixed when you upload a new version of the deck.
+- **A whole text box that should come from the data** (a commentary paragraph): click it, give it an id, **Make it a component**.
+
+To add a new table or chart, add it in PowerPoint and upload the deck again; your settings are kept.
+
 Under **Template settings** you can also:
 - give a slide a **Section** name, so it's listed in the contents page (see below)
 - make a slide **repeat** for each item in a list (one slide per fund, say)

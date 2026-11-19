@@ -1,0 +1,182 @@
+"""Small edits to the template file itself, made from the app instead of PowerPoint.
+
+    {"op": "replace_range", "slide_id": 256, "shape_id": 4, "frame": 0, "para": 0, "start": 6, "end": 15, "text": "{{client.name}}"}
+    {"op": "replace_text",  "slide_id": 256, "shape_id": 4, "find": "Acme Corp", "replace": "{{client.name}}"}
+    {"op": "set_name",      "slide_id": 256, "shape_id": 4, "name": "slot:summary"}
+
+`frame` is the shape's text frame: 0 for a text box, row-major cell index for a table (as `analyze()` lists
+them in each shape's `paragraphs`). Offsets count the characters of the paragraph's runs. A replacement takes
+the formatting of the run where it starts, and runs outside the range are untouched, so editing a label or
+turning a word into a placeholder keeps the rest of the paragraph's formatting.
+
+Authoring only: this is never called from render().
+"""
+from __future__ import annotations
+
+import io
+from typing import Any
+
+from pptx import Presentation
+from pptx.oxml.ns import qn
+
+from .ooxml import iter_shapes
+
+
+def _shape(prs, slide_id: int, shape_id: int):
+    slide = prs.slides.get(int(slide_id))
+    if slide is None:
+        raise ValueError(f"no slide with id {slide_id}")
+    for sh in iter_shapes(slide.shapes):
+        if sh.shape_id == int(shape_id):
+            return sh
+    raise ValueError(f"no shape {shape_id} on slide {slide_id}")
+
+
+def text_frames(sh) -> list:
+    """The shape's text frames in the order `analyze()` numbers them."""
+    if getattr(sh, "has_table", False) and sh.has_table:
+        return [c.text_frame for row in sh.table.rows for c in row.cells]
+    if getattr(sh, "has_text_frame", False) and sh.has_text_frame:
+        return [sh.text_frame]
+    return []
+
+
+def paragraphs(sh, limit: int = 400) -> list[dict]:
+    """Editable paragraphs of a shape: [{frame, para, text, cell}]; text is the join of its runs."""
+    out = []
+    ncols = len(sh.table.columns) if getattr(sh, "has_table", False) and sh.has_table else 0
+    for fi, tf in enumerate(text_frames(sh)):
+        for pi, p in enumerate(tf.paragraphs):
+            out.append({"frame": fi, "para": pi, "text": "".join(r.text for r in p.runs),
+                        "cell": [fi // ncols, fi % ncols] if ncols else None})
+            if len(out) >= limit:
+                return out
+    return out
+
+
+def splice_paragraph(p, start: int, end: int, text: str) -> None:
+    """Replace characters [start, end) of the paragraph's run text with `text`, keeping run formatting."""
+    runs = list(p.runs)
+    full = "".join(r.text for r in runs)
+    if not (0 <= start <= end <= len(full)):
+        raise ValueError(f"range {start}-{end} is outside the paragraph ({len(full)} characters)")
+    if not runs:
+        p.add_run().text = text
+        return
+    pos, first = 0, None
+    for i, r in enumerate(runs):
+        n = len(r.text)
+        # the run where the range starts; an insertion at a run boundary joins the run before it
+        if first is None and (start < pos + n or (start == pos + n and (start == end or i == len(runs) - 1))):
+            first = i
+            r.text = r.text[: start - pos] + text + r.text[max(0, min(end, pos + n) - pos):]
+        elif first is not None and pos < end:
+            r.text = r.text[max(0, min(end, pos + n) - pos):]
+        pos += n
+    if first is None:  # empty runs only
+        runs[0].text = text
+        first = 0
+    for i, r in enumerate(runs):  # drop runs the range swallowed entirely
+        if i != first and r.text == "":
+            r._r.getparent().remove(r._r)
+
+
+def _paragraph(sh, frame: int, para: int):
+    frames = text_frames(sh)
+    if not 0 <= frame < len(frames):
+        raise ValueError(f"shape '{sh.name}' has no text frame {frame}")
+    ps = frames[frame].paragraphs
+    if not 0 <= para < len(ps):
+        raise ValueError(f"shape '{sh.name}' has no paragraph {para} in frame {frame}")
+    return ps[para]
+
+
+def apply_edit(prs, op: dict[str, Any]) -> None:
+    kind = op.get("op")
+    sh = _shape(prs, op["slide_id"], op["shape_id"])
+    if kind == "replace_range":
+        p = _paragraph(sh, int(op.get("frame", 0)), int(op.get("para", 0)))
+        splice_paragraph(p, int(op["start"]), int(op["end"]), str(op.get("text", "")))
+    elif kind == "replace_text":
+        find, repl = str(op.get("find") or ""), str(op.get("replace", ""))
+        if not find:
+            raise ValueError("'find' is required")
+        hits = 0
+        for tf in text_frames(sh):
+            for p in tf.paragraphs:
+                k = 0
+                while True:
+                    full = "".join(r.text for r in p.runs)
+                    i = full.find(find, k)
+                    if i < 0:
+                        break
+                    splice_paragraph(p, i, i + len(find), repl)
+                    hits += 1
+                    k = i + len(repl)
+        if not hits:
+            raise ValueError(f"'{find}' not found in shape '{sh.name}'")
+    elif kind == "set_name":
+        name = str(op.get("name") or "").strip()
+        if not name:
+            raise ValueError("'name' is required")
+        sh._element.find(".//" + qn("p:cNvPr")).set("name", name)
+    else:
+        raise ValueError(f"unknown template edit op '{kind}'")
+
+
+def edit_template(template: bytes, ops: list[dict[str, Any]]) -> bytes:
+    """Apply edits to a .pptx and return the new file. Slide and shape ids are unchanged."""
+    prs = Presentation(io.BytesIO(template))
+    for op in ops:
+        apply_edit(prs, op)
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()
+
+
+def _slugify(s: str) -> str:
+    import re
+
+    return re.sub(r"[^0-9a-zA-Z]+", "_", s.strip()).strip("_").lower() or "slot"
+
+
+def edit_and_analyze(template: bytes, manifest, ops: list[dict[str, Any]], name: str = "template") -> dict[str, Any]:
+    """Apply file edits and fixed/component switches, then re-analyze with the current settings carried over.
+
+    Besides the file ops above:
+        {"op": "make_fixed", "slide_id": 256, "shape_id": 7}       # no longer a component (remembered on re-upload)
+        {"op": "make_component", "slide_id": 256, "shape_id": 7, "slot_id": "summary"}
+
+    Returns analyze()'s result plus `template` (the new file's bytes).
+    """
+    from .analyze import analyze
+    from .models import Locator, Manifest
+
+    base: Manifest | None = manifest.model_copy(deep=True) if manifest is not None else None
+    prs = Presentation(io.BytesIO(template))
+    for op in ops:
+        kind = op.get("op")
+        if kind in ("make_fixed", "make_component"):
+            if base is None:
+                raise ValueError(f"'{kind}' needs the current manifest")
+            sid_, shid = int(op["slide_id"]), int(op["shape_id"])
+            sh = _shape(prs, sid_, shid)
+            base.static_shapes = [l for l in base.static_shapes if (l.slide_id, l.shape_id) != (sid_, shid)]
+            if kind == "make_fixed":
+                base.static_shapes.append(Locator(slide_id=sid_, shape_id=shid, shape_name=sh.name))
+                base.slots = [s for s in base.slots if (s.locator.slide_id, s.locator.shape_id) != (sid_, shid)]
+            else:
+                is_frame = getattr(sh, "has_table", False) and sh.has_table or getattr(sh, "has_chart", False) and sh.has_chart
+                if not is_frame:  # text boxes and pictures become components by their name
+                    slot_id = _slugify(str(op.get("slot_id") or sh.name.removeprefix("slot:")))
+                    sh._element.find(".//" + qn("p:cNvPr")).set("name", f"slot:{slot_id}")
+        else:
+            apply_edit(prs, op)
+    buf = io.BytesIO()
+    prs.save(buf)
+    data = buf.getvalue()
+    out = analyze(data, base.template if base else name, base)
+    if base is not None:
+        out["manifest"]["version"] = base.version  # an in-place edit is not a new version
+    out["template"] = data
+    return out

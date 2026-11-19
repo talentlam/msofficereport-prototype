@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { b64ToFile, download, getJson, Json, postForm, postJson, postJsonBlob, PPTX, setLimits, uploadLimitLabel, XLSX } from "./api";
+import { b64ToFile, download, getBlob, getJson, Json, postForm, postJson, postJsonBlob, PPTX, setLimits, uploadLimitLabel, XLSX } from "./api";
 import { Badge, FilePick, Findings, JsonEditor, SlideView, SLOT_COLORS } from "./components";
 import { LibraryStep, type Link } from "./Library";
 import { BRAND, Logo } from "./brand";
 import { DataForm } from "./DataForm";
 import { LivePreview } from "./LivePreview";
 import { ProductionRun } from "./ProductionRun";
+import { type EditOp, type Seed, setPath, ShapeEditor } from "./ShapeEditor";
 
 type Step = "template" | "data" | "render" | "compare" | "library";
 const STEPS: { id: Step; label: string; hint: string }[] = [
@@ -91,6 +92,19 @@ export default function App() {
     });
   }
 
+  // Edit the template file itself (labels, placeholders, fixed/component) and pick up the re-analysis.
+  async function editTemplate(label: string, ops: EditOp[], seed?: Seed) {
+    if (!template) return;
+    await run(label, async () => {
+      const r = await postForm("/api/template/edit", { template, manifest: JSON.stringify(manifest), ops: JSON.stringify(ops), name: manifest.template });
+      const f = r.template_b64 ? b64ToFile(r.template_b64, template.name, PPTX) : new File([await getBlob(r.download)], template.name, { type: PPTX });
+      setTemplate(f); setAnalysis(r); setManifest(r.manifest);
+      if (seed) setPayload((p: Json) => (p ? Object.entries(seed).reduce((o, [k, v]) => setPath(o, k, v), p) : p));
+      const added = r.mapping?.new?.length ? ` New component: ${r.mapping.new.join(", ")}.` : "";
+      setNotice(`${label}: done. The template file now has the change (download it from the Library step or keep editing).${added}`);
+    });
+  }
+
   const ready = { template: !!manifest, data: !!payload };
 
   return (
@@ -140,7 +154,7 @@ export default function App() {
           )}
 
           {manifest && step === "template" && (
-            <TemplateStep analysis={analysis} manifest={manifest} setManifest={setManifest} run={run} file={template} />
+            <TemplateStep analysis={analysis} manifest={manifest} setManifest={setManifest} run={run} file={template} payload={payload} editTemplate={editTemplate} />
           )}
           {manifest && step === "data" && (
             <DataStep manifest={manifest} setManifest={setManifest} template={template} payload={payload} setPayload={setPayload} bindings={bindings} setBindings={setBindings}
@@ -172,8 +186,12 @@ export default function App() {
 type Run = <T>(label: string, fn: () => Promise<T>) => Promise<T | undefined>;
 
 // ====================================================================== 1. Template
-function TemplateStep({ analysis, manifest, setManifest, run, file }: { analysis: Json; manifest: Json; setManifest: (m: Json) => void; run: Run; file: File | null }) {
+function TemplateStep({ analysis, manifest, setManifest, run, file, payload, editTemplate }: {
+  analysis: Json; manifest: Json; setManifest: (m: Json) => void; run: Run; file: File | null;
+  payload: Json; editTemplate: (label: string, ops: EditOp[], seed?: Seed) => Promise<void>;
+}) {
   const [selected, setSelected] = useState<string | null>(manifest.slots[0]?.id ?? null);
+  const [picked, setPicked] = useState<string | null>(null); // "slideId:shapeId" open in the text editor
   const [contract, setContract] = useState<Json>(null);
   const [showJson, setShowJson] = useState(false);
   const slot = manifest.slots.find((s: Json) => s.id === selected);
@@ -186,6 +204,14 @@ function TemplateStep({ analysis, manifest, setManifest, run, file }: { analysis
       ...sl, shapes: sl.shapes.map((sh: Json) => ({ ...sh, slot_id: byLoc[`${sl.slide_id}:${sh.shape_id}`] ?? null })),
     }));
   }, [analysis, manifest]);
+
+  const pickedShape = useMemo(() => {
+    if (!picked) return null;
+    const [sl, sh] = picked.split(":").map(Number);
+    const slide = slides.find((x: Json) => x.slide_id === sl);
+    const shape = slide?.shapes.find((x: Json) => x.shape_id === sh);
+    return slide && shape ? { slide, shape } : null;
+  }, [picked, slides]);
 
   function updateSlot(id: string, patch: Json) {
     setManifest({ ...manifest, slots: manifest.slots.map((s: Json) => (s.id === id ? { ...s, ...patch } : s)) });
@@ -202,9 +228,16 @@ function TemplateStep({ analysis, manifest, setManifest, run, file }: { analysis
           <h2>Slides and slots</h2>
           <div className="legend">{Object.entries({ table: "table", chart: "chart", rich_text: "text", image: "image", toc: "contents" }).map(([k, v]) => <span key={k}><i style={{ background: SLOT_COLORS[k] }} />{v}</span>)}</div>
         </div>
-        <p className="muted small">Click a coloured box to edit that slot. In the wireframe, dashed boxes are static shapes (their <code>{"{{tokens}}"}</code> are still filled).</p>
-        {analysis && <SlideView slides={slides} size={analysis.slide_size} manifest={manifest} selected={selected} onSelect={setSelected} file={file} />}
+        <p className="muted small">Click a coloured box to edit that component. Click any other text (it's <b>fixed</b>: the same in every deck) to change its wording, turn part of it into a <code>{"{{placeholder}}"}</code>, or make it a component. In the wireframe, dashed boxes are fixed shapes.</p>
+        {analysis && <SlideView slides={slides} size={analysis.slide_size} manifest={manifest} selected={selected} onSelect={setSelected} file={file}
+          picked={picked} onPick={(sl, sh) => setPicked(`${sl}:${sh}`)} />}
       </section>
+
+      {pickedShape && (
+        <ShapeEditor key={picked} slideIndex={pickedShape.slide.index} slideId={pickedShape.slide.slide_id} shape={pickedShape.shape}
+          slot={manifest.slots.find((s: Json) => s.id === pickedShape.shape.slot_id) ?? null} payload={payload}
+          apply={editTemplate} close={() => setPicked(null)} />
+      )}
 
       <div className="two-col">
         <section className="card">
@@ -214,7 +247,8 @@ function TemplateStep({ analysis, manifest, setManifest, run, file }: { analysis
               <button key={s.id} className={`chip ${s.id === selected ? "on" : ""}`} style={{ borderColor: SLOT_COLORS[s.type] }} onClick={() => setSelected(s.id)}>{s.id}</button>
             ))}
           </div>
-          {slot ? <SlotEditor key={slot.id} slot={slot} update={(p) => updateSlot(slot.id, p)} /> : <p className="muted">No slots detected. Name shapes slot:&lt;id&gt; in PowerPoint and re-upload.</p>}
+          {slot ? <SlotEditor key={slot.id} slot={slot} update={(p) => updateSlot(slot.id, p)} /> : manifest.slots.length ? <p className="muted">Pick a component above or on a slide.</p>
+            : <p className="muted">No slots detected. Name shapes slot:&lt;id&gt; in PowerPoint and re-upload, or click a text box and make it a component.</p>}
         </section>
 
         <section className="card">
