@@ -284,12 +284,30 @@ def _isolate(p, start: int, end: int):
     return None
 
 
-def display_copy(template: bytes) -> bytes:
+def display_copy(template: bytes, payload: dict | None = None, locale: str = "en-US") -> bytes:
     """A copy of the template for previews: every {{path|format}} shows as a coloured ‹path›, so placeholders
-    stand out from fixed text. Geometry, slide and shape ids are unchanged. Never rendered or saved as a template."""
+    stand out from fixed text. With `payload`, a placeholder that has a value shows that value instead, formatted as
+    on the slide (still coloured). Table columns and page numbers stay as names: they're filled at render time.
+    Geometry, slide and shape ids are unchanged. Never rendered or saved as a template."""
     from pptx.dml.color import RGBColor
 
-    from .text import TOKEN_RE
+    from .text import TOKEN_RE, apply_filters, is_reserved, parse_filters
+
+    def value_of(path: str, filters: str) -> str | None:
+        if payload is None or path.startswith((".", "@")) or is_reserved(path):
+            return None
+        v: Any = payload
+        for k in path.split("."):
+            if not isinstance(v, dict) or k not in v:
+                v = None
+                break
+            v = v[k]
+        if v is None or isinstance(v, (dict, list)):
+            return None
+        try:
+            return apply_filters(v, parse_filters(filters or ""), locale)
+        except Exception:  # noqa: BLE001 - a value that doesn't fit its format shows raw
+            return str(v)
 
     prs = Presentation(io.BytesIO(template))
     for slide in prs.slides:
@@ -299,7 +317,7 @@ def display_copy(template: bytes) -> bytes:
                     full = "".join(r.text for r in p.runs)
                     for m in reversed(list(TOKEN_RE.finditer(full))):
                         path = m.group(1)
-                        label = f"‹{path[1:] if path.startswith('.') else path}›"
+                        label = value_of(path, m.group(2) or "") or f"‹{path[1:] if path.startswith('.') else path}›"
                         splice_paragraph(p, m.start(), m.end(), label)
                         run = _isolate(p, m.start(), m.start() + len(label))
                         if run is not None:

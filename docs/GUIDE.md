@@ -83,6 +83,8 @@ Open the app and click **Upload .pptx**. Or click **Load sample** first to explo
 
 ![Start page](guide/01-start.png)
 
+Above the slides, **Placeholders show: Placeholder names / Sample values** switches every placeholder between its name (`‹client.name›`) and this month's value, both in blue, so anything in normal text is fixed. The slide editor uses the same switch.
+
 The app shows your slides with a coloured box around each component it found: blue for tables, orange for charts, green for text, purple for pictures. Click **⤢ full size** (or the slide itself) to see a slide large; use ← → to move between slides.
 
 ![Slides with their components](guide/02-components.png)

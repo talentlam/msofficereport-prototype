@@ -207,12 +207,15 @@ async def template_edit_ep(template: UploadFile | None = File(None), ops: str = 
 
 
 @app.post("/api/template/display", dependencies=[Depends(require_key)])
-async def template_display_ep(template: UploadFile | None = File(None), template_blob: str = Form("")):
+async def template_display_ep(template: UploadFile | None = File(None), template_blob: str = Form(""),
+                              payload: str = Form(""), locale: str = Form("en-US")):
     """A preview copy of the template where each {{placeholder}} shows as a coloured ‹name›, so it's easy to see
-    what is filled from data and what is fixed text. For display only."""
+    what is filled from data and what is fixed text. With `payload` (JSON), placeholders show their formatted
+    sample values instead, still coloured. For display only."""
     from .template_edit import display_copy
 
-    data = display_copy(await _read(template, "template", blob_ref=template_blob))
+    p = _json(payload, "payload") if payload else None
+    data = display_copy(await _read(template, "template", blob_ref=template_blob), p if isinstance(p, dict) else None, locale)
     if HOSTED and len(data) > MAX_INLINE_OUTPUT:
         raise HTTPException(413, "the template is too big for a preview copy here; the slides show the raw placeholders")
     return Response(data, media_type=PPTX_MIME)

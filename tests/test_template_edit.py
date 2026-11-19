@@ -156,3 +156,16 @@ def test_display_copy_marks_placeholders():
     assert all(str(r.font.color.rgb) != "3B82F6" for r in runs if r is not label and r.font.color and r.font.color.type)
     assert "{{" not in _shape(data, COVER, 7).text_frame.text
     assert TestClient(app).post("/api/template/display", files={"template": ("t.pptx", T)}).status_code == 200
+
+
+def test_display_copy_with_values():
+    from otpl.template_edit import display_copy
+
+    data = display_copy(T, sample_payload(), "en-US")
+    assert _shape(data, COVER, 6).text_frame.text.startswith("Prepared for ") and "‹" not in _shape(data, COVER, 6).text_frame.text
+    cover_date = _shape(data, COVER, 7).text_frame.text
+    assert cover_date.startswith("Period ending ") and "{{" not in cover_date and "‹" not in cover_date
+    page = [sh for sh in Presentation(io.BytesIO(data)).slides[1].shapes if sh.name == "page_number"][0]
+    assert page.text_frame.text == "‹slide.number› / ‹slide.count›"  # filled at render time
+    missing = display_copy(T, {}, "en-US")
+    assert _shape(missing, COVER, 6).text_frame.text == "Prepared for ‹client.name›"

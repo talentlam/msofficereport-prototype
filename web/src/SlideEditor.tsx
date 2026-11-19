@@ -96,12 +96,14 @@ function ParaEdit({ p, labels, reset, onDirty, onKeyDown, onChip, style }: {
 type Sel = { key: string; start: number; end: number; rect: DOMRect };
 type Pop = { mode: "new" | "edit"; shape: Json; para: Json; start: number; end: number; rect: DOMRect; raw?: string; path?: string; filters?: string };
 
-export function SlideEditor({ slides, size, file, manifest, payload, bindings, dataWb, picked, setPicked, apply, history, close, slotPanel }: {
+export function SlideEditor({ slides, size, file, manifest, payload, bindings, dataWb, picked, setPicked, apply, history, close, slotPanel, values, setValues }: {
   slides: Json[]; size: [number, number]; file: Blob | null; manifest: Json; payload: Json; bindings: string; dataWb: File | null;
   picked: { slide: number; shape: number | null }; setPicked: (p: { slide: number; shape: number | null } | null) => void;
   apply: Apply; history: History; close: () => void;
   /** The settings editor for a component, shown beside the slide when one is selected. */
   slotPanel?: (slotId: string) => React.ReactNode;
+  /** Placeholders show sample values (true) or their names; shared with the slide view on the Template step. */
+  values: boolean; setValues: (v: boolean) => void;
 }) {
   const slide = slides.find((s) => s.slide_id === picked.slide) ?? slides[0];
   const idx = slides.indexOf(slide);
@@ -110,7 +112,6 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(900);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [values, setValues] = useState(false); // chips show the placeholder's name; values on request
   const [labels, setLabels] = useState<Record<string, string>>({});
   const [sel, setSel] = useState<Sel | null>(null);
   const [pop, setPop] = useState<Pop | null>(null);
