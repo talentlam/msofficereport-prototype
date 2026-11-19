@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { b64ToFile, download, getJson, Json, postForm, postJson, postJsonBlob, PPTX, setLimits, uploadLimitLabel, XLSX } from "./api";
 import { Badge, FilePick, Findings, JsonEditor, SlideView, SLOT_COLORS } from "./components";
 import { LibraryStep, type Link } from "./Library";
+import { BRAND, Logo } from "./brand";
 import { DataForm } from "./DataForm";
 import { LivePreview } from "./LivePreview";
 
@@ -95,8 +96,8 @@ export default function App() {
     <div className="app">
       <header className="top">
         <div className="brand">
-          <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden><rect width="32" height="32" rx="6" fill="#1F3A5F" /><rect x="7" y="8" width="18" height="4" rx="1" fill="#fff" /><rect x="7" y="15" width="11" height="9" rx="1" fill="#E8A33D" /><rect x="20" y="15" width="5" height="9" rx="1" fill="#fff" /></svg>
-          <div><strong>MS Office Report</strong><span className="muted"> · template engine prototype</span></div>
+          <Logo />
+          <div><strong>{BRAND.name}</strong><span className="brand-tag">{BRAND.tagline}</span></div>
         </div>
         <nav className="links">
           <a href="https://github.com/talentlam/msofficereport-prototype/blob/main/docs/GUIDE.md" target="_blank" rel="noreferrer">Guide</a>
