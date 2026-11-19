@@ -158,18 +158,32 @@ class ChartSlot(_SlotBase):
     number_format: Optional[str] = None
 
 
+class TocSlot(_SlotBase):
+    """A table of contents, filled by the engine after pagination (not from the payload).
+
+    One row per section (SlideSpec.section) in output order, cloned from `proto_row`. Cells can use
+    {{.title}}, {{.page}} (first slide), {{.pages}} ("4" or "4–6") and {{.last_page}}; plain cells follow `columns`.
+    """
+
+    type: Literal["toc"] = "toc"
+    columns: list[str] = Field(default_factory=lambda: ["title", "page"])
+    header_rows: int = 1
+    proto_row: int = Field(default=1, description="0-based row of the template table to copy for each entry")
+
+
 class ImageSlot(_SlotBase):
     type: Literal["image"] = "image"
     fit: Literal["contain", "cover", "stretch"] = "contain"
 
 
-Slot = Annotated[Union[TextSlot, TableSlot, ChartSlot, ImageSlot], Field(discriminator="type")]
+Slot = Annotated[Union[TextSlot, TableSlot, ChartSlot, ImageSlot, TocSlot], Field(discriminator="type")]
 
 
 class SlideSpec(_Model):
     slide_id: int
     include_if: Optional[str] = Field(default=None, description="Payload path; slide dropped when falsy/empty")
     repeat: Optional[str] = Field(default=None, description="Payload path to a list; one slide per item, item available as {{item.*}}")
+    section: Optional[str] = Field(default=None, description="Section title for the table of contents; its page numbers are worked out after pagination")
 
 
 class Manifest(_Model):

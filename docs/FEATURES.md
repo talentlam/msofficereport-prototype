@@ -236,6 +236,23 @@ These go in the manifest's `slides` list, keyed by slide id:
 
 On a repeated slide, a slot whose id matches a key in the item takes its data from that item (e.g. each region's own chart).
 
+## 11a. Table of contents and page numbers
+
+Slide numbers are only known once the deck is laid out: conditional slides drop out, repeated slides multiply and long tables spill onto continuation slides. So the engine fills these last, after pagination:
+
+- **Sections:** give a template slide a section title (step 1 → Template settings → *Section (contents)*, or `"section"` in the manifest's `slides`). Every output slide made from it (repeats and continuation slides included) belongs to that section.
+- **Contents table:** a table named `slot:toc` in PowerPoint, with a header row and one example row. The engine adds one row per section, in output order, using these placeholders in the example row's cells:
+  - `{{.title}}`: the section title
+  - `{{.page}}`: the first slide
+  - `{{.pages}}`: "4" or "4–5"
+  - `{{.last_page}}`: the last slide
+
+  A section whose slides were all dropped doesn't appear.
+- **Page numbers anywhere:** `{{slide.number}}`, `{{slide.count}}` and `{{slide.section}}` in any text, e.g. a footer "{{slide.number}} / {{slide.count}}". These are reserved: they're not part of the data contract and can't be sent in the payload.
+- **The render report** lists the computed sections (`slots[type=toc].details.sections`).
+
+In the sample, 24 transactions fill slides 4–5, so the contents read "Transactions 4–5" and every later section shifts by one. With no transactions the slide disappears and the contents close the gap. With 70 transactions they span four slides.
+
 ## 12. Getting data in
 
 | Mode | How |

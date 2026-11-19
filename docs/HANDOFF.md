@@ -50,6 +50,13 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
 - The connected store is token-less (OIDC): there is no BLOB_READ_WRITE_TOKEN. The _VercelHeaders middleware
   in api.py hands request headers to the vercel SDK so it finds x-vercel-oidc-token.
 
+- The user-facing sample (otpl/sample.py) is a mock quarterly investment report; the old monthly client
+  review lives on as the test fixture otpl/fixtures_review.py (tests/conftest.py uses it).
+- Navigation is a post-pagination pass (engine._finalize_navigation): SlideSpec.section, TocSlot (`slot:toc`),
+  reserved tokens {{slide.number}}/{{slide.count}}/{{slide.section}} (text.is_reserved; FillContext defers them).
+- Emptied paragraphs keep their size via text.keep_empty_paragraph_size (else LibreOffice/PowerPoint use 18pt and
+  rows with blank cells grow taller than estimated).
+
 ## Open items / next steps
 1. 30 MB uploads: a private Blob store is connected (OIDC; /api/health shows blob_mode "oidc") and the
    server side is verified live (/api/blob/cleanup lists the store). Still to test: a >4 MB browser upload

@@ -155,6 +155,7 @@ def _write_cell_text(tc, value_text: str) -> None:
             end.addprevious(r)
         else:
             p.append(r)
+    T.keep_empty_paragraph_size(p)
 
 
 def _replace_dot_tokens(tc, row_cells: dict, locale: str, errors: list) -> None:

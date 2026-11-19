@@ -5,7 +5,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from .models import ChartSlot, ImageSlot, Manifest, TableSlot, TextSlot
+from .models import ChartSlot, ImageSlot, Manifest, TableSlot, TextSlot, TocSlot
 
 SCALAR = {"type": ["string", "number", "integer", "boolean", "null"]}
 RUN = {
@@ -93,6 +93,8 @@ def contract_schema(m: Manifest) -> dict:
         else:
             _put(root, path, SCALAR, path not in m.optional_tokens)
     for slot in m.slots:
+        if isinstance(slot, TocSlot):
+            continue  # filled by the engine after pagination, not from the payload
         sch = _slot_schema(slot, m)
         if slot.description:
             sch = {**sch, "description": slot.description}
@@ -174,7 +176,7 @@ def sample_payload(m: Manifest) -> dict:
         if not path.startswith("item."):
             put(out, path, _sample_scalar(path, m.token_formats.get(path)))
     for slot in m.slots:
-        if slot.locator.slide_id not in repeats:
+        if slot.locator.slide_id not in repeats and not isinstance(slot, TocSlot):
             out[slot.id] = _sample_slot(slot)
     for sid, rpath in repeats.items():
         item = {}
@@ -182,7 +184,7 @@ def sample_payload(m: Manifest) -> dict:
             if path.startswith("item."):
                 put(item, path[5:], _sample_scalar(path[5:], m.token_formats.get(path)))
         for slot in m.slots:
-            if slot.locator.slide_id == sid:
+            if slot.locator.slide_id == sid and not isinstance(slot, TocSlot):
                 item[slot.id] = _sample_slot(slot)
         put(out, rpath, [item, item])
     return out
@@ -196,6 +198,8 @@ def contract_summary(m: Manifest) -> dict[str, dict]:
     for path in m.tokens:
         out[path] = {"kind": "scalar", "required": path not in m.optional_tokens}
     for s in m.slots:
+        if isinstance(s, TocSlot):
+            continue
         key = f"{repeats[s.locator.slide_id]}[].{s.id}" if s.locator.slide_id in repeats else s.id
         info: dict[str, Any] = {"kind": s.type, "required": not s.optional and s.locator.slide_id not in conditional}
         if isinstance(s, TableSlot):

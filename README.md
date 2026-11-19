@@ -18,6 +18,21 @@ pytest -q                           # 42 tests; QA/visual tests run when LibreOf
 
 UI development: `cd web && npm install && npm run dev` (proxies `/api` to port 8000). `npm run build` writes the UI into `public/`, which is committed so Vercel can serve it without a Node build.
 
+## The sample
+
+**Load sample** (or `otpl sample`) gives a mock quarterly investment report with fictional companies and mock data. It shows most features in one deck:
+- **Cover:** placeholders and dates.
+- **Contents:** page numbers worked out after pagination.
+- **Portfolio summary:** KPIs, an allocation table with colour rules, and a doughnut chart.
+- **Transactions:** any number of rows; spills onto continuation slides, and the slide is dropped when there are none.
+- **Top 10 holdings:** a colour-scaled returns column and a bar chart.
+- **Performance:** a line chart and a returns table.
+- **Commentary:** rich text.
+- **Disclosures:** text that shrinks to fit.
+- **Footers:** "page / total".
+
+The previous sample (a monthly client review) is kept as a test fixture in `otpl/fixtures_review.py`.
+
 ## How it works
 
 ```text
@@ -42,12 +57,12 @@ payload (JSON | Excel | SQL bindings) ──▶ validate ─▶ expand (conditio
 ## CLI
 
 ```bash
-otpl sample -o sample/                                   # template v1/v2, manifest, payload, data.xlsx, bindings.yaml
+otpl sample -o sample/                                   # mock investment report: template v1/v2, manifest, payload, data.xlsx, bindings.yaml
 otpl analyze deck.pptx -o manifest.json                  # draft manifest (+ --base old.json to carry settings over)
 otpl contract manifest.json                              # JSON Schema
 otpl sample-payload manifest.json --xlsx payload.xlsx    # Excel payload workbook to fill in
 otpl render -t sample/template_v1.pptx -m sample/manifest.json -p sample/payload.json -o out.pptx --qa
-otpl render -t sample/template_v1.pptx -m sample/manifest.json --bindings sample/bindings.yaml --data sample/data.xlsx --param client_id=GLOBEX -o globex.pptx
+otpl render -t sample/template_v1.pptx -m sample/manifest.json --bindings sample/bindings.yaml --data sample/data.xlsx --param portfolio_id=GGP -o growth.pptx
 otpl diff --base-template sample/template_v1.pptx --base-manifest sample/manifest.json --cand-template sample/template_v2.pptx -p sample/payload.json -o regression.html
 ```
 
