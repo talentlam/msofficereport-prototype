@@ -371,6 +371,11 @@ Locally, nothing is needed: the library uses SQLite at `.otpl/library.db` and fi
 
 **For business users:** [`GUIDE.md`](GUIDE.md) is a plain-language walkthrough with screenshots.
 
+**Branding:** the look is a neutral, finance-style palette: near-black header, white and cool-grey surfaces, black primary buttons, one blue accent. To rebrand:
+- **Colours:** change the CSS variables at the top of `web/src/styles.css` (`--primary`, `--header-bg`, `--accent`, …). Components only use those variables.
+- **Name, tagline and mark:** change `web/src/brand.tsx`.
+- **Then:** `npm run build` and commit `public/`.
+
 **CLI:**
 
 ```bash
