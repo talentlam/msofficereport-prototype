@@ -14,6 +14,65 @@ export function Badge({ tone = "neutral", children }: { tone?: "neutral" | "good
   return <span className={`badge badge-${tone}`}>{children}</span>;
 }
 
+type SlideCtx = { w: number; h: number; slotType: Record<string, string>; manifest?: Json; selected?: string | null; onSelect?: (id: string) => void };
+
+/** One slide: the rendered image (when available) with the slot boxes on top, or the analyzer's wireframe. */
+function SlideSvg({ s, img, ctx, boxes, detail }: { s: Json; img?: string | null; ctx: SlideCtx; boxes: boolean; detail: boolean }) {
+  const K = 12700; // EMU -> points so SVG font sizes stay in a range browsers render
+  const { w, h, slotType, manifest, selected, onSelect } = ctx;
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} role="img" aria-label={`Slide ${s.index + 1}`}>
+      <rect x={0} y={0} width={w} height={h} fill="#fff" />
+      {img && <image href={img} x={0} y={0} width={w} height={h} preserveAspectRatio="none" />}
+      {s.shapes.map((raw: Json) => {
+        const sh = { ...raw, left: raw.left / K, top: raw.top / K, width: raw.width / K, height: raw.height / K };
+        const sid = manifest && sh.slot_id && slotType[sh.slot_id] ? sh.slot_id : null;
+        const color = sid ? SLOT_COLORS[slotType[sid]] ?? "#64748b" : "#94a3b8";
+        const isSel = sid && sid === selected;
+        const fs = Math.max(h / 40, Math.min(h / 24, sh.height * 0.4));
+        if (img) {
+          if (!sid || !boxes) return null;
+          const label = `${sid} · ${slotType[sid]}`;
+          const lh = h / (detail ? 34 : 26);
+          return (
+            <g key={sh.shape_id} onClick={(e) => { e.stopPropagation(); onSelect?.(sid); }} style={{ cursor: onSelect ? "pointer" : "default" }}>
+              <rect x={sh.left} y={sh.top} width={Math.max(sh.width, 1)} height={Math.max(sh.height, 1)}
+                fill={color} fillOpacity={isSel ? 0.12 : 0.03} stroke={color} strokeWidth={isSel ? h / 160 : h / 360} rx={h / 200} />
+              <rect x={sh.left} y={Math.max(0, sh.top - lh)} width={Math.min(label.length * lh * 0.5 + lh * 0.6, w - sh.left)} height={lh}
+                fill={color} rx={h / 300} />
+              <text x={sh.left + lh * 0.3} y={Math.max(0, sh.top - lh) + lh * 0.72} fontSize={lh * 0.68} fill="#fff" fontWeight={700}>{label}</text>
+            </g>
+          );
+        }
+        return (
+          <g key={sh.shape_id} onClick={(e) => { if (sid) { e.stopPropagation(); onSelect?.(sid); } }} style={{ cursor: sid && onSelect ? "pointer" : "default" }}>
+            <rect x={sh.left} y={sh.top} width={Math.max(sh.width, 1)} height={Math.max(sh.height, 1)}
+              fill={sid ? color : "none"} fillOpacity={sid ? (isSel ? 0.22 : 0.1) : 0}
+              stroke={color} strokeWidth={isSel ? h / 120 : h / 400} strokeDasharray={sid ? undefined : `${h / 100} ${h / 160}`} rx={h / 200} />
+            <clipPath id={`c-${s.slide_id}-${s.index}-${sh.shape_id}${detail ? "-d" : ""}`}>
+              <rect x={sh.left} y={sh.top} width={sh.width} height={sh.height} />
+            </clipPath>
+            <text x={sh.left + h / 100} y={sh.top + fs * 1.05} fontSize={fs * 0.8} fill={sid ? color : "#475569"}
+              fontWeight={sid ? 700 : 400} clipPath={`url(#c-${s.slide_id}-${s.index}-${sh.shape_id}${detail ? "-d" : ""})`}>
+              {sid ? `${sid} · ${slotType[sid]}` : `${sh.kind === "table" && sh.rows ? `[table, ${sh.rows} rows] ` : ""}${sh.text || sh.name}`.slice(0, 90)}
+            </text>
+            {sid && sh.text && detail && (
+              <text x={sh.left + h / 100} y={sh.top + fs * 2.1} fontSize={fs * 0.62} fill="#475569"
+                clipPath={`url(#c-${s.slide_id}-${s.index}-${sh.shape_id}${detail ? "-d" : ""})`}>{String(sh.text).slice(0, 110)}</text>
+            )}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+type Size = "s" | "m" | "l";
+function stored<T extends string>(key: string, fallback: T, allowed: readonly T[]): T {
+  try { const v = localStorage.getItem(key) as T | null; return v && allowed.includes(v) ? v : fallback; } catch { return fallback; }
+}
+function store(key: string, v: string) { try { localStorage.setItem(key, v); } catch { /* private mode */ } }
+
 export function SlideView({
   slides, size, manifest, selected, onSelect, compact = false, file,
 }: {
@@ -22,88 +81,88 @@ export function SlideView({
   file?: Blob | null;
 }) {
   const [mode, setMode] = useState<"rendered" | "wireframe">("rendered");
-  const rendered = useSlideImages(file && mode === "rendered" ? file : null, size, compact ? 640 : 960);
+  const [grid, setGrid] = useState<Size>(() => stored("otpl.slideSize", compact ? "s" : "m", ["s", "m", "l"] as const));
+  const [boxes, setBoxes] = useState(true);
+  const [open, setOpen] = useState<number | null>(null); // position in `slides` shown full screen
+  // Render about twice the on-screen size so slides stay sharp in the large view and on high-DPI screens.
+  const rendered = useSlideImages(file && mode === "rendered" ? file : null, size, compact ? 1600 : 1920);
   const images = mode === "rendered" ? rendered.images : null;
-  // EMU -> points so SVG font sizes stay in a range browsers render
-  const K = 12700;
-  const [w, h] = [size[0] / K, size[1] / K];
-  const slotType: Record<string, string> = {};
-  for (const s of manifest?.slots ?? []) slotType[s.id] = s.type;
+  const ctx: SlideCtx = { w: size[0] / 12700, h: size[1] / 12700, slotType: {}, manifest, selected, onSelect };
+  for (const s of manifest?.slots ?? []) ctx.slotType[s.id] = s.type;
   const slideSpec: Record<number, Json> = {};
   for (const s of manifest?.slides ?? []) slideSpec[s.slide_id] = s;
+  const hasSlots = !!manifest?.slots?.length;
+
+  useEffect(() => {
+    if (open === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(null);
+      if (e.key === "ArrowRight") setOpen((i) => (i === null ? i : Math.min(slides.length - 1, i + 1)));
+      if (e.key === "ArrowLeft") setOpen((i) => (i === null ? i : Math.max(0, i - 1)));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, slides.length]);
+
+  const caption = (s: Json) => {
+    const spec = slideSpec[s.slide_id];
+    return (<>
+      <span>Slide {s.index + 1}</span>
+      {spec?.repeat && <Badge tone="info">repeat: {spec.repeat}</Badge>}
+      {spec?.include_if && <Badge tone="info">if: {spec.include_if}</Badge>}
+    </>);
+  };
+  const cur = open !== null ? slides[open] : null;
+
   return (
     <>
-    {file && (
-      <div className="view-toggle row small">
+    <div className="view-toggle row small">
+      {file && (
         <div className="segmented" role="group" aria-label="Slide view">
           <button className={mode === "rendered" ? "on" : ""} onClick={() => setMode("rendered")}>Rendered</button>
           <button className={mode === "wireframe" ? "on" : ""} onClick={() => setMode("wireframe")}>Wireframe</button>
         </div>
-        {mode === "rendered" && <span className="muted">
-          {rendered.status === "rendering" && "Rendering slides in your browser…"}
-          {rendered.status === "ready" && "Approximate in-browser rendering (PptxViewJS). PowerPoint may differ slightly; the file itself is checked against the Open XML schemas."}
-          {rendered.status === "failed" && <>Could not render in the browser ({rendered.error}); showing the wireframe.</>}
-        </span>}
+      )}
+      <div className="segmented" role="group" aria-label="Slide size">
+        {(["s", "m", "l"] as const).map((k) => (
+          <button key={k} className={grid === k ? "on" : ""} onClick={() => { setGrid(k); store("otpl.slideSize", k); }}>{{ s: "Small", m: "Medium", l: "Large" }[k]}</button>
+        ))}
+      </div>
+      {hasSlots && images && <label className="inline"><input type="checkbox" checked={boxes} onChange={(e) => setBoxes(e.target.checked)} /> component boxes</label>}
+      {file && mode === "rendered" && <span className="muted">
+        {rendered.status === "rendering" && "Rendering slides in your browser…"}
+        {rendered.status === "ready" && "Click a slide to see it full size. Approximate in-browser rendering: PowerPoint may differ slightly."}
+        {rendered.status === "failed" && <>Could not render in the browser ({rendered.error}); showing the wireframe.</>}
+      </span>}
+    </div>
+    <div className={`slides size-${grid}`}>
+      {slides.map((s, i) => (
+        <figure key={`${s.slide_id}-${s.index}`} className="slide">
+          <figcaption>{caption(s)}<button className="link zoom" onClick={() => setOpen(i)} aria-label={`Open slide ${s.index + 1} full size`}>⤢ full size</button></figcaption>
+          <div className="slide-click" onClick={() => setOpen(i)}>
+            <SlideSvg s={s} img={images?.[s.index]} ctx={ctx} boxes={boxes} detail={grid !== "s"} />
+          </div>
+        </figure>
+      ))}
+    </div>
+    {cur && (
+      <div className="lightbox" role="dialog" aria-modal="true" aria-label={`Slide ${cur.index + 1}`} onClick={() => setOpen(null)}>
+        <div className="lightbox-inner" onClick={(e) => e.stopPropagation()}>
+          <div className="lightbox-bar">
+            <span className="row">{caption(cur)}<span className="muted small">{open! + 1} of {slides.length} · ← → to move, Esc to close</span></span>
+            <span className="row">
+              {hasSlots && images && <label className="inline small"><input type="checkbox" checked={boxes} onChange={(e) => setBoxes(e.target.checked)} /> component boxes</label>}
+              <button className="secondary" disabled={open === 0} onClick={() => setOpen(open! - 1)}>‹ Prev</button>
+              <button className="secondary" disabled={open === slides.length - 1} onClick={() => setOpen(open! + 1)}>Next ›</button>
+              <button onClick={() => setOpen(null)}>Close</button>
+            </span>
+          </div>
+          <div className="lightbox-slide" style={{ aspectRatio: `${size[0]} / ${size[1]}` }}>
+            <SlideSvg s={cur} img={images?.[cur.index]} ctx={ctx} boxes={boxes} detail />
+          </div>
+        </div>
       </div>
     )}
-    <div className={compact ? "slides compact" : "slides"}>
-      {slides.map((s) => {
-        const spec = slideSpec[s.slide_id];
-        const img = images?.[s.index];
-        return (
-          <figure key={`${s.slide_id}-${s.index}`} className="slide">
-            <figcaption>
-              <span>Slide {s.index + 1}</span>
-              {spec?.repeat && <Badge tone="info">repeat: {spec.repeat}</Badge>}
-              {spec?.include_if && <Badge tone="info">if: {spec.include_if}</Badge>}
-            </figcaption>
-            <svg viewBox={`0 0 ${w} ${h}`} role="img" aria-label={`Slide ${s.index + 1} wireframe`}>
-              <rect x={0} y={0} width={w} height={h} fill="#fff" />
-              {img && <image href={img} x={0} y={0} width={w} height={h} preserveAspectRatio="none" />}
-              {s.shapes.map((raw: Json) => {
-                const sh = { ...raw, left: raw.left / K, top: raw.top / K, width: raw.width / K, height: raw.height / K };
-                const sid = manifest && sh.slot_id && slotType[sh.slot_id] ? sh.slot_id : null;
-                const color = sid ? SLOT_COLORS[slotType[sid]] ?? "#64748b" : "#94a3b8";
-                const isSel = sid && sid === selected;
-                const fs = Math.max(h / 40, Math.min(h / 24, sh.height * 0.4));
-                if (img) {
-                  if (!sid) return null;
-                  const label = `${sid} · ${slotType[sid]}`;
-                  const lh = h / 26;
-                  return (
-                    <g key={sh.shape_id} onClick={() => onSelect?.(sid)} style={{ cursor: "pointer" }}>
-                      <rect x={sh.left} y={sh.top} width={Math.max(sh.width, 1)} height={Math.max(sh.height, 1)}
-                        fill={color} fillOpacity={isSel ? 0.16 : 0.04} stroke={color} strokeWidth={isSel ? h / 140 : h / 300} rx={h / 200} />
-                      <rect x={sh.left} y={Math.max(0, sh.top - lh)} width={Math.min(label.length * lh * 0.5 + lh * 0.6, w - sh.left)} height={lh}
-                        fill={color} rx={h / 300} />
-                      <text x={sh.left + lh * 0.3} y={Math.max(0, sh.top - lh) + lh * 0.72} fontSize={lh * 0.68} fill="#fff" fontWeight={700}>{label}</text>
-                    </g>
-                  );
-                }
-                return (
-                  <g key={sh.shape_id} onClick={() => sid && onSelect?.(sid)} style={{ cursor: sid ? "pointer" : "default" }}>
-                    <rect x={sh.left} y={sh.top} width={Math.max(sh.width, 1)} height={Math.max(sh.height, 1)}
-                      fill={sid ? color : "none"} fillOpacity={sid ? (isSel ? 0.22 : 0.1) : 0}
-                      stroke={color} strokeWidth={isSel ? h / 120 : h / 400} strokeDasharray={sid ? undefined : `${h / 100} ${h / 160}`} rx={h / 200} />
-                    <clipPath id={`c-${s.slide_id}-${s.index}-${sh.shape_id}`}>
-                      <rect x={sh.left} y={sh.top} width={sh.width} height={sh.height} />
-                    </clipPath>
-                    <text x={sh.left + h / 100} y={sh.top + fs * 1.05} fontSize={fs * 0.8} fill={sid ? color : "#475569"}
-                      fontWeight={sid ? 700 : 400} clipPath={`url(#c-${s.slide_id}-${s.index}-${sh.shape_id})`}>
-                      {sid ? `${sid} · ${slotType[sid]}` : `${sh.kind === "table" && sh.rows ? `[table, ${sh.rows} rows] ` : ""}${sh.text || sh.name}`.slice(0, 90)}
-                    </text>
-                    {sid && sh.text && !compact && (
-                      <text x={sh.left + h / 100} y={sh.top + fs * 2.1} fontSize={fs * 0.62} fill="#475569"
-                        clipPath={`url(#c-${s.slide_id}-${s.index}-${sh.shape_id})`}>{String(sh.text).slice(0, 110)}</text>
-                    )}
-                  </g>
-                );
-              })}
-            </svg>
-          </figure>
-        );
-      })}
-    </div>
     </>
   );
 }

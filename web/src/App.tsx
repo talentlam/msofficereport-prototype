@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { b64ToFile, download, getJson, Json, postForm, postJson, postJsonBlob, PPTX, setLimits, uploadLimitLabel, XLSX } from "./api";
 import { Badge, FilePick, Findings, JsonEditor, SlideView, SLOT_COLORS } from "./components";
 import { LibraryStep, type Link } from "./Library";
+import { DataForm } from "./DataForm";
+import { LivePreview } from "./LivePreview";
 
 type Step = "template" | "data" | "render" | "compare" | "library";
 const STEPS: { id: Step; label: string; hint: string }[] = [
@@ -57,9 +59,33 @@ export default function App() {
 
   async function uploadTemplate(f: File) {
     await run("Analyzing template", async () => {
-      const a = await postForm("/api/analyze", { template: f });
-      setTemplate(f); setAnalysis(a); setManifest(a.manifest); setPayload(null);
-      setNotice(`Detected ${a.manifest.slots.length} slots and ${a.manifest.tokens.length} inline tokens. Review them below, then generate or load data.`);
+      // A new version of the deck you're already working on: re-match its components and keep every setting.
+      const carry = manifest ? { base_manifest: JSON.stringify(manifest), name: manifest.template } : {};
+      const a = await postForm("/api/analyze", { template: f, ...carry });
+      setTemplate(f); setAnalysis(a); setManifest(a.manifest);
+      const mp = a.mapping;
+      if (mp && Object.keys(mp.renamed ?? {}).length) {
+        const ren: Record<string, string> = mp.renamed;
+        const move = (o: Json) => (o && typeof o === "object" && !Array.isArray(o)
+          ? Object.fromEntries(Object.entries(o).map(([k, v]) => [ren[k] ?? k, v])) : o);
+        const lists = (a.manifest.slides ?? []).filter((s: Json) => s.repeat).map((s: Json) => s.repeat);
+        setPayload((p: Json) => {
+          if (!p) return p;
+          const out = move(p);
+          for (const l of lists) if (Array.isArray(out[l])) out[l] = out[l].map(move);
+          return out;
+        });
+      }
+      if (mp) {
+        const renamed = Object.entries(mp.renamed ?? {}).map(([o, n]) => `${o} → ${n}`);
+        setNotice(`Updated deck: kept the settings of ${mp.matched.length} component(s)` +
+          (renamed.length ? `; renamed ${renamed.join(", ")}` : "") + (mp.new.length ? `; new: ${mp.new.join(", ")}` : "") +
+          (mp.missing.length ? `; no longer in the deck: ${mp.missing.join(", ")}` : "") +
+          ". Your data stays loaded. To start from scratch instead, reload the page.");
+      } else {
+        setPayload(null);
+        setNotice(`Detected ${a.manifest.slots.length} slots and ${a.manifest.tokens.length} inline tokens. Review them below, then generate or load data.`);
+      }
     });
   }
 
@@ -73,6 +99,7 @@ export default function App() {
           <div><strong>MS Office Report</strong><span className="muted"> · template engine prototype</span></div>
         </div>
         <nav className="links">
+          <a href="https://github.com/talentlam/msofficereport-prototype/blob/main/docs/GUIDE.md" target="_blank" rel="noreferrer">Guide</a>
           <a href="/api/docs" target="_blank" rel="noreferrer">API docs</a>
           <a href="https://github.com/talentlam/msofficereport-prototype" target="_blank" rel="noreferrer">GitHub</a>
           {health && <Badge tone={health.ok ? "good" : "bad"}>{health.ok ? `API ${health.version}` : "API offline"}</Badge>}
@@ -114,7 +141,7 @@ export default function App() {
             <TemplateStep analysis={analysis} manifest={manifest} setManifest={setManifest} run={run} file={template} />
           )}
           {manifest && step === "data" && (
-            <DataStep manifest={manifest} payload={payload} setPayload={setPayload} bindings={bindings} setBindings={setBindings}
+            <DataStep manifest={manifest} setManifest={setManifest} template={template} payload={payload} setPayload={setPayload} bindings={bindings} setBindings={setBindings}
               dataWb={dataWb} setDataWb={setDataWb} run={run} />
           )}
           {manifest && payload && step === "render" && template && (
@@ -341,21 +368,42 @@ function SlotEditor({ slot, update }: { slot: Json; update: (p: Json) => void })
 }
 
 // ====================================================================== 2. Data
-function DataStep({ manifest, payload, setPayload, bindings, setBindings, dataWb, setDataWb, run }: Json) {
-  const [mode, setMode] = useState<"json" | "excel" | "pull">("json");
+function DataStep({ manifest, setManifest, template, payload, setPayload, bindings, setBindings, dataWb, setDataWb, run }: Json) {
+  const [mode, setMode] = useState<"form" | "json" | "excel" | "pull">("form");
+  const [summary, setSummary] = useState<Json>(null);
+  // The form is generated from the contract; refresh it whenever the manifest changes.
+  useEffect(() => {
+    let live = true;
+    const t = setTimeout(() => postJson("/api/contract", { manifest }).then((c) => live && setSummary(c.summary)).catch(() => {}), 250);
+    return () => { live = false; clearTimeout(t); };
+  }, [manifest]);
+  // Start from example values so there's always something to edit and preview.
+  useEffect(() => {
+    if (!payload) postJson("/api/sample-payload", { manifest }).then(setPayload).catch(() => {});
+  }, [payload === null]); // eslint-disable-line react-hooks/exhaustive-deps
   const [errors, setErrors] = useState<Json[] | null>(null);
   const [log, setLog] = useState<Json[] | null>(null);
   const [params, setParams] = useState('{"client_id": "ACME", "period": "2026-10"}');
 
   return (
+    <div className="data-layout">
     <section className="card">
       <div className="card-head"><h2>Data</h2>
         <div className="tabs">
-          {([["json", "Push · JSON"], ["excel", "Push · Excel"], ["pull", "Pull · SQL bindings"]] as const).map(([k, l]) => (
+          {([["form", "Form"], ["json", "JSON"], ["excel", "Excel workbook"], ["pull", "SQL bindings"]] as const).map(([k, l]) => (
             <button key={k} className={mode === k ? "tab on" : "tab"} onClick={() => setMode(k)}>{l}</button>
           ))}
         </div>
       </div>
+
+      {mode === "form" && (<>
+        <p className="muted small">Type values, paste tables and chart data straight from Excel, and watch the preview. Everything here is the same data the JSON tab shows; agents and services send it as JSON.</p>
+        <div className="row small">
+          <button className="secondary" onClick={() => run("Generating sample", async () => { setPayload(await postJson("/api/sample-payload", { manifest })); })}>Reset to example values</button>
+          {payload && <button className="secondary" onClick={() => download(new Blob([JSON.stringify(payload, null, 2)]), "payload.json")}>Download as JSON</button>}
+        </div>
+        <DataForm manifest={manifest} setManifest={setManifest} summary={summary} payload={payload} setPayload={setPayload} />
+      </>)}
 
       {mode === "json" && (<>
         <p className="muted small">The payload agents and services send. Rich text accepts Markdown-lite (<code>**bold**</code>, <code>[link](url)</code>, emails, <code>- bullets</code>); table rows carry a <code>row_type</code>, cell values stay typed.</p>
@@ -400,8 +448,10 @@ function DataStep({ manifest, payload, setPayload, bindings, setBindings, dataWb
       {errors && (errors.length ? (
         <div className="banner bad"><b>{errors.length} contract error(s)</b><ul>{errors.map((e, i) => <li key={i}><code>{e.path}</code>: {e.message}</li>)}</ul></div>
       ) : <div className="banner good">Payload matches the contract.</div>)}
-      {payload && mode !== "json" && <details><summary>Resulting payload</summary><pre className="code">{JSON.stringify(payload, null, 2)}</pre></details>}
+      {payload && (mode === "excel" || mode === "pull") && <details><summary>Resulting payload</summary><pre className="code">{JSON.stringify(payload, null, 2)}</pre></details>}
     </section>
+    {template && <LivePreview template={template} manifest={manifest} payload={payload} />}
+    </div>
   );
 }
 

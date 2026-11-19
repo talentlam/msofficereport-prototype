@@ -49,6 +49,24 @@ def slugify(text: str) -> str:
     return s[:80] or "template"
 
 
+def infer_renames(parent: dict, manifest: dict) -> dict[str, str]:
+    """Slots that point at the same shape but changed id (e.g. renamed in the UI's data dictionary)."""
+    def by_loc(m):
+        return {(s["locator"]["slide_id"], s["locator"]["shape_id"]): s["id"] for s in m.get("slots", [])}
+    old, new = by_loc(parent), by_loc(manifest)
+    return {old[k]: new[k] for k in old.keys() & new.keys() if old[k] != new[k]}
+
+
+def _merge_migrations(existing: dict[str, str], found: dict[str, str]) -> dict[str, str]:
+    out = dict(existing)
+    for old, new in found.items():
+        origin = next((k for k, v in out.items() if v == old), old)
+        out[origin] = new
+        if origin == new:
+            out.pop(origin)
+    return out
+
+
 class Library:
     def __init__(self, engine: sa.Engine, objects):
         self.eng = engine
@@ -177,6 +195,9 @@ class Library:
                 new_manifest = res["manifest"]
             sha = sha256(template)
             await self.objects.put(template_key(sha), template, "application/vnd.openxmlformats-officedocument.presentationml.presentation")
+        if manifest is not None and template is None:
+            # renamed in the editor (same shapes, new ids): record migrations so old payloads keep working
+            migrations = _merge_migrations(migrations, infer_renames(base["manifest"], manifest))
         now = S.now()
         with self.eng.begin() as c:
             nxt = (c.execute(sa.select(sa.func.max(S.versions.c.version)).where(S.versions.c.template_id == t["id"])).scalar() or 0) + 1
@@ -212,7 +233,7 @@ class Library:
     def put_manifest(self, slug: str, version: int, manifest: dict) -> dict:
         def fn(v):
             m = Manifest.model_validate(manifest).model_dump(mode="json")
-            return m, v["migrations"], [{"op": "replace_manifest"}]
+            return m, _merge_migrations(v["migrations"], infer_renames(v["manifest"], m)), [{"op": "replace_manifest"}]
         return self._edit_draft(slug, version, fn)
 
     def delete_draft(self, slug: str, version: int) -> None:
