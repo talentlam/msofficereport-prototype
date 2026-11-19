@@ -175,6 +175,37 @@ async def analyze_ep(template: UploadFile | None = File(None), name: str = Form(
         raise HTTPException(400, f"could not read the PowerPoint file: {exc}") from exc
 
 
+@app.post("/api/template/edit", dependencies=[Depends(require_key)])
+async def template_edit_ep(template: UploadFile | None = File(None), ops: str = Form(...), manifest: str = Form(""),
+                           name: str = Form(""), template_blob: str = Form("")):
+    """Edit the template file in place: change a label, turn text into a {{placeholder}} or a placeholder back
+    into fixed text, rename a shape, or switch a shape between fixed and component (see otpl/template_edit.py).
+
+    Returns the analysis of the new file, with `manifest`'s settings carried over, and the file as `template_b64`
+    (or `download` when it's too big to return inline)."""
+    from .template_edit import edit_and_analyze
+
+    data = await _read(template, "template", blob_ref=template_blob)
+    m = _manifest(manifest) if manifest else None
+    op_list = _json(ops, "ops")
+    if not isinstance(op_list, list) or not op_list:
+        raise HTTPException(400, "ops must be a non-empty JSON list")
+    fname = name or ((template.filename if template else template_blob.rsplit("/", 1)[-1]) or "template").rsplit(".", 1)[0]
+    try:
+        out = edit_and_analyze(data, m, op_list, fname)
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    new = out.pop("template")
+    if HOSTED and len(new) > MAX_INLINE_OUTPUT:
+        if not blobstore.enabled():
+            raise HTTPException(413, "the template is too big to return inline here; connect a Vercel Blob store, or run locally")
+        out["download"] = "/api/blob/download?pathname=" + await blobstore.store_output(fname, new)
+    else:
+        out["template_b64"] = base64.b64encode(new).decode()
+    out["filename"] = f"{fname}.pptx"
+    return out
+
+
 class ManifestBody(BaseModel):
     manifest: dict
 

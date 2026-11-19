@@ -1,0 +1,96 @@
+"""In-place template edits: change a label, make a placeholder, hard-code it, switch fixed <-> component."""
+import io
+
+from fastapi.testclient import TestClient
+from pptx import Presentation
+from pptx.util import Pt
+
+from otpl.analyze import analyze
+from otpl.api import app
+from otpl.engine import render
+from otpl.models import Manifest
+from otpl.sample import build_template, sample_manifest, sample_payload
+from otpl.template_edit import edit_and_analyze, edit_template, splice_paragraph
+
+T = build_template("v1")
+M = sample_manifest(T)
+COVER, SUMMARY = 256, 258
+
+
+def _shape(data: bytes, slide_id: int, shape_id: int):
+    prs = Presentation(io.BytesIO(data))
+    return next(sh for sh in prs.slides.get(slide_id).shapes if sh.shape_id == shape_id)
+
+
+def test_splice_keeps_formatting_of_untouched_runs():
+    prs = Presentation()
+    tb = prs.slides.add_slide(prs.slide_layouts[6]).shapes.add_textbox(0, 0, 100, 100)
+    p = tb.text_frame.paragraphs[0]
+    a, b = p.add_run(), p.add_run()
+    a.text, b.text = "Prepared for ", "Acme Corp"
+    a.font.size, b.font.bold = Pt(12), True
+    splice_paragraph(p, 13, 22, "{{client.name}}")
+    assert [r.text for r in p.runs] == ["Prepared for ", "{{client.name}}"]
+    assert p.runs[1].font.bold and p.runs[0].font.size == Pt(12)
+    splice_paragraph(p, 9, 15, "")  # across both runs: "for {{" -> ""
+    assert "".join(r.text for r in p.runs) == "Prepared client.name}}" and p.runs[-1].font.bold
+
+
+def test_edit_label_and_make_placeholder_then_render():
+    data = edit_template(T, [
+        {"op": "replace_text", "slide_id": COVER, "shape_id": 4, "find": "QUARTERLY", "replace": "ANNUAL"},
+        {"op": "replace_range", "slide_id": COVER, "shape_id": 8, "frame": 0, "para": 0, "start": 0, "end": 4, "text": "{{note.kind}}"},
+    ])
+    assert _shape(data, COVER, 4).text_frame.text == "ANNUAL INVESTMENT REPORT"
+    a = analyze(data, "x", M)
+    assert "note.kind" in a["manifest"]["tokens"]
+    m = Manifest.model_validate(a["manifest"])
+    payload = {**sample_payload(), "note": {"kind": "Sample"}}
+    out, rep = render(data, m, payload)
+    assert rep.ok, [f.message for f in rep.findings if f.level == "error"]
+    assert _shape(out, COVER, 8).text_frame.text == "Sample data for illustration only"
+
+
+def test_hard_code_a_placeholder():
+    data = edit_template(T, [{"op": "replace_text", "slide_id": COVER, "shape_id": 6, "find": "{{client.name}}", "replace": "Acme Corp"}])
+    assert _shape(data, COVER, 6).text_frame.text == "Prepared for Acme Corp"
+    assert "{{" not in _shape(data, COVER, 6).text_frame.text
+
+
+def test_make_fixed_and_back_survives_reupload():
+    out = edit_and_analyze(T, M, [{"op": "make_fixed", "slide_id": SUMMARY, "shape_id": 15}])
+    ids = [s["id"] for s in out["manifest"]["slots"]]
+    assert "allocation" not in ids and "allocation_chart" in ids
+    assert out["manifest"]["static_shapes"][0]["shape_id"] == 15 and out["manifest"]["version"] == M.version
+    shape = next(s for s in out["slides"][2]["shapes"] if s["shape_id"] == 15)
+    assert shape["fixed"] and shape["slot_id"] is None
+    # re-uploading the original file keeps it fixed
+    m2 = Manifest.model_validate(out["manifest"])
+    again = analyze(T, "x", m2)
+    assert "allocation" not in [s["id"] for s in again["manifest"]["slots"]]
+    # and it renders with the table left as designed
+    _, rep = render(out["template"], m2, sample_payload())
+    assert rep.ok
+    back = edit_and_analyze(out["template"], m2, [{"op": "make_component", "slide_id": SUMMARY, "shape_id": 15}])
+    assert "allocation" in [s["id"] for s in back["manifest"]["slots"]] and not back["manifest"]["static_shapes"]
+
+
+def test_make_text_box_a_component():
+    out = edit_and_analyze(T, M, [{"op": "make_component", "slide_id": COVER, "shape_id": 8, "slot_id": "Cover note"}])
+    slot = next(s for s in out["manifest"]["slots"] if s["id"] == "cover_note")
+    assert slot["type"] == "rich_text" and _shape(out["template"], COVER, 8).name == "slot:cover_note"
+    assert out["mapping"]["new"] == ["cover_note"]
+
+
+def test_api_template_edit():
+    c = TestClient(app)
+    r = c.post("/api/template/edit", files={"template": ("t.pptx", T)},
+               data={"manifest": M.model_dump_json(), "ops": '[{"op":"replace_text","slide_id":256,"shape_id":4,"find":"QUARTERLY","replace":"HALF-YEAR"}]'})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["template_b64"] and body["filename"] == "t.pptx"
+    cover = next(s for s in body["slides"][0]["shapes"] if s["shape_id"] == 4)
+    assert cover["paragraphs"][0]["text"] == "HALF-YEAR INVESTMENT REPORT"
+    bad = c.post("/api/template/edit", files={"template": ("t.pptx", T)},
+                 data={"ops": '[{"op":"replace_text","slide_id":256,"shape_id":4,"find":"nope","replace":"x"}]'})
+    assert bad.status_code == 400 and "not found" in bad.text

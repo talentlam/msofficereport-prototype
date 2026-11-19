@@ -74,4 +74,8 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
    cross-checked in CI by tools/ooxml-validate = Microsoft's Open XML SDK). Still open: a hosted *renderer* for
    visual checks. Options: Microsoft Graph `GET /drive/items/{id}/content?format=pdf` (real PowerPoint engine,
    needs an M365 tenant), Aspose.Slides (commercial), or LibreOffice in a Vercel Sandbox/Gotenberg worker.
-7. Word adapter, then Excel adapter, behind the same contract/payload.
+7. Word adapter, then Excel adapter, behind the same contract/payload (GitHub work item: template editing and
+   authoring for Word and Excel).
+8. In-place template editing: BUILT (otpl/template_edit.py, POST /api/template/edit, ShapeEditor.tsx; labels,
+   make/hard-code placeholders, fixed <-> component, manifest.static_shapes). Next: "Add table/chart" in the app,
+   see docs/adding-components.md (option B, then a components deck).

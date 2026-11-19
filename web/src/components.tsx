@@ -15,12 +15,22 @@ export function Badge({ tone = "neutral", children }: { tone?: "neutral" | "good
   return <span className={`badge badge-${tone}`}>{children}</span>;
 }
 
-type SlideCtx = { w: number; h: number; slotType: Record<string, string>; manifest?: Json; selected?: string | null; onSelect?: (id: string) => void };
+type SlideCtx = {
+  w: number; h: number; slotType: Record<string, string>; manifest?: Json; selected?: string | null; onSelect?: (id: string) => void;
+  /** "slideId:shapeId" of the shape open in the text editor, and the callback that opens one (any shape, fixed or not). */
+  picked?: string | null; onPick?: (slideId: number, shapeId: number) => void;
+};
+
+/** Fixed shapes worth editing: text with some text in it, tables, charts and pictures (not empty background boxes). */
+function pickable(sh: Json) {
+  return sh.kind === "table" || sh.kind === "chart" || sh.kind === "picture" || sh.fixed ||
+    (sh.kind === "text" && (sh.paragraphs ?? []).some((p: Json) => p.text.trim()));
+}
 
 /** One slide: the rendered image (when available) with the slot boxes on top, or the analyzer's wireframe. */
 function SlideSvg({ s, img, ctx, boxes, detail }: { s: Json; img?: string | null; ctx: SlideCtx; boxes: boolean; detail: boolean }) {
   const K = 12700; // EMU -> points so SVG font sizes stay in a range browsers render
-  const { w, h, slotType, manifest, selected, onSelect } = ctx;
+  const { w, h, slotType, manifest, selected, onSelect, picked, onPick } = ctx;
   return (
     <svg viewBox={`0 0 ${w} ${h}`} role="img" aria-label={`Slide ${s.index + 1}`}>
       <rect x={0} y={0} width={w} height={h} fill="#fff" />
@@ -31,12 +41,22 @@ function SlideSvg({ s, img, ctx, boxes, detail }: { s: Json; img?: string | null
         const color = sid ? SLOT_COLORS[slotType[sid]] ?? "#64748b" : "#94a3b8";
         const isSel = sid && sid === selected;
         const fs = Math.max(h / 40, Math.min(h / 24, sh.height * 0.4));
+        const isPicked = picked === `${s.slide_id}:${sh.shape_id}`;
+        const pick = (e: React.MouseEvent) => { e.stopPropagation(); if (sid) onSelect?.(sid); onPick?.(s.slide_id, sh.shape_id); };
         if (img) {
+          if (!sid && onPick && boxes && pickable(sh)) {
+            return (
+              <rect key={sh.shape_id} className={`pick ${isPicked ? "on" : ""}`} x={sh.left} y={sh.top} width={Math.max(sh.width, 1)} height={Math.max(sh.height, 1)}
+                strokeWidth={isPicked ? h / 160 : h / 300} strokeDasharray={`${h / 100} ${h / 160}`} rx={h / 200} onClick={pick}>
+                <title>{sh.fixed ? "Marked fixed" : "Fixed"}: {sh.name}. Click to edit its text or make it a component.</title>
+              </rect>
+            );
+          }
           if (!sid || !boxes) return null;
           const label = `${sid} · ${slotType[sid]}`;
           const lh = h / (detail ? 34 : 26);
           return (
-            <g key={sh.shape_id} onClick={(e) => { e.stopPropagation(); onSelect?.(sid); }} style={{ cursor: onSelect ? "pointer" : "default" }}>
+            <g key={sh.shape_id} onClick={pick} style={{ cursor: onSelect ? "pointer" : "default" }}>
               <rect x={sh.left} y={sh.top} width={Math.max(sh.width, 1)} height={Math.max(sh.height, 1)}
                 fill={color} fillOpacity={isSel ? 0.12 : 0.03} stroke={color} strokeWidth={isSel ? h / 160 : h / 360} rx={h / 200} />
               <rect x={sh.left} y={Math.max(0, sh.top - lh)} width={Math.min(label.length * lh * 0.5 + lh * 0.6, w - sh.left)} height={lh}
@@ -46,10 +66,11 @@ function SlideSvg({ s, img, ctx, boxes, detail }: { s: Json; img?: string | null
           );
         }
         return (
-          <g key={sh.shape_id} onClick={(e) => { if (sid) { e.stopPropagation(); onSelect?.(sid); } }} style={{ cursor: sid && onSelect ? "pointer" : "default" }}>
+          <g key={sh.shape_id} onClick={(e) => { if (sid || (onPick && pickable(sh))) pick(e); }}
+            style={{ cursor: (sid && onSelect) || (onPick && pickable(sh)) ? "pointer" : "default" }}>
             <rect x={sh.left} y={sh.top} width={Math.max(sh.width, 1)} height={Math.max(sh.height, 1)}
-              fill={sid ? color : "none"} fillOpacity={sid ? (isSel ? 0.22 : 0.1) : 0}
-              stroke={color} strokeWidth={isSel ? h / 120 : h / 400} strokeDasharray={sid ? undefined : `${h / 100} ${h / 160}`} rx={h / 200} />
+              fill={sid ? color : isPicked ? "#0f172a" : "none"} fillOpacity={sid ? (isSel ? 0.22 : 0.1) : isPicked ? 0.06 : 0}
+              stroke={isPicked && !sid ? "#0f172a" : color} strokeWidth={isSel || isPicked ? h / 120 : h / 400} strokeDasharray={sid ? undefined : `${h / 100} ${h / 160}`} rx={h / 200} />
             <clipPath id={`c-${s.slide_id}-${s.index}-${sh.shape_id}${detail ? "-d" : ""}`}>
               <rect x={sh.left} y={sh.top} width={sh.width} height={sh.height} />
             </clipPath>
@@ -75,9 +96,10 @@ function stored<T extends string>(key: string, fallback: T, allowed: readonly T[
 function store(key: string, v: string) { try { localStorage.setItem(key, v); } catch { /* private mode */ } }
 
 export function SlideView({
-  slides, size, manifest, selected, onSelect, compact = false, file,
+  slides, size, manifest, selected, onSelect, compact = false, file, picked, onPick,
 }: {
   slides: Json[]; size: [number, number]; manifest?: Json; selected?: string | null; onSelect?: (id: string) => void; compact?: boolean;
+  picked?: string | null; onPick?: (slideId: number, shapeId: number) => void;
   /** The .pptx itself: when given, slides are rendered in the browser and the slot boxes are drawn on top. */
   file?: Blob | null;
 }) {
@@ -88,7 +110,7 @@ export function SlideView({
   // Render about twice the on-screen size so slides stay sharp in the large view and on high-DPI screens.
   const rendered = useSlideImages(file && mode === "rendered" ? file : null, size, compact ? 1600 : 1920);
   const images = mode === "rendered" ? rendered.images : null;
-  const ctx: SlideCtx = { w: size[0] / 12700, h: size[1] / 12700, slotType: {}, manifest, selected, onSelect };
+  const ctx: SlideCtx = { w: size[0] / 12700, h: size[1] / 12700, slotType: {}, manifest, selected, onSelect, picked, onPick };
   for (const s of manifest?.slots ?? []) ctx.slotType[s.id] = s.type;
   const slideSpec: Record<number, Json> = {};
   for (const s of manifest?.slides ?? []) slideSpec[s.slide_id] = s;

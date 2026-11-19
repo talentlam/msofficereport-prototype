@@ -196,6 +196,7 @@ class Manifest(_Model):
     slides: list[SlideSpec] = Field(default_factory=list)
     slots: list[Slot] = Field(default_factory=list)
     style_map: dict[str, StyleSpec] = Field(default_factory=dict, description="Global style keys, merged under each table's style_map")
+    static_shapes: list[Locator] = Field(default_factory=list, description="Shapes the author marked fixed: the analyzer makes no slot of them (kept across re-uploads by slide position and shape id)")
 
     def slot(self, slot_id: str):
         for s in self.slots:
