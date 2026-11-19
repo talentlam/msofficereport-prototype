@@ -54,7 +54,7 @@ def _tb(slide, name, x, y, w, h, paras, size=14, color=INK, align=None):
         for text, bold in ([(para, False)] if isinstance(para, str) else para):
             r = p.add_run()
             r.text = text
-            r.font.size, r.font.bold, r.font.name = Pt(size), bold, "Calibri"
+            r.font.size, r.font.bold, r.font.name = Pt(size), bold, FONT
             r.font.color.rgb = color
     return tb
 
@@ -77,7 +77,7 @@ def _cell(cell, text, size=11, bold=False, fill=None, color=INK, align=None):
         p.alignment = align
     r = p.add_run()
     r.text = text
-    r.font.size, r.font.bold, r.font.name = Pt(size), bold, "Calibri"
+    r.font.size, r.font.bold, r.font.name = Pt(size), bold, FONT
     r.font.color.rgb = color
     cell.margin_left = cell.margin_right = Inches(0.08)
     cell.margin_top = cell.margin_bottom = Inches(0.03)
@@ -131,11 +131,31 @@ def _chart(slide, name, kind, x, y, w, h, categories, series, legend=False):
         ch.legend.position = XL_LEGEND_POSITION.BOTTOM
         ch.legend.include_in_layout = False
         ch.legend.font.size = Pt(10)
-    ch.font.size, ch.font.name = Pt(10), "Calibri"
+    ch.font.size, ch.font.name = Pt(10), FONT
     return gf
 
 
 # ------------------------------------------------------------------ the template
+FONT = "Aptos"  # Microsoft 365's default since 2024: a clean, modern sans
+
+
+def _set_theme_font(prs, face: str = FONT) -> None:
+    """Make `face` the theme's heading and body font, so text without an explicit font (table cells, chart
+    labels, text the engine writes) uses it too."""
+    from lxml import etree
+    from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+
+    theme = prs.slide_master.part.part_related_by(RT.THEME)
+    root = etree.fromstring(theme.blob)
+    ns = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
+    for latin in root.findall(".//a:fontScheme/*/a:latin", ns):
+        latin.set("typeface", face)
+    scheme = root.find(".//a:fontScheme", ns)
+    if scheme is not None:
+        scheme.set("name", face)
+    theme._blob = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+
+
 def build_template(variant: str = "v1") -> bytes:
     """variant 'v2' is a designer's tweak: teal accent, wider holdings table, and the performance chart renamed
     (`performance_chart` -> `growth_chart`), which the regression flags for review and records as a migration."""
@@ -242,6 +262,7 @@ def build_template(variant: str = "v1") -> bytes:
     _chrome(s, "Important information", accent)
     _tb(s, "slot:disclosures", 0.5, 1.3, 12.3, 5.5, ["Disclosures placeholder"], 11, GREY)
 
+    _set_theme_font(prs)
     out = io.BytesIO()
     prs.save(out)
     return out.getvalue()

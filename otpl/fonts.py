@@ -26,12 +26,16 @@ FAMILIES = {
     "liberation sans": ("LiberationSans-Regular", "LiberationSans-Bold", "LiberationSans-Italic", "LiberationSans-BoldItalic"),
 }
 ALIASES = {
-    "calibri": "carlito", "calibri light": "carlito", "aptos": "carlito", "segoe ui": "carlito",
+    "calibri": "carlito", "calibri light": "carlito", "segoe ui": "carlito",
+    # Aptos (the Office default since 2024) has no open metric clone; Arial's metrics are close and slightly wider,
+    # so overflow estimates err on the safe side
+    "aptos": "liberation sans", "aptos display": "liberation sans", "aptos narrow": "carlito",
     "cambria": "caladea", "georgia": "caladea", "times new roman": "caladea",
     "arial": "liberation sans", "helvetica": "liberation sans", "helvetica neue": "liberation sans",
     "arial narrow": "liberation sans", "verdana": "liberation sans", "tahoma": "liberation sans",
 }
-EXACT = {"carlito", "caladea", "liberation sans", "calibri", "cambria", "arial", "helvetica"}  # metric-compatible
+EXACT = {"carlito", "caladea", "liberation sans", "calibri", "cambria", "arial", "helvetica",  # metric-compatible
+         "aptos", "aptos display"}  # close enough (see ALIASES), no warning
 
 
 @lru_cache(maxsize=None)
