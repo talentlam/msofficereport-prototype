@@ -173,10 +173,85 @@ Details:
 ```
 
 - **Columns are hierarchical:** a `product` run never crosses a `region` boundary.
+- **`within`:** columns that bound the runs without merging themselves, e.g. `"within": ["region"]` merges repeated
+  sectors but never across two regions. In the UI: "…but only within".
 - **`mode: "blank"`:** keeps separate cells and hides the repeats, which is lighter and keeps zebra striping and borders intact.
 - **Which rows merge:** only rows of the listed `row_types` (default `detail`). Any other row breaks a run, and empty values never merge.
 - **Pagination:** merges are planned **after** pagination, so a merged cell never crosses a slide and each continuation slide shows the value again at its top.
 - **In the UI:** the table editor has "Merge repeated values in columns" and a merge/blank switch.
+
+## 6a. Transposed tables (a column per item) and row formats
+
+When the number of columns comes from the data, for example one column per fund the portfolio holds with the
+statistics as rows:
+
+- **In the template:** draw the table with the label column(s) and **one example column**. Its header reads the
+  column's name with a dot placeholder, e.g. `{{.fund}}`; its body cells read the value, e.g. `{{.value|pct:1}}`.
+  A dot placeholder in the header row is how the analyzer recognises a repeated column (`repeat_columns`); in the
+  UI it's the "Repeat a column for each item" box.
+- **Row formats:** in a transposed table each row is a kind of statistic, so the format belongs to the row. Keep one
+  example row per kind (mark it with `{{@row percent}}`, `{{@row currency}}`, …) formatted as it should look; each
+  data row's `row_type` picks one. The UI lists them under "Row formats" with live examples. (Ordinary tables can
+  also format a row type differently: "Formats by row type".)
+- **Data:**
+
+  ```json
+  "fund_comparison": {
+    "columns": [{"fund": "Fabrikam Global Equity"}, {"fund": "Northwind Global Bond"}],
+    "rows": [
+      {"row_type": "currency", "cells": {"statistic": "Market value", "value": [6021800, 2661500]}},
+      {"row_type": "percent",  "cells": {"statistic": "Yield",        "value": [0.0187, 0.0418]}}
+    ]}
+  ```
+
+  A list-valued field holds one value per column; everything else applies to the whole row.
+- **Width and continuation:** the example column's width is shared by the columns on a slide. More than
+  `max_per_slide` (default 6) continue on extra slides, with the label column repeated and the title suffixed
+  "(6–8 of 8)"; the contents page shows the slide range.
+- **From SQL:** `shape: matrix` turns long rows into this shape, so the query never needs to know how many funds
+  there are:
+
+  ```yaml
+  fund_comparison:
+    query: |
+      SELECT fund, 'Market value' AS statistic, market_value AS value, 'currency' AS kind FROM funds WHERE portfolio_id = :portfolio_id
+      UNION ALL SELECT fund, 'Yield', yield, 'percent' FROM funds WHERE portfolio_id = :portfolio_id
+    shape: matrix
+    map: {column: fund, row: statistic, value: value, row_type: kind}
+  ```
+
+## 6b. Grouped tables with summary rows from SQL
+
+One query can return the group headers' data, the detail rows, a subtotal per group and a grand total, each column
+summarised its own way. The sample's "Funds by asset class" (see `SAMPLE_BINDINGS` in `otpl/sample.py`):
+
+```sql
+SELECT
+  CASE WHEN GROUPING(asset_class) = 1 THEN 'total'
+       WHEN GROUPING(fund) = 1 THEN 'subtotal' ELSE 'detail' END        AS rt,
+  asset_class,
+  CASE WHEN GROUPING(asset_class) = 1 THEN 'Total portfolio'
+       WHEN GROUPING(fund) = 1 THEN 'Total ' || lower(asset_class) ELSE fund END AS fund,
+  SUM(market_value)                                                      AS market_value,  -- summed
+  ROUND(SUM(weight), 4)                                                  AS weight,        -- summed
+  ROUND(SUM(duration * market_value)
+        / SUM(CASE WHEN duration IS NOT NULL THEN market_value END), 2)  AS duration,      -- weighted average
+  ROUND(AVG(yield), 4)                                                   AS yield          -- simple average
+FROM funds WHERE portfolio_id = :portfolio_id
+GROUP BY ROLLUP (asset_class, fund)
+ORDER BY GROUPING(asset_class), MIN(class_sort), GROUPING(fund), SUM(market_value) DESC, fund
+```
+
+- `ROLLUP` adds a row per asset class (fund is NULL) and one for everything (both NULL); `GROUPING()` tells them apart
+  and becomes the `row_type`, which picks the example row (bold subtotal, dark total).
+- Each column picks its aggregate: `SUM` for amounts and weights, a market-value-weighted average for duration
+  (`AVG(duration)` for a plain average), `AVG` for yield, `COUNT(*)`, `MIN`, `MAX`… `AVG` skips NULLs, so equity funds
+  without a duration don't drag it down.
+- The group header rows ("Equity", "Fixed income") come from the binding's `map.group_header: {by: asset_class}`,
+  which inserts one whenever `asset_class` changes; the template's header row is merged across the table, so every
+  copy spans it. A header is kept with the rows that follow it when the table continues on another slide.
+- Works the same on Snowflake and Postgres (`GROUPING SETS` / `ROLLUP` are standard SQL); for databases without them,
+  `UNION ALL` a detail query, a `GROUP BY asset_class` query and an ungrouped total.
 
 ## 7. Overflow and pagination
 

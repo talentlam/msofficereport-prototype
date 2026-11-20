@@ -83,3 +83,6 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
    see docs/adding-components.md (option B, then a components deck).
 9. Data map (otpl/datamap.py, POST /api/datamap, DataMap.tsx): rules -> test inputs -> output per field; per-field
    rule changes; render from output. Friendly format/style/rule editors (StyleEditors.tsx) + Developer view toggle.
+10. Transposed tables: TableSlot.repeat_columns (render.expand_columns, engine._split_wide_tables for sideways
+   continuation), row formats via row types, SQL shape: matrix, MergeSpec.within. Sample slides 7 (ROLLUP grouped
+   table) and 8 (fund comparison). Not yet: conditional formatting "best in the row" across repeated columns.

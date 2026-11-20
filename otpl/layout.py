@@ -70,16 +70,25 @@ def plan_merges(
     row_types: list[str],
     merge_cols: list[int],
     allowed: set[str],
+    within: list[int] | tuple[int, ...] = (),
 ) -> list[tuple[int, int, int]]:
     """Plan vertical merges of repeated values for the rows of one page.
 
     values[r][c] is the displayed text of row r, column c (None = the cell can't merge, e.g. part of a
     horizontal span). merge_cols are hierarchical: a run in a later column never crosses a run boundary of an
     earlier one. Only rows whose type is in `allowed` and whose text is non-empty take part.
+    `within` columns bound the runs without merging: a run breaks wherever one of them changes value.
     Returns (column, first row, row count) for every run of 2+ rows.
     """
     spans: list[tuple[int, int, int]] = []
     parent = [0] * len(values)  # run id per row in the previous merge column (all equal = no constraint yet)
+    for c in within:  # boundaries only: a new id wherever the value (or the parent run) changes
+        run_id, nxt = [0] * len(values), 0
+        for r in range(len(values)):
+            if r == 0 or parent[r] != parent[r - 1] or values[r][c] != values[r - 1][c]:
+                nxt += 1
+            run_id[r] = nxt
+        parent = run_id
     for c in merge_cols:
         run_id = [0] * len(values)
         start: int | None = None

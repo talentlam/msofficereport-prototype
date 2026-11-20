@@ -26,10 +26,18 @@ def _slot_schema(slot, m: Manifest) -> dict:
         return {"type": ["string", "number"]} if slot.type == "text" else RICH_TEXT
     if isinstance(slot, TableSlot):
         style_keys = sorted({*slot.style_map, *m.style_map})
-        cell_props = {c: SCALAR for c in slot.columns}
+        cell_props = {c: SCALAR for c in [*slot.columns, *slot.fields]}
+        rc = slot.repeat_columns
+        extra: dict = {}
+        if rc is not None:
+            # the repeated column's fields may hold one value per column
+            for c in {slot.columns[rc.proto_col]} if rc.proto_col < len(slot.columns) else set():
+                cell_props[c] = {"anyOf": [SCALAR, {"type": "array", "items": SCALAR}]}
+            extra = {"columns": {"type": "array", "description": "one entry per repeated column (e.g. per fund)", "items": {
+                "type": "object", "properties": {f: SCALAR for f in rc.fields}}}}
         return {
-            "type": "object", "required": ["rows"], "additionalProperties": False,
-            "properties": {"rows": {"type": "array", "items": {
+            "type": "object", "required": ["rows", *(["columns"] if rc else [])], "additionalProperties": False,
+            "properties": {**extra, "rows": {"type": "array", "items": {
                 "type": "object", "required": ["cells"], "additionalProperties": False,
                 "properties": {
                     "row_type": {"enum": list(slot.row_types)},
@@ -143,13 +151,18 @@ def _sample_slot(slot) -> Any:
     if isinstance(slot, TextSlot):
         return "Revenue grew **12%** month over month. Questions: ops@example.com" if slot.type == "rich_text" else "Sample text"
     if isinstance(slot, TableSlot):
+        rc = slot.repeat_columns
         rows = []
         for rt in slot.row_types:
             cells = {}
             for k, c in enumerate(slot.columns):
                 fmt = slot.column_formats.get(c)
                 cells[c] = _sample_scalar(c, fmt) if fmt else (f"{rt} {c}" if k == 0 else f"Sample {c}")
+                if rc is not None and k == rc.proto_col:
+                    cells[c] = [cells[c]] * 3
             rows.append({"row_type": rt, "cells": cells})
+        if rc is not None:
+            return {"columns": [{f: f"{f.replace('_', ' ').title()} {i}" for f in (rc.fields or ["name"])} for i in (1, 2, 3)], "rows": rows}
         return {"rows": rows}
     if isinstance(slot, ChartSlot):
         if slot.chart_kind == "xy":
@@ -206,6 +219,9 @@ def contract_summary(m: Manifest) -> dict[str, dict]:
             info["row_types"] = sorted(s.row_types)
             info["columns"] = list(s.columns)
             info["style_keys"] = sorted({*s.style_map, *m.style_map})
+            if s.repeat_columns is not None:
+                info["repeat_columns"] = {"column": s.columns[s.repeat_columns.proto_col] if s.repeat_columns.proto_col < len(s.columns) else None,
+                                          "fields": list(s.repeat_columns.fields)}
         if isinstance(s, ChartSlot):
             info["chart_kind"] = s.chart_kind
             info["series_styles"] = sorted(s.series_styles)

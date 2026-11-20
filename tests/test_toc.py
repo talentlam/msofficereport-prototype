@@ -43,22 +43,24 @@ def test_section_pages_is_pure_and_handles_ranges():
 def test_sample_toc_and_page_numbers():
     data, rep = render(T1, M1, sample_payload(), validate_ooxml=True)
     assert rep.ok and rep.ooxml_validation["valid"] and structural_check(data) == []
-    assert rep.slides_out == 9  # transactions spill onto a second slide
+    # transactions and the grouped funds table spill downwards, the fund comparison sideways (8 funds, 5 per slide)
+    assert rep.slides_out == 13
     assert _toc(data) == [("Portfolio summary", "3"), ("Transactions", "4–5"), ("Top 10 holdings", "6"),
-                          ("Performance", "7"), ("Market commentary", "8"), ("Important information", "9")]
+                          ("Performance", "7"), ("Funds by asset class", "8–9"), ("Fund comparison", "10–11"),
+                          ("Market commentary", "12"), ("Important information", "13")]
     texts = _texts(data)
     for i, t in enumerate(texts[1:], start=2):  # the cover has no footer
-        assert f"{i} / 9" in t, (i, t)
+        assert f"{i} / 13" in t, (i, t)
     assert not any("{{" in x for t in texts for x in t), "no placeholder may survive the render"
 
 
 def test_dropped_section_disappears_and_pages_shift():
     data, rep = render(T1, M1, sample_payload(transactions=0))
-    assert rep.ok and rep.slides_out == 7
+    assert rep.ok and rep.slides_out == 11
     toc = _toc(data)
     assert "Transactions" not in [t for t, _ in toc]
-    assert toc[1] == ("Top 10 holdings", "4") and toc[-1] == ("Important information", "7")
-    assert "7 / 7" in _texts(data)[-1]
+    assert toc[1] == ("Top 10 holdings", "4") and toc[-1] == ("Important information", "11")
+    assert "11 / 11" in _texts(data)[-1]
 
 
 def test_long_transaction_list_spans_several_slides():

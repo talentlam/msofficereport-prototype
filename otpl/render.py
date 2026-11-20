@@ -115,8 +115,9 @@ def truncate_text(shape, resolver: FontResolver) -> None:
 
 
 # ================================================================== tables
-def _cell_bindings(proto_tr, slot: TableSlot) -> list[tuple[str, str, bool]]:
+def _cell_bindings(proto_tr, slot: TableSlot, names: list[str] | None = None) -> list[tuple[str, str, bool]]:
     """Per cell: (field, filter chain, uses_tokens)."""
+    names = names if names is not None else slot.columns
     out = []
     for c, tc in enumerate(proto_tr.findall(qn("a:tc"))):
         txt = "".join(t.text or "" for t in tc.iter(qn("a:t")))
@@ -124,7 +125,7 @@ def _cell_bindings(proto_tr, slot: TableSlot) -> list[tuple[str, str, bool]]:
         if m:
             out.append((m.group(1), m.group(2) or "", True))
         else:
-            field = slot.columns[c] if c < len(slot.columns) else ""
+            field = names[c] if c < len(names) else ""
             out.append((field, slot.column_formats.get(field, ""), False))
     return out
 
@@ -178,10 +179,102 @@ def _replace_dot_tokens(tc, row_cells: dict, locale: str, errors: list) -> None:
                 t.text = ROW_MARKER.sub("", t.text)
 
 
+# ================================================================== repeated columns (transposed tables)
+def _rewrite_dot_tokens(tc, resolver) -> None:
+    from pptx.text.text import _Paragraph
+
+    for p in tc.iter(qn("a:p")):
+        T.replace_tokens_in_paragraph(_Paragraph(p, None), resolver, dot=True)
+
+
+def expanded_names(slot: TableSlot, n: int) -> list[str]:
+    """The template's column names after the example column was repeated n times."""
+    rc = slot.repeat_columns
+    if rc is None or rc.proto_col >= len(slot.columns):
+        return list(slot.columns)
+    p = rc.proto_col
+    return [*slot.columns[:p], *[slot.columns[p]] * n, *slot.columns[p + 1:]]
+
+
+def column_cells(cells: dict, columns: list[dict], j: int) -> dict:
+    """What the body cells of repeated column j see: the row's fields, the column's own fields, and for each
+    list-valued field its j-th entry."""
+    col = columns[j] if j < len(columns) and isinstance(columns[j], dict) else {}
+    out = {k: v for k, v in cells.items() if not isinstance(v, list)}
+    out.update(col)
+    out.update({k: (v[j] if j < len(v) else None) for k, v in cells.items() if isinstance(v, list)})
+    return out
+
+
+def expand_columns(tbl, slot: TableSlot, columns: list[dict], locale: str) -> int:
+    """Repeat the example column once per entry of `columns`. Returns how many columns it became.
+
+    Header cells are filled right away from the column's fields; body cells get their dot tokens re-pointed at
+    `__c<j>`, the per-column view of each row (column_cells). Widths: the example column's width is shared.
+    Cells spanning the example column (e.g. a full-width group header) are widened to keep spanning.
+    """
+    rc = slot.repeat_columns
+    p, n = rc.proto_col, max(1, len(columns))
+    grid = tbl.find(qn("a:tblGrid"))
+    gcs = grid.findall(qn("a:gridCol")) if grid is not None else []
+    if p >= len(gcs):
+        return 1
+    w = int(gcs[p].get("w", "914400"))
+    for j in range(n - 1, 0, -1):
+        gc = copy.deepcopy(gcs[p])
+        gcs[p].addnext(gc)
+    for j, gc in enumerate(grid.findall(qn("a:gridCol"))[p:p + n]):
+        gc.set("w", str(w // n + (w - (w // n) * n if j == n - 1 else 0)))
+    for r, tr in enumerate(tbl.tr_lst):
+        tcs = tr.findall(qn("a:tc"))
+        if p >= len(tcs):
+            continue
+        tc = tcs[p]
+        spanned = tc.get("hMerge") in ("1", "true") or int(tc.get("gridSpan", "1")) > 1
+        if spanned:
+            anchor = next(t for t in reversed(tcs[:p + 1]) if t.get("hMerge") not in ("1", "true"))
+            anchor.set("gridSpan", str(int(anchor.get("gridSpan", "1")) + n - 1))
+            filler = copy.deepcopy(tcs[p + 1] if tc is anchor and p + 1 < len(tcs) else tc)
+            filler.set("hMerge", "1")
+            filler.attrib.pop("gridSpan", None)
+            for _ in range(n - 1):
+                tc.addnext(copy.deepcopy(filler))
+            continue
+        clones = []
+        for j in range(n):
+            c = copy.deepcopy(tc)
+            if r < slot.header_rows:
+                col = columns[j] if j < len(columns) and isinstance(columns[j], dict) else {}
+
+                def fill(path, f, col=col):
+                    v = T.lookup(col, path, None)
+                    try:
+                        return T.apply_filters(v, T.parse_filters(f), locale) if v is not None else ""
+                    except (ValueError, TypeError):
+                        return str(v)
+                _rewrite_dot_tokens(c, fill)
+            else:
+                _rewrite_dot_tokens(c, lambda path, f, j=j: "{{.__c%d.%s%s}}" % (j, path, f))
+            clones.append(c)
+        for c in reversed(clones):
+            tc.addnext(c)
+        tr.remove(tc)
+    return n
+
+
 def fill_table(gframe, slot: TableSlot, value: Any, global_styles: dict[str, StyleSpec], locale: str,
                report: RenderReport) -> tuple[SlotReport, list[str]]:
     """Fill the table with data rows cloned from prototype rows. Returns (report, row_types of data rows)."""
     tbl = gframe.table._tbl
+    rc = slot.repeat_columns
+    columns: list[dict] = []
+    nrep = 1
+    if rc is not None:
+        columns = (value or {}).get("columns") or [] if isinstance(value, dict) else []
+        if not columns:
+            report.add("warning", "no_columns", "no `columns` in the data: the repeated column stays empty", slot.id)
+        nrep = expand_columns(tbl, slot, columns, locale)
+    names = expanded_names(slot, nrep)
     trs = list(tbl.tr_lst)
     rows = (value or {}).get("rows", []) if isinstance(value, dict) else (value or [])
     protos, bindings = {}, {}
@@ -190,11 +283,13 @@ def fill_table(gframe, slot: TableSlot, value: Any, global_styles: dict[str, Sty
             report.add("error", "bad_proto_row", f"row type '{rt}' points at row {spec.proto_row}, table has {len(trs)} rows", slot.id)
             continue
         protos[rt] = copy.deepcopy(trs[spec.proto_row])
-        bindings[rt] = _cell_bindings(protos[rt], slot)
+        bindings[rt] = _cell_bindings(protos[rt], slot, names)
     for tr in trs[slot.header_rows:]:
         tbl.remove(tr)
     styles = {**global_styles, **slot.style_map}
-    col_index = {name: k for k, name in enumerate(slot.columns)}
+    col_index: dict[str, list[int]] = {}
+    for k, name in enumerate(names):
+        col_index.setdefault(name, []).append(k)
     default_rt = "detail" if "detail" in protos else next(iter(protos), None)
     # Rules see the whole data set (aggregates, ranks, colour scales), so evaluate them before filling rows.
     kept = [(i, row) for i, row in enumerate(rows) if (row.get("row_type") or default_rt) in protos]
@@ -216,6 +311,8 @@ def fill_table(gframe, slot: TableSlot, value: Any, global_styles: dict[str, Sty
             report.add("error", "unknown_row_type", f"row {i}: row_type '{rt}' is not declared (known: {', '.join(protos)})", slot.id)
             continue
         cells = row.get("cells", {}) if isinstance(row.get("cells"), dict) else {}
+        if rc is not None:  # each repeated column reads its own view of the row
+            cells = {**cells, **{f"__c{j}": column_cells(cells, columns, j) for j in range(nrep)}}
         tr = copy.deepcopy(protos[rt])
         tbl.append(tr)
         types.append(rt)
@@ -230,6 +327,9 @@ def fill_table(gframe, slot: TableSlot, value: Any, global_styles: dict[str, Sty
                     report.add("warning", "format_error", f"row {i}: {e}", slot.id)
             elif field and field in cells:
                 v = cells.get(field)
+                if isinstance(v, list):  # a list-valued field in a repeated column: this column's entry
+                    j = c - (rc.proto_col if rc else 0)
+                    v = v[j] if 0 <= j < len(v) else None
                 try:
                     _write_cell_text(tc, T.apply_filters(v, T.parse_filters(filters), locale) if v is not None else "")
                 except (ValueError, TypeError) as exc:
@@ -240,7 +340,7 @@ def fill_table(gframe, slot: TableSlot, value: Any, global_styles: dict[str, Sty
         ncols = len(tr.findall(qn("a:tc")))
 
         def style_cells(spec: StyleSpec, col: str | None):
-            targets = range(ncols) if col is None else [col_index[col]] if col in col_index else []
+            targets = range(ncols) if col is None else col_index.get(col, [])
             for k in targets:
                 apply_cell_style(_Cell(tr.findall(qn("a:tc"))[k], table), spec)
 
@@ -290,17 +390,20 @@ def apply_merges(gframe, slot: TableSlot, row_types: list[str]) -> int:
     data_trs = list(tbl.tr_lst)[slot.header_rows:]
     if len(data_trs) != len(row_types):
         return 0
-    cols = [slot.columns.index(c) for c in spec.columns if c in slot.columns]
+    width = len(data_trs[0].findall(qn("a:tc"))) if data_trs else len(slot.columns)
+    names = expanded_names(slot, width - len(slot.columns) + 1) if slot.repeat_columns else list(slot.columns)
+    cols = [names.index(c) for c in spec.columns if c in names]
+    bounds = [names.index(c) for c in spec.within if c in names]
     grid = []
     for tr in data_trs:
         tcs = tr.findall(qn("a:tc"))
         row = []
-        for c in range(len(slot.columns)):
+        for c in range(len(names)):
             tc = tcs[c] if c < len(tcs) else None
             spanned = tc is None or tc.get("hMerge") in ("1", "true") or int(tc.get("gridSpan", "1")) > 1
             row.append(None if spanned else _cell_text(tc).strip())
         grid.append(row)
-    spans = plan_merges(grid, row_types, cols, set(spec.row_types))
+    spans = plan_merges(grid, row_types, cols, set(spec.row_types), bounds)
     for c, start, n in spans:
         anchor = data_trs[start].findall(qn("a:tc"))[c]
         if spec.mode == "merge":

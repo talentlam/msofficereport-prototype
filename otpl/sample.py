@@ -9,8 +9,12 @@ data; company names are fictional. It shows most features in one deck:
   4 Transactions          variable row count: paginates onto continuation slides; dropped when empty; merged dates
   5 Top 10 holdings       table with a colour scale, bar chart
   6 Performance           line chart (growth of 100), returns table with signed percentages
-  7 Market commentary     rich text (Markdown-lite) in two boxes
-  8 Important information disclosures that shrink to fit
+  7 Funds by asset class  grouped table: group headers, funds, subtotals and a total, built by SQL (ROLLUP)
+                          with a different summary per column (sum of market value, weighted average duration)
+  8 Fund comparison       transposed table: one column per fund (any number; continues sideways), statistics
+                          as rows, each row formatted by its kind (currency, percent, number)
+  9 Market commentary     rich text (Markdown-lite) in two boxes
+ 10 Important information disclosures that shrink to fit
   Footers use {{slide.number}} / {{slide.count}}, filled once the final slide order is known.
 """
 from __future__ import annotations
@@ -100,9 +104,11 @@ def _table(slide, name, x, y, widths, header, protos, row_h=0.3, size=11, accent
     right = lambda c: PP_ALIGN.RIGHT if c > 0 and c >= len(widths) - 3 else None  # noqa: E731 - numbers right-aligned
     for c, h in enumerate(header):
         _cell(t.cell(0, c), h, size, True, accent, WHITE, right(c))
+    looks = {"total": (True, LIGHT, INK), "group": (True, LINE, INK), "subtotal": (True, None, INK), "grand": (True, INK, WHITE)}
     for r, (cells, style) in enumerate(protos, start=1):
+        bold, fill, color = looks.get(style, (False, None, INK))
         for c, text in enumerate(cells):
-            _cell(t.cell(r, c), text, size, style == "total", LIGHT if style == "total" else None, INK, right(c))
+            _cell(t.cell(r, c), text, size, bold, fill, color, right(c))
     for r in range(rows):
         t.rows[r].height = Inches(row_h)
     # plain look: no banding from the default table style
@@ -248,7 +254,39 @@ def build_template(variant: str = "v1") -> bytes:
            row_h=0.42, size=12, accent=INK)
     _tb(s, "returns_note", 8.3, 4.6, 4.6, 0.6, ["Periods over one year are annualised. Returns are net of fees."], 10, GREY)
 
-    # ---- 7. commentary
+    # ---- 7. funds by asset class: group headers, funds, subtotals, total (the SQL makes the summary rows)
+    s = prs.slides.add_slide(blank)
+    _chrome(s, "Funds by asset class", accent)
+    _tb(s, "funds_note", 0.5, 1.2, 12.3, 0.4, ["Subtotals add up market value and weight; duration is the market-value-weighted "
+                                                "average of the funds that have one; yield is a simple average."], 11, GREY)
+    _table(s, "slot:fund_groups", 0.5, 1.7, [4.6, 2.0, 1.4, 1.8, 1.4], ["Fund", "Market value", "Weight", "Duration (yrs)", "Yield"],
+           [(["{{.asset_class}}", "", "", "", ""], "group"),
+            (["{{.fund}}", "{{.market_value|currency}}", "{{.weight|pct:1}}", "{{.duration|number:1|default:–}}", "{{.yield|pct:2}}"], "detail"),
+            (["{{.fund}}", "{{.market_value|currency}}", "{{.weight|pct:1}}", "{{.duration|number:1}}", "{{.yield|pct:2}}"], "subtotal"),
+            (["{{.fund}}", "{{.market_value|currency}}", "{{.weight|pct:1}}", "{{.duration|number:1}}", "{{.yield|pct:2}}"], "grand")],
+           row_h=0.3, size=11, accent=INK)
+    t = s.shapes[-1].table
+    for r in range(len(t.rows)):
+        t.cell(r, 1).text_frame.paragraphs[0].alignment = PP_ALIGN.RIGHT
+    t.cell(1, 0).merge(t.cell(1, 4))  # the group header row spans the table; every copy of it does too
+
+    # ---- 8. fund comparison: one column per fund (transposed), one row per statistic, formatted by row
+    s = prs.slides.add_slide(blank)
+    _chrome(s, "Fund comparison", accent)
+    _table(s, "slot:fund_comparison", 0.5, 1.4, [2.6, 9.7], ["Statistic", "{{.fund}}"],
+           [(["{{@row currency}}{{.statistic}}", "{{.value|currency}}"], "detail"),
+            (["{{@row percent}}{{.statistic}}", "{{.value|pct:1}}"], "detail"),
+            (["{{@row signed}}{{.statistic}}", "{{.value|signed_pct:1}}"], "detail"),
+            (["{{@row decimal}}{{.statistic}}", "{{.value|number:1|default:–}}"], "detail"),
+            (["{{@row count}}{{.statistic}}", "{{.value|number}}"], "detail")],
+           row_h=0.42, size=11, accent=INK)
+    t = s.shapes[-1].table
+    for r in range(len(t.rows)):  # the fund columns are numbers: right-aligned
+        t.cell(r, 1).text_frame.paragraphs[0].alignment = PP_ALIGN.RIGHT
+    _tb(s, "comparison_note", 0.5, 6.4, 12.3, 0.4, ["One column per fund the portfolio holds; more than five continue on the next slide. "
+                                                    "Each row is formatted by its kind of statistic."], 10, GREY)
+
+    # ---- 9. commentary
     s = prs.slides.add_slide(blank)
     _chrome(s, "Market commentary", accent)
     _tb(s, "review_title", 0.5, 1.3, 6, 0.4, [[("Quarter in review", True)]], 16)
@@ -256,7 +294,7 @@ def build_template(variant: str = "v1") -> bytes:
     _tb(s, "outlook_title", 6.9, 1.3, 6, 0.4, [[("Outlook and positioning", True)]], 16)
     _tb(s, "slot:outlook", 6.9, 1.8, 5.9, 4.9, ["Outlook placeholder"], 13)
 
-    # ---- 8. disclosures
+    # ---- 10. disclosures
     s = prs.slides.add_slide(blank)
     _chrome(s, "Important information", accent)
     _tb(s, "slot:disclosures", 0.5, 1.3, 12.3, 5.5, ["Disclosures placeholder"], 11, GREY)
@@ -278,6 +316,15 @@ OTHER = [("Blue Yonder Airlines", "Industrials"), ("Coho Utilities", "Utilities"
          ("Treasury Bill 3M", "Cash"), ("Lucerne Short Duration Fund", "Fixed income")]
 ALLOCATION = [("US equity", 0.38, 0.35), ("International equity", 0.22, 0.25), ("Fixed income", 0.28, 0.30),
               ("Real assets", 0.06, 0.05), ("Cash", 0.06, 0.05)]
+
+
+FUNDS = [  # fictional funds: (name, asset class, duration in years or None, yield)
+    ("Contoso US Equity Index", "Equity", None, 0.0142), ("Fabrikam Global Equity", "Equity", None, 0.0187),
+    ("Litware Emerging Markets", "Equity", None, 0.0251), ("Northwind Global Bond", "Fixed income", 6.4, 0.0418),
+    ("Lucerne Short Duration", "Fixed income", 1.9, 0.0466), ("Woodgrove Inflation-Linked", "Fixed income", 7.8, 0.0193),
+    ("Alpine Real Estate Trust", "Real assets", None, 0.0372), ("Coho Money Market", "Cash", 0.2, 0.0481),
+]
+CLASS_ORDER = ["Equity", "Fixed income", "Real assets", "Cash"]
 
 
 def _growth(rng, months: int, drift: float, vol: float) -> list[float]:
@@ -332,8 +379,20 @@ def portfolio_data(portfolio_id: str = "GBP", transactions: int | None = None, s
                            ("1 year", one_y_p, one_y_b), ("3 years (ann.)", round(one_y_p * 0.8, 4), round(one_y_b * 0.82, 4)),
                            ("Since inception (ann.)", round(one_y_p * 0.75, 4), round(one_y_b * 0.74, 4))]:
         returns.append({"period": period, "portfolio": p_, "benchmark": b_, "excess": round(p_ - b_, 4)})
+    # funds: each asset class's weight split across its funds
+    class_w = {"Equity": alloc[0][1] + alloc[1][1], "Fixed income": alloc[2][1], "Real assets": alloc[3][1], "Cash": alloc[4][1]}
+    funds = []
+    for cls in CLASS_ORDER:
+        members = [f for f in FUNDS if f[1] == cls and not (growth and f[0] == "Woodgrove Inflation-Linked")]
+        shares = [rng.uniform(0.6, 1.4) for _ in members]
+        for (fname, _, dur, yld), sh in zip(members, shares):
+            w = round(class_w[cls] * sh / sum(shares), 4)
+            funds.append({"fund": fname, "asset_class": cls, "market_value": round(mv * w, -2), "weight": w,
+                          "duration": dur, "yield": yld, "one_year_return": round(rng.uniform(-0.02, 0.16) if cls == "Equity" else rng.uniform(0.0, 0.07), 4),
+                          "holdings": rng.randrange(40, 900) if cls != "Cash" else rng.randrange(20, 60)})
     return {
         "portfolio_id": portfolio_id, "name": name, "client": client, "period_end": "2026-09-30", "market_value": mv,
+        "funds": funds,
         "qtd_return": qtd, "ytd_return": ytd, "income": round(sum(t["amount"] for t in txs if t["type"] == "Dividend")),
         "allocation": [{"asset_class": a, "market_value": round(mv * w, -2), "weight": round(w, 4), "target": t, "difference": round(w - t, 4)}
                        for a, w, t in alloc],
@@ -390,8 +449,47 @@ def payload_from_data(d: dict[str, Any]) -> dict[str, Any]:
             {"name": "Portfolio", "values": d["portfolio_growth"], "style": "portfolio"},
             {"name": "Benchmark", "values": d["benchmark_growth"], "style": "benchmark"}]},
         "returns": {"rows": [{"row_type": "detail", "cells": r} for r in d["returns"]]},
+        "fund_groups": fund_groups(d["funds"]),
+        "fund_comparison": fund_comparison(d["funds"]),
         "market_commentary": d["market_commentary"], "outlook": d["outlook"], "disclosures": d["disclosures"],
     }
+
+
+def _summary(rows: list[dict]) -> dict:
+    """What the SQL computes for a subtotal or total: sums, a weighted average and a simple average."""
+    mv = sum(f["market_value"] for f in rows)
+    with_dur = [f for f in rows if f["duration"] is not None]
+    dur_mv = sum(f["market_value"] for f in with_dur)
+    return {"market_value": mv, "weight": round(sum(f["weight"] for f in rows), 4),
+            "duration": round(sum(f["duration"] * f["market_value"] for f in with_dur) / dur_mv, 2) if dur_mv else None,
+            "yield": round(sum(f["yield"] for f in rows) / len(rows), 4)}
+
+
+def fund_groups(funds: list[dict]) -> dict:
+    """The grouped table: a header per asset class, its funds (largest first), a subtotal, then a total."""
+    out = []
+    for cls in CLASS_ORDER:
+        members = sorted((f for f in funds if f["asset_class"] == cls), key=lambda f: (-f["market_value"], f["fund"]))
+        if not members:
+            continue
+        out.append({"row_type": "group0", "cells": {"asset_class": cls}})
+        out += [{"row_type": "detail", "cells": {k: f[k] for k in ("fund", "market_value", "weight", "duration", "yield") if f[k] is not None}}
+                for f in members]
+        out.append({"row_type": "subtotal", "cells": {"fund": f"Total {cls.lower()}",
+                                                      **{k: v for k, v in _summary(members).items() if v is not None}}})
+    out.append({"row_type": "total", "cells": {"fund": "Total portfolio", **{k: v for k, v in _summary(funds).items() if v is not None}}})
+    return {"rows": out}
+
+
+COMPARISON = [("Market value", "market_value", "currency"), ("Weight", "weight", "percent"), ("1-year return", "one_year_return", "signed"),
+              ("Yield", "yield", "percent"), ("Duration (yrs)", "duration", "decimal"), ("Holdings", "holdings", "count")]
+
+
+def fund_comparison(funds: list[dict]) -> dict:
+    """The transposed table: one column per fund (largest first), one row per statistic, with its kind."""
+    order = sorted(funds, key=lambda f: (-f["market_value"], f["fund"]))
+    return {"columns": [{"fund": f["fund"]} for f in order],
+            "rows": [{"row_type": kind, "cells": {"statistic": label, "value": [f[key] for f in order]}} for label, key, kind in COMPARISON]}
 
 
 def sample_payload(transactions: int | None = None, portfolio_id: str = "GBP") -> dict[str, Any]:
@@ -405,7 +503,8 @@ def sample_manifest(template: bytes | None = None, variant: str = "v1"):
 
     template = template or build_template(variant)
     d = analyze(template, "quarterly-investment-report")["manifest"]
-    sections = [None, None, "Portfolio summary", "Transactions", "Top 10 holdings", "Performance", "Market commentary", "Important information"]
+    sections = [None, None, "Portfolio summary", "Transactions", "Top 10 holdings", "Performance", "Funds by asset class",
+                "Fund comparison", "Market commentary", "Important information"]
     for spec, section in zip(d["slides"], sections):
         spec["section"] = section
     d["slides"][3]["include_if"] = "transactions.rows"  # no trades this quarter: the slide and its contents entry disappear
@@ -434,6 +533,13 @@ def sample_manifest(template: bytes | None = None, variant: str = "v1"):
             slot["row_types"] = {"detail": {"proto_row": 1}}
             slot["rules"] = [{"when": "excess < 0", "cell": "excess", "style": "negative"},
                              {"when": "excess > 0", "cell": "excess", "style": "positive"}]
+        if slot["id"] == "fund_groups":
+            slot["row_types"] = {"group0": {"proto_row": 1}, "detail": {"proto_row": 2}, "subtotal": {"proto_row": 3}, "total": {"proto_row": 4}}
+            slot["options"].update(keep_with_next=["group0"], min_rows_last_page=3, continuation_title=" (continued)")
+            slot["description"] = "Funds grouped by asset class, with a subtotal per class and a total (built by the SQL)"
+        if slot["id"] == "fund_comparison":
+            slot["repeat_columns"]["max_per_slide"] = 5
+            slot["description"] = "One column per fund, one row per statistic; each row's kind sets its number format"
         if slot["id"] in ("performance_chart", "growth_chart"):
             slot["series_styles"] = {"portfolio": 0, "benchmark": 1}
         if slot["id"] in ("market_commentary", "outlook"):
@@ -449,7 +555,7 @@ def sample_data_workbook() -> bytes:
 
     wb = Workbook()
     sheets = {name: wb.create_sheet(name) for name in
-              ("portfolios", "allocation", "transactions", "holdings", "performance", "returns", "commentary")}
+              ("portfolios", "allocation", "transactions", "holdings", "performance", "returns", "funds", "commentary")}
     wb.remove(wb["Sheet"])
     sheets["portfolios"].append(["portfolio_id", "name", "client", "period_end", "market_value", "qtd_return", "ytd_return", "income"])
     sheets["allocation"].append(["portfolio_id", "asset_class", "market_value", "weight", "target", "sort"])
@@ -457,6 +563,8 @@ def sample_data_workbook() -> bytes:
     sheets["holdings"].append(["portfolio_id", "rank", "security", "sector", "market_value", "weight", "qtd_return"])
     sheets["performance"].append(["portfolio_id", "month_idx", "month", "series", "value"])
     sheets["returns"].append(["portfolio_id", "sort", "period", "portfolio", "benchmark"])
+    sheets["funds"].append(["portfolio_id", "fund", "asset_class", "class_sort", "market_value", "weight", "duration", "yield",
+                            "one_year_return", "holdings"])
     sheets["commentary"].append(["portfolio_id", "key", "text"])
     for pid in ("GBP", "GGP"):
         d = portfolio_data(pid)
@@ -473,6 +581,9 @@ def sample_data_workbook() -> bytes:
             sheets["performance"].append([pid, k, m, "Benchmark", d["benchmark_growth"][k]])
         for k, r in enumerate(d["returns"]):
             sheets["returns"].append([pid, k, r["period"], r["portfolio"], r["benchmark"]])
+        for f in d["funds"]:
+            sheets["funds"].append([pid, f["fund"], f["asset_class"], CLASS_ORDER.index(f["asset_class"]), f["market_value"], f["weight"],
+                                    f["duration"], f["yield"], f["one_year_return"], f["holdings"]])
         for key in ("market_commentary", "outlook", "disclosures"):
             sheets["commentary"].append([pid, key, d[key]])
     out = io.BytesIO()
@@ -556,6 +667,50 @@ fields:
       SELECT period, portfolio, benchmark, ROUND(portfolio - benchmark, 4) AS excess
       FROM returns WHERE portfolio_id = :portfolio_id ORDER BY sort
     shape: table
+  # Grouped table with summary rows, all from one query. ROLLUP adds a subtotal row per asset class and a grand
+  # total; GROUPING() tells them apart. Each column says how it summarises: market value and weight are summed,
+  # duration is a market-value-weighted average (funds without a duration don't count), yield a simple AVG.
+  # The group header rows ("Equity", "Fixed income", ...) are added by `group_header` when asset_class changes.
+  fund_groups:
+    query: |
+      SELECT
+        CASE WHEN GROUPING(asset_class) = 1 THEN 'total'
+             WHEN GROUPING(fund) = 1 THEN 'subtotal'
+             ELSE 'detail' END                                        AS rt,
+        asset_class,
+        CASE WHEN GROUPING(asset_class) = 1 THEN 'Total portfolio'
+             WHEN GROUPING(fund) = 1 THEN 'Total ' || lower(asset_class)
+             ELSE fund END                                            AS fund,
+        SUM(market_value)                                             AS market_value,
+        ROUND(SUM(weight), 4)                                         AS weight,
+        ROUND(SUM(duration * market_value)
+              / SUM(CASE WHEN duration IS NOT NULL THEN market_value END), 2) AS duration,
+        ROUND(AVG(yield), 4)                                          AS yield
+      FROM funds
+      WHERE portfolio_id = :portfolio_id
+      GROUP BY ROLLUP (asset_class, fund)
+      ORDER BY GROUPING(asset_class), MIN(class_sort), GROUPING(fund), SUM(market_value) DESC, fund
+    shape: table
+    map:
+      row_type: rt
+      group_header: {by: asset_class, cells: {asset_class: asset_class}}
+      cells: {fund: fund, market_value: market_value, weight: weight, duration: duration, yield: yield}
+  # Transposed table: one column per fund, one row per statistic. The query returns long rows (fund, statistic,
+  # value, kind); `shape: matrix` turns them into columns x rows. `kind` picks the row's example row, and so its
+  # format (currency, percent, number). Funds come out largest first because of the ORDER BY.
+  fund_comparison:
+    query: |
+      WITH f AS (SELECT * FROM funds WHERE portfolio_id = :portfolio_id)
+      SELECT fund, statistic, value, kind FROM (
+        SELECT fund, 'Market value' AS statistic, market_value AS value, 'currency' AS kind, 1 AS s, market_value AS mv FROM f
+        UNION ALL SELECT fund, 'Weight', weight, 'percent', 2, market_value FROM f
+        UNION ALL SELECT fund, '1-year return', one_year_return, 'signed', 3, market_value FROM f
+        UNION ALL SELECT fund, 'Yield', yield, 'percent', 4, market_value FROM f
+        UNION ALL SELECT fund, 'Duration (yrs)', duration, 'decimal', 5, market_value FROM f
+        UNION ALL SELECT fund, 'Holdings', holdings, 'count', 6, market_value FROM f
+      ) ORDER BY s, mv DESC, fund
+    shape: matrix
+    map: {column: fund, row: statistic, value: value, row_type: kind}
   market_commentary:
     query: SELECT text FROM commentary WHERE portfolio_id = :portfolio_id AND key = 'market_commentary'
     shape: value

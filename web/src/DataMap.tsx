@@ -61,7 +61,9 @@ export function Output({ row, shown }: { row: Json; shown?: string | null }) {
   if (row.kind === "table") {
     return (
       <div className="small">
-        <button className="link" onClick={() => setOpen(!open)}>{v.rows} row{v.rows === 1 ? "" : "s"}</button> · {v.columns.filter((c: string) => c !== "row_type").join(", ")}
+        <button className="link" onClick={() => setOpen(!open)}>{v.rows} row{v.rows === 1 ? "" : "s"}</button>
+        {v.repeated ? <> × {v.repeated.length} columns this time ({v.repeated.slice(0, 3).join(", ")}{v.repeated.length > 3 ? "…" : ""})</>
+          : <> · {v.columns.filter((c: string) => c !== "row_type").join(", ")}</>}
         {open && (
           <table className="grid compact mini"><thead><tr>{v.columns.map((c: string) => <th key={c}>{c}</th>)}</tr></thead>
             <tbody>{v.sample.map((r: Json, i: number) => <tr key={i}>{v.columns.map((c: string) => <td key={c}>{r[c] === null || r[c] === undefined ? "" : String(r[c])}</td>)}</tr>)}</tbody>

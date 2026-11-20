@@ -318,6 +318,8 @@ def _resolve(path: str, b: dict, params: dict, srcs: dict, log: list, item: dict
         return {"rows": _shape_table(rows, b.get("map") or {})}
     if shape == "chart":
         return _shape_chart(rows, b)
+    if shape == "matrix":
+        return _shape_matrix(rows, b.get("map") or {})
     raise ValueError(f"{path}: unknown shape '{shape}'")
 
 
@@ -348,6 +350,39 @@ def _shape_table(rows: list[dict], m: dict) -> list[dict]:
             row["style"] = r[m["style"]]
         out.append(row)
     return out
+
+
+def _shape_matrix(rows: list[dict], m: dict) -> dict:
+    """Long rows (one per row x column) -> a transposed table: {"columns": [...], "rows": [...]}.
+
+        map: {column: fund, row: statistic, value: value, row_type: kind}
+
+    One table column per distinct `column` value and one table row per distinct `row` value, both in the
+    order the query returns them; each row's `value` field is a list with one entry per column (None where the
+    query has no value). The row's `row_type` picks its example row, and with it its number format.
+    """
+    col_f, row_f, val_f = m.get("column", "column"), m.get("row", "row"), m.get("value", "value")
+    rt_f = m.get("row_type")
+    cols: list = []
+    order: list = []
+    table: dict = {}
+    kinds: dict = {}
+    for r in rows:
+        c, k = r.get(col_f), r.get(row_f)
+        if c not in cols:
+            cols.append(c)
+        if k not in table:
+            order.append(k)
+            table[k] = {}
+            kinds[k] = r.get(rt_f) if rt_f else None
+        table[k][c] = r.get(val_f)
+    out_rows = []
+    for k in order:
+        row: dict = {"cells": {row_f: k, val_f: [table[k].get(c) for c in cols]}}
+        if kinds[k]:
+            row["row_type"] = kinds[k]
+        out_rows.append(row)
+    return {"columns": [{col_f: c} for c in cols], "rows": out_rows}
 
 
 def _shape_chart(rows: list[dict], b: dict) -> dict:

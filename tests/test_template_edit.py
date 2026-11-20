@@ -195,5 +195,5 @@ def test_display_copy_fills_components_with_values():
     assert not any("{{" in t or "‹" in t for t in texts) and len(returns.table.rows) == len(_shape(T, 261, returns.shape_id).table.rows)
     first = pl["returns"]["rows"][0]
     assert (first.get("cells") or first)["period"] in texts
-    commentary = next(sh for sh in prs.slides.get(262).shapes if sh.name == "slot:market_commentary")
+    commentary = next(sh for s in prs.slides for sh in s.shapes if sh.name == "slot:market_commentary")
     assert "Global equities" in commentary.text_frame.text

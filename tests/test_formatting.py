@@ -150,6 +150,27 @@ def test_plan_merges_properties():
                     assert any(pa <= a and b <= pb for pa, pb in by_col[p]), (vals, cols, spans)
 
 
+def test_plan_merges_within_property():
+    """`within` columns never merge themselves, and no span crosses a change in them."""
+    rng = random.Random(23)
+    for _ in range(400):
+        n = rng.randint(0, 25)
+        types = [rng.choice(["detail", "detail", "total"]) for _ in range(n)]
+        vals = [[rng.choice(["N", "S"]), rng.choice(["Eq", "FI", ""]), "z"] for _ in range(n)]
+        spans = plan_merges(vals, types, [1], {"detail"}, within=[0])
+        for c, start, k in spans:
+            assert c == 1 and k >= 2
+            rows = range(start, start + k)
+            assert len({vals[r][0] for r in rows}) == 1, "span crosses a change in the bounding column"
+            assert all(types[r] == "detail" and vals[r][1] == vals[start][1] != "" for r in rows)
+
+
+def test_plan_merges_within_example():
+    v = [["North", "Equity"], ["North", "Equity"], ["South", "Equity"], ["South", "Equity"]]
+    assert plan_merges(v, ["detail"] * 4, [1], {"detail"}) == [(1, 0, 4)]  # crosses regions
+    assert plan_merges(v, ["detail"] * 4, [1], {"detail"}, within=[0]) == [(1, 0, 2), (1, 2, 2)]
+
+
 def test_plan_merges_hierarchy():
     v = [["N", "W"], ["N", "W"], ["S", "W"], ["S", "W"]]
     assert sorted(plan_merges(v, ["detail"] * 4, [0, 1], {"detail"})) == [(0, 0, 2), (0, 2, 2), (1, 0, 2), (1, 2, 2)]
