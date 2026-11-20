@@ -12,7 +12,8 @@ from pptx.oxml.ns import qn
 
 from . import text as T
 from .fonts import FontResolver
-from .models import (ChartSlot, ImageSlot, Locator, Manifest, RowTypeSpec, SlideSpec, TableSlot, TextSlot, TocSlot)
+from .models import (ChartSlot, ImageSlot, Locator, Manifest, RepeatColumns, RowTypeSpec, SlideSpec, TableSlot, TextSlot,
+                     TocSlot)
 from .ooxml import iter_shapes
 from .render import XY_TYPES
 from .template_edit import paragraphs
@@ -69,15 +70,27 @@ def analyze_table(gframe, slot_id: str, locator: Locator) -> tuple[TableSlot, li
         columns.append(name)
     # dot tokens override column names and hint at types
     column_formats: dict[str, str] = {}
+    all_fields: list[str] = []
     for tr in trs[header_rows:]:
         for k, tc in enumerate(tr.findall(qn("a:tc"))):
             for path, filters in T.find_tokens(_cell_text(tc)):
+                if path.startswith(".") and len(path) > 1 and path[1:] not in all_fields:
+                    all_fields.append(path[1:])
                 if path.startswith(".") and k < len(columns):
                     columns[k] = path[1:]
                     if filters.strip("| ") and path[1:] not in column_formats:
                         column_formats[path[1:]] = filters.strip("| ")
     seen = Counter()
     columns = [c if not seen.update([c]) and seen[c] == 1 else f"{c}_{seen[c]}" for c in columns]
+    # a dot token in the header row marks a repeated column (a transposed table: one column per fund, say)
+    repeat = None
+    if header_rows:
+        for k, tc in enumerate(trs[0].findall(qn("a:tc"))):
+            fields = [p[1:] for p, _ in T.find_tokens(_cell_text(tc)) if p.startswith(".") and len(p) > 1]
+            if fields:
+                repeat = RepeatColumns(proto_col=k, fields=fields)
+                notes.append(f"column {k + 1} repeats once per entry of the data's `columns` ({', '.join(fields)} in the header)")
+                break
     data_rows = trs[header_rows:]
     row_types: "OrderedDict[str, RowTypeSpec]" = OrderedDict()
     sig_rows: "OrderedDict[tuple, list[int]]" = OrderedDict()
@@ -119,7 +132,7 @@ def analyze_table(gframe, slot_id: str, locator: Locator) -> tuple[TableSlot, li
     order = ["group0", "group1", "group2", "detail", "total"]
     ordered = OrderedDict(sorted(row_types.items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else 99))
     slot = TableSlot(id=slot_id, locator=locator, columns=columns, header_rows=header_rows, row_types=dict(ordered),
-                     column_formats=column_formats,
+                     column_formats=column_formats, repeat_columns=repeat, fields=[f for f in all_fields if f not in columns],
                      style_map={"negative": {"font_color": "#C00000"}, "highlight": {"fill": "#FFF2CC", "bold": True}})
     return slot, notes
 
@@ -333,6 +346,12 @@ def carry_over(base: Manifest, cand: Manifest, cand_slides: list[dict], table_ro
                 if len(cs.columns) != len(merged.columns):
                     merged.columns = cs.columns
                 merged.column_formats = {**merged.column_formats, **cs.column_formats}  # formats typed in the file win
+                if cs.repeat_columns is None:
+                    merged.repeat_columns = None
+                elif merged.repeat_columns is None:
+                    merged.repeat_columns = cs.repeat_columns
+                else:
+                    merged.repeat_columns = merged.repeat_columns.model_copy(update={"proto_col": cs.repeat_columns.proto_col, "fields": cs.repeat_columns.fields})
             out_slots.append(merged)
             matched.append({"slot": cs.id, "base_slot": b.id, "by": how})
             if b.id != cs.id:

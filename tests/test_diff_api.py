@@ -48,7 +48,7 @@ def test_api_end_to_end():
     assert "slide" not in c["schema"]["properties"], "{{slide.number}} is filled by the engine, not the payload"
     r = client.post("/api/render", files={"template": ("t.pptx", t1)},
                     data={"manifest": json.dumps(s["manifest"]), "payload": json.dumps(s["payload"])}).json()
-    assert r["report"]["ok"] and r["report"]["slides_out"] == 9  # transactions spill onto a second slide
+    assert r["report"]["ok"] and r["report"]["slides_out"] == 13  # transactions, funds (down) and fund comparison (sideways) spill
     raw = client.post("/api/render?format=pptx", files={"template": ("t.pptx", t1)},
                       data={"manifest": json.dumps(s["manifest"]), "payload": json.dumps(s["payload"])})
     assert raw.headers["X-Render-Ok"] == "true" and raw.content[:2] == b"PK"
@@ -83,7 +83,7 @@ def test_batch_plan_and_run():
     r = client.post("/api/batch", files={"template": ("t.pptx", base64.b64decode(s["files"]["template_v1"])), "data": ("d.xlsx", data)},
                     data={"manifest": json.dumps(s["manifest"]), "bindings": s["bindings"], "param": "portfolio_id",
                           "values": json.dumps(["GBP", "GGP", "MISSING"])}).json()
-    assert [(x["value"], x["ok"], x["slides"]) for x in r["runs"]][:2] == [("GBP", True, 9), ("GGP", True, 10)]
+    assert [(x["value"], x["ok"], x["slides"]) for x in r["runs"]][:2] == [("GBP", True, 13), ("GGP", True, 14)]
     assert r["runs"][2]["ok"] is False and r["runs"][2]["errors"]
     names = zipfile.ZipFile(io.BytesIO(base64.b64decode(r["zip_b64"]))).namelist()
     assert "quarterly-investment-report-GBP.pptx" in names and "failed/quarterly-investment-report-MISSING.pptx" in names

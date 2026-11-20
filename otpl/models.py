@@ -98,6 +98,7 @@ class MergeSpec(_Model):
     """
 
     columns: list[str] = Field(default_factory=list)
+    within: list[str] = Field(default_factory=list, description="Columns that bound the runs without merging themselves: a run breaks where any of them changes (e.g. merge Sector within Region)")
     row_types: list[str] = Field(default_factory=lambda: ["detail"], description="Only rows of these types merge; any other row breaks the run")
     mode: Literal["merge", "blank"] = Field(default="merge", description="'merge' spans the cells (rowSpan); 'blank' keeps the cells and hides the repeats")
 
@@ -138,9 +139,26 @@ class TextSlot(_SlotBase):
     options: TextOptions = Field(default_factory=TextOptions)
 
 
+class RepeatColumns(_Model):
+    """A transposed table: one template column (the example column) is repeated for each entry of the data's
+    `columns` list, e.g. one column per fund with statistics as rows.
+
+    Header cells of the example column read the column's own fields ({{.fund}}); body cells read the row's
+    fields, where a list-valued field holds one value per column ({"statistic": "Return", "value": [0.12, 0.08]}).
+    The example column's width is shared by the columns on a slide; more than `max_per_slide` columns continue
+    on extra slides, with the other columns repeated.
+    """
+
+    proto_col: int = Field(ge=0, description="Index of the example column in the template table")
+    fields: list[str] = Field(default_factory=list, description="Fields each entry of `columns` has (from the header's dot tokens)")
+    max_per_slide: int = Field(default=6, ge=1)
+    continuation_title: Optional[str] = Field(default=" ({first}–{last} of {total})", description="Title suffix when the columns need more than one slide")
+
+
 class TableSlot(_SlotBase):
     type: Literal["table"] = "table"
     columns: list[str]
+    fields: list[str] = Field(default_factory=list, description="Other fields the example rows read (e.g. a group header row's {{.asset_class}}), besides the columns")
     column_formats: dict[str, str] = Field(default_factory=dict, description="column -> formatter chain, e.g. {'revenue': 'currency'}")
     header_rows: int = 1
     row_types: dict[str, RowTypeSpec]
@@ -148,6 +166,7 @@ class TableSlot(_SlotBase):
     rules: list[Rule] = Field(default_factory=list)
     allow_inline_style: bool = False
     merge: Optional[MergeSpec] = None
+    repeat_columns: Optional[RepeatColumns] = None
     options: TableOptions = Field(default_factory=TableOptions)
 
 

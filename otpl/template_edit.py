@@ -304,6 +304,9 @@ def _fill_components(prs, manifest, payload: dict, locale: str) -> set[tuple[int
         try:
             if isinstance(slot, TableSlot):
                 rows = value.get("rows", []) if isinstance(value, dict) else value
+                rc = slot.repeat_columns
+                cols = (value.get("columns") or [])[: rc.max_per_slide] if rc is not None and isinstance(value, dict) else []
+                n = R.expand_columns(sh.table._tbl, slot, cols, locale) if rc is not None else 1
                 trs = list(sh.table._tbl.tr_lst)
                 default_rt = "detail" if "detail" in slot.row_types else next(iter(slot.row_types), None)
                 for rt, spec in slot.row_types.items():
@@ -311,6 +314,8 @@ def _fill_components(prs, manifest, payload: dict, locale: str) -> set[tuple[int
                     if row is None or spec.proto_row >= len(trs):
                         continue
                     cells = row.get("cells") if isinstance(row.get("cells"), dict) else row
+                    if rc is not None:
+                        cells = {**cells, **{f"__c{j}": R.column_cells(cells, cols, j) for j in range(n)}}
                     for tc in trs[spec.proto_row].findall(qn("a:tc")):
                         R._replace_dot_tokens(tc, cells, locale, [])
             elif isinstance(slot, ChartSlot) and isinstance(value, dict):

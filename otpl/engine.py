@@ -72,6 +72,9 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
             continue
         work.append((slide, sid, payload))
 
+    # ---- 1b. transposed tables with more columns than fit: one slide per slice of the columns
+    work = _split_wide_tables(prs, work, slot_by_slide, report)
+
     # ---- 2. fill
     global_styles = manifest.style_map
     table_jobs = []
@@ -84,6 +87,7 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
         missing_tokens.update(ctx.missing)
         for e in ctx.errors:
             report.add("warning", "format_error", e, slide=src_id)
+        overrides = scope.get(_OVERRIDES) or {}
         for slot in slot_by_slide.get(src_id, []):
             if isinstance(slot, TocSlot):
                 continue  # filled after pagination, once page numbers are known
@@ -91,11 +95,13 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
             if sh is None:
                 report.add("error", "shape_missing", f"shape {slot.locator.shape_id} ('{slot.locator.shape_name}') not found", slot.id, src_id)
                 continue
-            item = scope.get("item")
-            if isinstance(item, dict) and slot.id in item:
-                value = item[slot.id]
+            if slot.id in overrides.get("skip", ()):  # a column-continuation slide keeps only the wide table
+                remove_shape(sh)
+                continue
+            if slot.id in overrides.get("values", {}):
+                value = overrides["values"][slot.id]
             else:
-                value = T.lookup(scope, slot.id)
+                value = _slot_value(scope, slot)
             if value is T.MISSING:
                 if not slot.optional:
                     report.add("error", "slot_missing", "no data for required slot", slot.id, src_id)
@@ -255,6 +261,63 @@ def _title_shape(slide, name: str | None):
     return None
 
 
+_OVERRIDES = "__overrides__"
+
+
+def _slot_value(scope: dict, slot) -> Any:
+    item = scope.get("item")
+    if isinstance(item, dict) and slot.id in item:
+        return item[slot.id]
+    return T.lookup(scope, slot.id)
+
+
+def _split_wide_tables(prs, work: list, slot_by_slide: dict, report) -> list:
+    """A transposed table with more columns than `max_per_slide`: clone its slide once per slice of the columns.
+
+    Each copy gets its slice of `columns` and of every list-valued cell; copies after the first keep only the
+    table (and `continuation_keep`). The title says which columns the slide shows. One wide table per slide.
+    """
+    out = []
+    for inst, sid, scope in work:
+        wide = None
+        for slot in slot_by_slide.get(sid, []):
+            rc = getattr(slot, "repeat_columns", None)
+            if rc is None:
+                continue
+            value = _slot_value(scope, slot)
+            cols = value.get("columns") if isinstance(value, dict) else None
+            if isinstance(cols, list) and len(cols) > rc.max_per_slide:
+                wide = (slot, value, cols)
+                break
+        if wide is None:
+            out.append((inst, sid, scope))
+            continue
+        slot, value, cols = wide
+        rc, k = slot.repeat_columns, slot.repeat_columns.max_per_slide
+        slices = [(a, min(a + k, len(cols))) for a in range(0, len(cols), k)]
+        base_idx = slide_index(prs, inst)
+        instances = [inst] + [clone_slide(prs, inst, insert_at=base_idx + i) for i in range(1, len(slices))]
+        keep = {slot.id, *slot.options.continuation_keep}
+        for i, (target, (a, b)) in enumerate(zip(instances, slices)):
+            rows = []
+            for row in value.get("rows") or []:
+                if isinstance(row, dict) and isinstance(row.get("cells"), dict):
+                    cells = {f: (v[a:b] if isinstance(v, list) else v) for f, v in row["cells"].items()}
+                    row = {**row, "cells": cells}
+                rows.append(row)
+            part = {**value, "columns": cols[a:b], "rows": rows}
+            skip = [] if i == 0 else [o.id for o in slot_by_slide.get(sid, []) if o.id not in keep]
+            if rc.continuation_title:
+                title = _title_shape(target, slot.options.title_shape)
+                if title is not None and title.has_text_frame and title.text_frame.paragraphs:
+                    p = title.text_frame.paragraphs[0]
+                    suffix = rc.continuation_title.format(first=a + 1, last=b, total=len(cols), page=i + 1, pages=len(slices))
+                    (p.runs[-1] if p.runs else p.add_run()).text = (p.runs[-1].text if p.runs else "") + suffix
+            out.append((target, sid, {**scope, _OVERRIDES: {"values": {slot.id: part}, "skip": skip}}))
+        report.add("info", "columns_split", f"{len(cols)} columns over {len(slices)} slides ({k} per slide)", slot.id, sid)
+    return out
+
+
 def _layout_table(prs, slide, src_id, sh, slot: TableSlot, types, sr: SlotReport, resolver, report, slot_by_slide, paginated):
     o = slot.options
     H = slot.header_rows
@@ -299,7 +362,7 @@ def _layout_table(prs, slide, src_id, sh, slot: TableSlot, types, sr: SlotReport
             return
         report.add("warning", "table_shrink_insufficient", f"still overflows at {scale:.0%}; paginating", slot.id, src_id)
         policy = "paginate"
-    if policy == "paginate" and src_id in paginated:
+    if policy == "paginate" and slide.slide_id in paginated:
         report.add("warning", "second_paginating_table", "only one table per slide can paginate; truncating this one", slot.id, src_id)
         policy = "truncate"
     if policy == "truncate":
@@ -307,7 +370,7 @@ def _layout_table(prs, slide, src_id, sh, slot: TableSlot, types, sr: SlotReport
         report.add("warning", "table_truncated", f"showing {sr.rows} of {len(data)} rows", slot.id, src_id)
         return
     # paginate
-    paginated.add(src_id)
+    paginated.add(slide.slide_id)
     cont_top = o.continuation_top_in * 72 if o.continuation_top_in is not None else top
     cont_cap = (max_bottom - cont_top) * margin - (sum(hdr) if o.repeat_header else 0)
     pages, warns = plan_pages(data, types, first_cap, cont_cap, set(o.keep_with_next), o.min_rows_last_page)
