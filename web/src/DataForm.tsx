@@ -123,6 +123,7 @@ function SlotField({ path, info, value, onChange }: { path: string; info: Json; 
       </fieldset>
     );
   }
+  if (info.kind === "table" && info.repeat_columns) return <fieldset className="group">{head}<MatrixGrid info={info} value={value} onChange={onChange} /></fieldset>;
   if (info.kind === "table") return <fieldset className="group">{head}<TableGrid info={info} value={value} onChange={onChange} /></fieldset>;
   if (info.kind === "chart") return <fieldset className="group">{head}<ChartGrid info={info} value={value} onChange={onChange} /></fieldset>;
   if (info.kind === "image") {
@@ -137,6 +138,86 @@ function SlotField({ path, info, value, onChange }: { path: string; info: Json; 
     );
   }
   return null;
+}
+
+// ------------------------------------------------------------------ transposed tables: one column per item
+/** Edits {columns: [{fund}], rows: [{row_type, cells: {statistic, value: [..one per column..]}}]} as the grid it
+ *  becomes on the slide: one column per fund, one row per statistic. */
+function MatrixGrid({ info, value, onChange }: { info: Json; value: Json; onChange: (v: Json) => void }) {
+  const rep: string = info.repeat_columns.column;
+  const key: string = info.repeat_columns.fields?.[0] ?? "name";
+  const labels: string[] = (info.columns ?? []).filter((c: string) => c !== rep);
+  const types: string[] = info.row_types ?? [];
+  const cols: Json[] = Array.isArray(value?.columns) ? value.columns : [];
+  const rows: Json[] = Array.isArray(value?.rows) ? value.rows : [];
+  const [paste, setPaste] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+  const set = (c: Json[], r: Json[]) => onChange({ ...(value ?? {}), columns: c, rows: r });
+  const vals = (r: Json) => (Array.isArray(r.cells?.[rep]) ? r.cells[rep] : []);
+  const setVal = (i: number, j: number, v: Json) => set(cols, rows.map((r, k) => {
+    if (k !== i) return r;
+    const a = [...vals(r)];
+    while (a.length < cols.length) a.push(null);
+    a[j] = v;
+    return { ...r, cells: { ...(r.cells ?? {}), [rep]: a } };
+  }));
+
+  function applyPaste(text: string) {
+    // first row: label header(s), then one heading per column (e.g. fund names); optional row_type column
+    const { header, rows: data } = parseTsv(text);
+    const typeAt = header.findIndex((h) => ["row_type", "type", "kind"].includes(norm(h)));
+    const labelAt = header.map((h, i) => (i !== typeAt && labels.some((l) => norm(l) === norm(h)) ? i : -1)).filter((i) => i >= 0);
+    const first = Math.max(typeAt, ...labelAt, labelAt.length ? -1 : 0) + 1;
+    const names = header.slice(first);
+    const newRows = data.map((r) => ({
+      ...(typeAt >= 0 && types.includes(r[typeAt]?.trim()) ? { row_type: r[typeAt].trim() } : { row_type: types[0] }),
+      cells: {
+        ...Object.fromEntries((labelAt.length ? labelAt : [0]).map((i) => [labels.find((l) => norm(l) === norm(header[i])) ?? labels[0], r[i]])),
+        [rep]: names.map((_, j) => (r[first + j] ?? "").trim() === "" ? null : parseValue(r[first + j])),
+      },
+    }));
+    set(names.map((n) => ({ [key]: n })), newRows);
+    setNote(`${names.length} column(s) × ${newRows.length} row(s) loaded.`);
+    setPaste(null);
+  }
+
+  return (
+    <>
+      <p className="muted small">One column per <b>{key}</b> (any number; more than fit continue on the next slide), one row per <b>{labels.join(" / ")}</b>. Each row's type sets how its numbers look.</p>
+      <div className="grid-scroll">
+        <table className="grid edit">
+          <thead><tr><th>Row type</th>{labels.map((l) => <th key={l}>{l}</th>)}
+            {cols.map((c, j) => (
+              <th key={j}><input value={show(c?.[key])} aria-label={`${key} ${j + 1}`} onChange={(e) => set(cols.map((x, k) => (k === j ? { ...x, [key]: e.target.value } : x)), rows)} />
+                <button className="link" title={`Remove this ${key}`} onClick={() => set(cols.filter((_, k) => k !== j), rows.map((r) => ({ ...r, cells: { ...r.cells, [rep]: vals(r).filter((_: Json, k: number) => k !== j) } })))}>✕</button></th>
+            ))}
+            <th><button className="link" onClick={() => set([...cols, { [key]: `New ${key}` }], rows)}>+ {key}</button></th></tr></thead>
+          <tbody>{rows.map((r, i) => (
+            <tr key={i}>
+              <td><select value={r.row_type ?? types[0]} onChange={(e) => set(cols, rows.map((x, k) => (k === i ? { ...x, row_type: e.target.value } : x)))}>
+                {types.map((t) => <option key={t}>{t}</option>)}</select></td>
+              {labels.map((l) => <td key={l}><input value={show(r.cells?.[l])} aria-label={`${l} row ${i + 1}`}
+                onChange={(e) => set(cols, rows.map((x, k) => (k === i ? { ...x, cells: { ...(x.cells ?? {}), [l]: e.target.value } } : x)))} /></td>)}
+              {cols.map((_, j) => <td key={j}><input value={show(vals(r)[j])} aria-label={`row ${i + 1} ${key} ${j + 1}`} onChange={(e) => setVal(i, j, parseValue(e.target.value))} /></td>)}
+              <td><button className="link" title="Delete row" onClick={() => set(cols, rows.filter((_, k) => k !== i))}>✕</button></td>
+            </tr>))}</tbody>
+        </table>
+      </div>
+      <div className="row small">
+        <button className="secondary" onClick={() => set(cols, [...rows, { row_type: types[0], cells: { [rep]: cols.map(() => null) } }])}>+ Row</button>
+        <button className="secondary" onClick={() => setPaste("")}>Paste from Excel…</button>
+        <span className="muted">{cols.length} {key} column(s) × {rows.length} rows · {note}</span>
+      </div>
+      {paste !== null && (
+        <div className="paste-box">
+          <p className="small">Paste the grid as it looks on the slide: the first row is <code>{labels[0]}</code> then one heading per {key}; add a <code>row_type</code> column ({types.join(" / ")}) first to set each row's format.</p>
+          <textarea rows={6} value={paste} onChange={(e) => setPaste(e.target.value)} placeholder={["row_type", labels[0], `${key} 1`, `${key} 2`].join("\t")} autoFocus />
+          <div className="row"><button disabled={!paste.trim()} onClick={() => applyPaste(paste)}>Replace the grid</button>
+            <button className="link" onClick={() => setPaste(null)}>cancel</button></div>
+        </div>
+      )}
+    </>
+  );
 }
 
 // ------------------------------------------------------------------ tables

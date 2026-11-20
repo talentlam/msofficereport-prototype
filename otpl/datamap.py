@@ -72,7 +72,12 @@ def preview(kind: str, v: Any) -> Any:
         flat = [{**({"row_type": r["row_type"]} if r.get("row_type") else {}), **(r.get("cells") if isinstance(r.get("cells"), dict) else
                  {k: x for k, x in r.items() if k not in ("row_type", "style", "styles")})} for r in rows]
         cols = list(dict.fromkeys(k for r in flat[:50] for k in r))
-        return {"rows": len(rows), "columns": cols, "sample": flat[:PREVIEW_ROWS]}
+        out = {"rows": len(rows), "columns": cols, "sample": flat[:PREVIEW_ROWS]}
+        if isinstance(v.get("columns"), list):  # a transposed table: one column per entry
+            out["repeated"] = [next(iter(c.values()), "") if isinstance(c, dict) and c else str(c) for c in v["columns"]]
+            out["sample"] = [{k: (", ".join("" if x is None else str(x) for x in val[:4]) + ("…" if len(val) > 4 else "")) if isinstance(val, list) else val
+                              for k, val in r.items()} for r in out["sample"]]
+        return out
     if kind == "chart" and isinstance(v, dict):
         series = v.get("series") or []
         return {"categories": len(v.get("categories") or []), "series": [s.get("name") for s in series if isinstance(s, dict)],

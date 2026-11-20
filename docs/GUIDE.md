@@ -68,6 +68,10 @@ If you want a specific name (for example `summary` for a commentary box), use Po
 
 > **Tip:** only one table per slide can spill onto extra slides. Put a long table on a slide of its own.
 
+### Tables with a column per fund (or per anything)
+
+If the number of columns changes, for example one column per fund the portfolio holds, keep one example column and type `{{.fund}}` in its header and `{{.value}}` in its cells. The app repeats that column for each fund; if there are more than fit, the table continues on the next slide. Each row is a kind of statistic, so give each its own example row formatted the way it should look (a percent row, a dollar row, a plain number row). The sample's **Fund comparison** slide shows how.
+
 ### Contents page and page numbers
 
 Slide numbers change with the data: a long transactions list adds slides, and an empty one removes its slide. So don't type page numbers; let the report fill them in.

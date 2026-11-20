@@ -517,6 +517,73 @@ function ColumnFormats({ slot, update, ctx }: { slot: Json; update: (p: Json) =>
   );
 }
 
+/** Per row type: the format of each value in its example row. In a transposed table the rows are the statistics
+ *  (a percent row, a currency row, …), so this is where numbers get their look. Edits the template's tokens. */
+function RowFormats({ slot, ctx }: { slot: Json; ctx: SlotCtx }) {
+  const shape = ctx.analysis?.slides?.find((s: Json) => s.slide_id === slot.locator.slide_id)?.shapes.find((x: Json) => x.shape_id === slot.locator.shape_id);
+  const base = { slide_id: slot.locator.slide_id, shape_id: slot.locator.shape_id };
+  const rows = Object.entries(slot.row_types ?? {}).map(([rt, spec]: [string, Json]) => {
+    const paras: Json[] = (shape?.paragraphs ?? []).filter((p: Json) => p.cell && p.cell[0] === spec.proto_row);
+    const label = paras.find((p) => p.cell[1] === 0)?.text.replace(/\{\{\s*@row[^}]*\}\}/g, "").replace(/\{\{\s*\.?([\w.]+)[^}]*\}\}/g, "‹$1›") ?? "";
+    const tokens = paras.filter((p) => p.cell[1] > 0).flatMap((p) => [...p.text.matchAll(TOKEN)]
+      .filter((m) => m[1].trim().startsWith(".") && m[1].trim().length > 1).map((m) => ({ p, m })));
+    return { rt, label, tokens };
+  });
+  return (
+    <table className="grid compact">
+      <thead><tr><th>Row type</th><th>Example row</th><th>Values shown as</th></tr></thead>
+      <tbody>{rows.map(({ rt, label, tokens }) => (
+        <tr key={rt}>
+          <td><code>{rt}</code></td>
+          <td className="small muted">{label.slice(0, 40)}</td>
+          <td>{tokens.length ? tokens.map(({ p, m }, k) => {
+            const filters = (m[2] ?? "").replace(/^\|/, "").split("|").map((f: string) => f.trim()).filter(Boolean);
+            const dflt = filters.filter((f: string) => f.startsWith("default")).map((f: string) => `|${f}`).join("");
+            const cur = filters.filter((f: string) => !f.startsWith("default")).join("|");
+            const path = m[1].trim();
+            return (
+              <div key={k} className="row">
+                {tokens.length > 1 && <span className="tok tok-col">{path.slice(1)}</span>}
+                <FormatSelect value={cur} locale={ctx.manifest.locale} label={`Format of ${rt} row`} kindHint={fmtKind(cur) === "text" ? "number" : undefined}
+                  onChange={(f) => ctx.editTemplate(`Showed ${rt} rows as ${f || "typed"}`, [{
+                    op: "replace_range", ...base, frame: p.frame, para: p.para, start: m.index!, end: m.index! + m[0].length,
+                    text: `{{${path}${f ? `|${f}` : ""}${dflt}}}`,
+                  }])} />
+                {ctx.dev && <span className="mono small muted">{m[0]}</span>}
+              </div>
+            );
+          }) : <span className="muted small">no values (text only)</span>}</td>
+        </tr>
+      ))}</tbody>
+    </table>
+  );
+}
+
+/** A transposed table: one template column repeated for each item of the data (one column per fund, say). */
+function RepeatColumnsEditor({ slot, update }: { slot: Json; update: (p: Json) => void }) {
+  const rc = slot.repeat_columns;
+  return (
+    <div className="repeat-cols">
+      <label className="inline"><input type="checkbox" checked={!!rc} onChange={(e) => update({ repeat_columns: e.target.checked
+        ? { proto_col: Math.min(1, slot.columns.length - 1), fields: [], max_per_slide: 6, continuation_title: " ({first}–{last} of {total})" } : null })} />
+        <b>Repeat a column for each item</b> <span className="muted small">(a transposed table: e.g. one column per fund, statistics as rows)</span></label>
+      {rc && (<>
+        <div className="form-row">
+          <label>Example column (repeated)<select value={rc.proto_col} onChange={(e) => update({ repeat_columns: { ...rc, proto_col: Number(e.target.value) } })}>
+            {slot.columns.map((c: string, i: number) => <option key={i} value={i}>{i + 1}. {c}</option>)}</select></label>
+          <label>Columns per slide<input type="number" min={1} value={rc.max_per_slide} onChange={(e) => update({ repeat_columns: { ...rc, max_per_slide: Math.max(1, Number(e.target.value)) } })} /></label>
+        </div>
+        <label>Title when it continues on more slides<input value={rc.continuation_title ?? ""} placeholder=" ({first}–{last} of {total})"
+          onChange={(e) => update({ repeat_columns: { ...rc, continuation_title: e.target.value || null } })} /></label>
+        <p className="small muted">
+          {rc.fields?.length ? <>Each column's header shows its <code>{rc.fields.join(", ")}</code>. </> : <>Type a placeholder such as <code>{"{{.fund}}"}</code> in this column's header so each column shows its name. </>}
+          The data lists the columns (<code>columns: [{"{"}{rc.fields?.[0] ?? "fund"}: …{"}"}]</code>) and each row gives one value per column. The example column's width is shared by the columns on a slide; more continue on the next slide, with the other columns repeated.
+        </p>
+      </>)}
+    </div>
+  );
+}
+
 function SlotEditor({ slot, update, ctx }: { slot: Json; update: (p: Json) => void; ctx?: SlotCtx }) {
   const dev = ctx?.dev ?? true;
   const [id, setId] = useState(slot.id);
@@ -566,9 +633,17 @@ function SlotEditor({ slot, update, ctx }: { slot: Json; update: (p: Json) => vo
           <label>Lowest table edge (in)<input type="number" step="0.1" placeholder="slide height − 0.5" value={o.max_bottom_in ?? ""} onChange={(e) => setOpt({ max_bottom_in: e.target.value === "" ? null : Number(e.target.value) })} /></label>
         </div>
         <label>Title suffix on continuation slides<input value={o.continuation_title ?? ""} onChange={(e) => setOpt({ continuation_title: e.target.value || null })} /></label>
-        {ctx && (<>
+        <RepeatColumnsEditor slot={slot} update={update} />
+        {ctx && slot.repeat_columns && (<>
+          <span className="label">Row formats <span className="muted small">(each row type is a kind of statistic: pick how its numbers look)</span></span>
+          <RowFormats slot={slot} ctx={ctx} />
+        </>)}
+        {ctx && !slot.repeat_columns && (<>
           <span className="label">Number formats</span>
           <ColumnFormats slot={slot} update={update} ctx={ctx} />
+          {Object.keys(slot.row_types ?? {}).length > 1 && (
+            <details className="small"><summary>Formats by row type (e.g. a subtotal shown differently)</summary><RowFormats slot={slot} ctx={ctx} /></details>
+          )}
         </>)}
         <span className="label">Styles <span className="muted small">(named looks that rows and rules use; the data says “highlight”, never a colour)</span></span>
         {dev ? <>
@@ -589,6 +664,11 @@ function SlotEditor({ slot, update, ctx }: { slot: Json; update: (p: Json) => vo
           <label>Repeated values<select value={slot.merge?.mode ?? "merge"} disabled={!slot.merge} onChange={(e) => update({ merge: { ...slot.merge, mode: e.target.value } })}>
             <option value="merge">merge cells</option><option value="blank">blank the repeats</option></select></label>
         </div>
+        {slot.merge && (
+          <label>…but only within (a merge never crosses a change in these columns, e.g. region)<input value={csv(slot.merge?.within)}
+            placeholder="optional" onChange={(e) => update({ merge: { ...slot.merge, within: parseCsv(e.target.value) } })} /></label>
+        )}
+        {slot.merge && <p className="small muted">Merges are worked out from the data on every render, so they follow any number of rows; a merged block that runs onto the next slide shows its label again at the top.</p>}
         <label className="inline"><input type="checkbox" checked={!!slot.allow_inline_style} onChange={(e) => update({ allow_inline_style: e.target.checked })} /> allow raw colours in data (escape hatch)</label>
       </>)}
       {slot.type === "chart" && (<>

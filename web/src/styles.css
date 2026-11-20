@@ -249,3 +249,4 @@ label.flash input { animation: flash 2.4s ease-out 2; }
 .placeholders-toggle button { font-weight: 600; }
 .rule-style { display: inline-flex; align-items: center; gap: 6px; padding: 2px 6px; border: 1px dashed #cbd5e1; border-radius: 6px; background: #f8fafc; }
 .rule-style .style-preview { font-size: 12px; padding: 1px 6px; }
+.repeat-cols { border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; background: #f8fafc; display: flex; flex-direction: column; gap: 6px; }
