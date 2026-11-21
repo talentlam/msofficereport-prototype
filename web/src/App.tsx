@@ -11,7 +11,7 @@ import { type EditExtra, type EditOp, SlideEditor } from "./SlideEditor";
 import { DataMap } from "./DataMap";
 import { SetupStep } from "./Setup";
 import { TYPE_LABEL } from "./FieldInfo";
-import { ChartFormatSelect, FormatSelect, RulesEditor, SeriesStylesEditor, StyleMapEditor } from "./StyleEditors";
+import { ChartFormatSelect, FormatSelect, RowTypeStyles, RulesEditor, SeriesStylesEditor, setThemeColors, StyleMapEditor } from "./StyleEditors";
 import { fmtKind, TOKEN } from "./placeholders";
 import { AssistBox, SlideSentences, TableSentences, TextSentences } from "./Sentences";
 
@@ -59,6 +59,7 @@ export default function App() {
   const [health, setHealth] = useState<Json>(null);
   const [template, setTemplate] = useState<File | null>(null);
   const [analysis, setAnalysis] = useState<Json>(null);
+  useEffect(() => { setThemeColors(analysis?.theme_colors); }, [analysis]);
   const [manifest, setManifest] = useState<Json>(null);
   const [payload, setPayload] = useState<Json>(null);
   const [bindings, setBindings] = useState("");
@@ -315,6 +316,23 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
       .catch((e) => { if (!cancelled) { setDisplay({ for: file, file: null }); setDisplayErr(String((e as Error).message ?? e)); } });
     return () => { cancelled = true; };
   }, [file]);
+  // "Sample values" in the slide editor: a display copy with each placeholder, table and chart filled from the data
+  const [valuesCopy, setValuesCopy] = useState<{ key: string; file: Blob } | null>(null);
+  const valuesKey = values && file && payload ? `${file.name}:${file.size}:${file.lastModified}:${JSON.stringify(payload).length}:${JSON.stringify(manifest).length}` : null;
+  useEffect(() => {
+    if (!values || !file) return;
+    if (!payload) { run("Making example data", async () => setPayload(await postJson("/api/sample-payload", { manifest }))); return; }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      postForm("/api/template/display", { template: file, payload: JSON.stringify(payload), manifest: JSON.stringify(manifest), locale: manifest.locale })
+        .then(async (r) => {
+          const b = r.file_b64 ? b64ToFile(r.file_b64, "values.pptx", PPTX) : await getBlob(r.download);
+          if (!cancelled && valuesKey) setValuesCopy({ key: valuesKey, file: b });
+        })
+        .catch((e) => { if (!cancelled) setDisplayErr(String((e as Error).message ?? e)); });
+    }, 400);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [values, file, payload, manifest]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (view !== "output" || !file || !payload) return;
     let cancelled = false;
@@ -399,7 +417,7 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
           controls={namesValues}
           inline={picked && analysis ? { slideId: picked.slide, node: (
             <div ref={editorRef}>
-              <SlideEditor slides={slides} size={analysis.slide_size} file={previewFile} manifest={manifest} payload={payload} bindings={bindings} dataWb={dataWb}
+              <SlideEditor slides={slides} size={analysis.slide_size} file={values ? (valuesCopy?.key === valuesKey ? valuesCopy!.file : valuesCopy?.file ?? previewFile) : previewFile} manifest={manifest} payload={payload} bindings={bindings} dataWb={dataWb}
                 picked={picked} setPicked={(p) => { pick(p); const sh = p && slides.find((x: Json) => x.slide_id === p.slide)?.shapes.find((x: Json) => x.shape_id === p.shape); if (sh?.slot_id) setSelected(sh.slot_id); }}
                 apply={editTemplate} history={history} close={() => setPicked(null)} values={values} setValues={setValues}
                 slotPanel={(id) => { const s = manifest.slots.find((x: Json) => x.id === id); return s ? <SlotEditor key={s.id} slot={s} update={(p) => updateSlot(s.id, p)} ctx={ctx} /> : null; }} />
@@ -697,6 +715,9 @@ function SlotEditor({ slot, update, ctx }: { slot: Json; update: (p: Json) => vo
             <details className="small"><summary>Formats by row type (e.g. a subtotal shown differently)</summary><RowFormats slot={slot} ctx={ctx} /></details>
           )}
         </>)}
+        <span className="label">How each kind of row looks</span>
+        <RowTypeStyles slot={slot} shared={ctx?.manifest?.style_map ?? {}} update={update}
+          looks={ctx?.analysis?.slides?.find((s: Json) => s.slide_id === slot.locator.slide_id)?.shapes.find((x: Json) => x.shape_id === slot.locator.shape_id)?.row_looks ?? null} />
         <span className="label">Styles <span className="muted small">(named looks that rows and rules use; the data says “highlight”, never a colour)</span></span>
         {dev ? <>
           <span className="muted small">Style map: semantic key → formatting; colours #RRGGBB or theme names like accent2</span>

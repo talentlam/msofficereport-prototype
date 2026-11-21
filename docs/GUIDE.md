@@ -195,6 +195,16 @@ The **Data shape** tab lists everything the template expects.
 
 ---
 
+### How each kind of row looks
+
+Click a table: **How each kind of row looks** shows the header, detail, group, subtotal and total rows as they'll
+appear. Each copies its example row in the PowerPoint table. Click **restyle** to change a row type's fill, text colour
+or bold/italic/underline without going back to PowerPoint; **reset to PowerPoint** undoes it. For fonts, sizes and
+borders, format the example row in PowerPoint and upload the deck again.
+
+In the slide editor, **Sample values** now fills the whole slide: placeholders, the first rows of each table and
+the charts.
+
 ### Say what each field is for
 
 On **2 · Data → Rules → data**, every field shows its type and a one-line description, suggested by the app (marked

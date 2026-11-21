@@ -397,6 +397,15 @@ it) and a **reviewed** tick.
   only: validation is unchanged). *Show data contract* lists it and downloads a **data dictionary (.csv)**.
   `POST /api/fields` returns it for any manifest (with examples from a payload).
 
+## 12e. How each kind of row looks
+
+A table's settings show **How each kind of row looks**: header, detail, group, subtotal and total rows with a preview
+built from their example row in PowerPoint (fill, text colour, bold/italic, font; the analysis returns these as
+`row_looks` per table, with the deck's `theme_colors`). **Restyle** adds a style named after the row type to the
+table's style map (fill, text colour, B/I/U), layered on top of the example row in every deck; **reset to PowerPoint**
+removes it. A shared style with that name applies too (marked *shared*). Precedence, later wins: example row →
+row-type style → conditional formatting → style keys sent in the data. Fonts, sizes and borders stay in PowerPoint.
+
 ## 12d. Optional vs required
 
 A **required** component or placeholder with no data is an error: the render report isn't ok. An **optional** one is
