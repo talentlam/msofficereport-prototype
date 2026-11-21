@@ -21,7 +21,7 @@ from .layout import plan_pages
 from .models import (EMU_PER_INCH, EMU_PER_PT, ChartSlot, ImageSlot, Manifest, RenderReport, RowTypeSpec, SlotReport, TableOptions,
                      TableSlot, TextSlot, TocSlot)
 from .ooxml import clone_slide, delete_slide, find_shape, iter_shapes, remove_shape, renumber_slide_parts, slide_index
-from .render import apply_font_scale, apply_merges, normalize_chart_ids, fill_chart, fill_image, fill_table, fill_text_slot, table_font_bases
+from .render import apply_font_scale, apply_merges, clear_optional_slot, normalize_chart_ids, fill_chart, fill_image, fill_table, fill_text_slot, table_font_bases
 
 
 def _sha(b: bytes) -> str:
@@ -105,6 +105,9 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
             if value is T.MISSING:
                 if not slot.optional:
                     report.add("error", "slot_missing", "no data for required slot", slot.id, src_id)
+                else:  # optional and absent: never let the template's example content or {{tokens}} show
+                    how = clear_optional_slot(sh, slot)
+                    report.add("info", "slot_absent", f"optional, no data: {how}", slot.id, src_id)
                 report.slots.append(SlotReport(slot=slot.id, type=slot.type, status="skipped"))
                 continue
             try:
@@ -123,8 +126,12 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
                 report.add("error", "slot_failed", f"{type(exc).__name__}: {exc}", slot.id, src_id)
                 sr = SlotReport(slot=slot.id, type=slot.type, status="error")
             report.slots.append(sr)
+    optional_tokens = set(manifest.optional_tokens)
     for path in sorted(missing_tokens):
-        report.add("error" if validate else "warning", "missing_token", f"no value for {{{{{path}}}}}")
+        if path in optional_tokens:  # optional: shown blank, by design
+            report.add("info", "optional_token_blank", f"no value for optional {{{{{path}}}}}: left blank")
+        else:
+            report.add("error" if validate else "warning", "missing_token", f"no value for {{{{{path}}}}}")
 
     for slide in prs.slides:
         for shp in iter_shapes(slide.shapes):

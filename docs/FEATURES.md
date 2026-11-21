@@ -397,6 +397,14 @@ it) and a **reviewed** tick.
   only: validation is unchanged). *Show data contract* lists it and downloads a **data dictionary (.csv)**.
   `POST /api/fields` returns it for any manifest (with examples from a payload).
 
+## 12d. Optional vs required
+
+A **required** component or placeholder with no data is an error: the render report isn't ok. An **optional** one is
+cleared so nothing from the template shows through: a table keeps only its header row (or is removed if it has none),
+a text box is emptied (keeping its font size), a chart or picture is removed, and an optional `{{placeholder}}` is
+left blank. The report notes each as info (`slot_absent`, `optional_token_blank`). Before, an optional table kept its
+example rows with raw `{{.field}}` tokens. The UI explains this on hover wherever "optional" appears.
+
 ## 13. Template changes and regression
 
 - **Re-upload a changed deck:** `POST /api/analyze` with `base_manifest`, or `otpl analyze new.pptx --base old.json`. Slots are matched to the old version by name or position, and their settings are carried over. The response lists matched, new, missing and renamed slots.

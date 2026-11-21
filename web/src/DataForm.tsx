@@ -3,7 +3,7 @@
 // dictionary to adjust the shape (rename fields, make them optional) without touching JSON.
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Json } from "./api";
-import { Badge } from "./components";
+import { Badge, OptionalTag, OPTIONAL_HELP } from "./components";
 
 type Summary = Record<string, Json>;
 
@@ -104,7 +104,7 @@ function ScalarField({ label, path, info, fmt, value, onChange, hl }: { label: s
   const ref = useRef<HTMLLabelElement>(null);
   useEffect(() => { if (hl) ref.current?.scrollIntoView({ behavior: "smooth", block: "center" }); }, [hl]);
   return (
-    <label title={path} ref={ref} className={hl ? "flash" : undefined}>{label}{info && !info.required && <span className="muted"> (optional)</span>}
+    <label title={path} ref={ref} className={hl ? "flash" : undefined}>{label}{info && !info.required && <> (<OptionalTag className="muted" />)</>}
       <input value={show(value)} placeholder={FORMAT_HINT[kind] ?? ""} onChange={(e) => onChange(parseValue(e.target.value))} />
     </label>
   );
@@ -112,7 +112,7 @@ function ScalarField({ label, path, info, fmt, value, onChange, hl }: { label: s
 
 function SlotField({ path, info, value, onChange }: { path: string; info: Json; value: Json; onChange: (v: Json) => void }) {
   const head = (
-    <legend>{path} <Badge tone="neutral">{info.kind === "rich_text" ? "text" : info.kind}</Badge>{!info.required && <span className="muted small"> optional</span>}</legend>
+    <legend>{path} <Badge tone="neutral">{info.kind === "rich_text" ? "text" : info.kind}</Badge>{!info.required && <> <OptionalTag /></>}</legend>
   );
   if (info.kind === "rich_text" || info.kind === "text") {
     return (
@@ -450,7 +450,7 @@ function DataShape({ manifest, setManifest, summary, payload, setPayload }: {
                   <button onClick={() => rename(id, renaming.to)}>Rename</button><button className="link" onClick={() => setRenaming(null)}>cancel</button></span>
               ) : (path.startsWith("item.") && repeatList ? `${repeatList}[].${path.slice(5)}` : path)}</td>
               <td>{KIND[info.kind] ?? info.kind}</td>
-              <td><label className="inline"><input type="checkbox" checked={!!info.required} onChange={() => toggleOptional(path, info)} /> {info.required ? "required" : "optional"}</label></td>
+              <td><label className="inline" title={OPTIONAL_HELP}><input type="checkbox" checked={!!info.required} onChange={() => toggleOptional(path, info)} /> <OptionalTag required={!!info.required} className="" /></label></td>
               <td>{info.kind === "table" ? <>columns: {info.columns.join(", ")}<br />row types: {info.row_types.join(", ")}</>
                 : info.kind === "chart" ? <>categories + series{info.series_styles?.length ? ` (styles: ${info.series_styles.join(", ")})` : ""}</>
                 : info.kind === "scalar" && manifest.token_formats?.[path] ? <>shown as <code>{manifest.token_formats[path]}</code></> : ""}</td>

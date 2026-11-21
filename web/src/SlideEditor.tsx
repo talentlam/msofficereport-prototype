@@ -4,7 +4,7 @@
 // POST /api/template/edit (the .pptx is edited and re-analyzed), so it can be undone from the app's history.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Json, postForm, postJson } from "./api";
-import { Badge, SLOT_COLORS } from "./components";
+import { Badge, SLOT_COLORS, OptionalTag } from "./components";
 import {
   detectFormat, diff, findValues, FORMATS, fmtKind, getPath, NAME_RE, occurrences, seedValue, slug, suggestNames, TOKEN,
 } from "./placeholders";
@@ -693,7 +693,7 @@ function ShapeData({ shape, slot, manifest, payload, bindings, dataWb, apply }: 
         const got: string[] = r.output?.columns ?? [];
         return (
           <div key={r.path} className="data-row">
-            <div className="small"><code>{r.path}</code> <span className="muted">{r.required ? "" : "(optional)"}</span></div>
+            <div className="small"><code>{r.path}</code> {r.required ? null : <>(<OptionalTag className="muted" />)</>}</div>
             <RuleCell row={r} edit={() => setEditing(editing === r.path ? null : r.path)} bindings={bindings} onSaved={save(r.path)} />
             {editing === r.path && <RuleEditor row={r} bindings={bindings} columns={cols} cancel={() => setEditing(null)} onSaved={save(r.path)} />}
             <div className="small"><span className="muted">Returns now: </span><Output row={r} shown={looks[r.path]} /></div>

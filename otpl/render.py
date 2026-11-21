@@ -612,3 +612,41 @@ def apply_font_scale(bases: list[tuple[Any, float]], scale: float) -> None:
 
 
 __all__ = ["fill_text_slot", "fill_table", "apply_merges", "fill_chart", "fill_image", "table_font_bases", "apply_font_scale", "set_color", "EMU_PER_PT"]
+
+
+def clear_optional_slot(shape, slot) -> str:
+    """An optional component with no data this time: no template examples or {{tokens}} may show through.
+    Tables keep their header rows only, text boxes are emptied, charts and pictures are removed.
+    Returns what was done (for the report)."""
+    from pptx.oxml.ns import qn
+
+    from .models import TableSlot, TextSlot
+    from .ooxml import remove_shape
+    from .text import keep_empty_paragraph_size
+
+    if isinstance(slot, TableSlot) and getattr(shape, "has_table", False) and shape.has_table:
+        first = min((spec.proto_row for spec in slot.row_types.values()), default=0)
+        tbl = shape.table._tbl
+        trs = list(tbl.tr_lst)
+        if first <= 0 or first >= len(trs):
+            remove_shape(shape)
+            return "removed"
+        for tr in trs[first:]:
+            tbl.remove(tr)
+        shape.height = sum(int(tr.get("h", "0")) for tr in tbl.tr_lst) or shape.height
+        return "header only"
+    if isinstance(slot, TextSlot) and getattr(shape, "has_text_frame", False) and shape.has_text_frame:
+        body = shape.text_frame._txBody
+        paras = body.findall(qn("a:p"))
+        for p in paras[1:]:
+            body.remove(p)
+        p = paras[0]
+        for t in p.iter(qn("a:t")):
+            t.text = ""
+        keep_empty_paragraph_size(p)  # the empty line keeps the template's font size
+        for child in list(p):
+            if child.tag in (qn("a:r"), qn("a:br"), qn("a:fld")):
+                p.remove(child)
+        return "emptied"
+    remove_shape(shape)
+    return "removed"

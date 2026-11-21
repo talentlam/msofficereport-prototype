@@ -245,3 +245,13 @@ export function FilePick({ label, accept, onFile }: { label: string; accept: str
     </label>
   );
 }
+
+/** What "optional" means, everywhere it's shown. */
+export const OPTIONAL_HELP = "Optional: a deck can be made without this data. When it's missing, a table keeps only its header row, "
+  + "a text box or placeholder is left blank, and a chart or picture is removed; the render isn't flagged. "
+  + "Required: missing data is reported as an error, so the deck isn't marked ready.";
+
+/** "optional" / "required" with the explanation as a tooltip (dotted underline = hover for help). */
+export function OptionalTag({ required, className = "muted small" }: { required?: boolean; className?: string }) {
+  return <span className={`${className} help`} title={OPTIONAL_HELP}>{required ? "required" : "optional"}</span>;
+}

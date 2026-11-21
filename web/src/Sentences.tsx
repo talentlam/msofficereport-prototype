@@ -5,6 +5,7 @@
 //     don't fit, [continue on new slides], keeping at least [3] rows on the last slide…". Developer view keeps the forms.
 import { useState } from "react";
 import { type Json, postJson } from "./api";
+import { OPTIONAL_HELP } from "./components";
 
 const Pick = ({ value, options, onChange, label }: { value: string; options: [string, string][]; onChange: (v: string) => void; label: string }) => (
   <select className="blank" value={value} aria-label={label} onChange={(e) => onChange(e.target.value)}>
@@ -42,8 +43,8 @@ export function TableSentences({ slot, update }: { slot: Json; update: (p: Json)
         {newKind && <button className="link small" onClick={() => { update({ row_types: { ...slot.row_types, [newKind.trim().toLowerCase().replace(/\W+/g, "_")]: { proto_row: 1 } } }); setNewKind(""); }}>add</button>}
       </p>
       <p>
-        When there's no data for it, the deck <Pick label="When the table has no data" value={slot.optional ? "skip" : "fail"} onChange={(v) => update({ optional: v === "skip" })}
-          options={[["fail", "reports a problem"], ["skip", "leaves the table empty"]]} />.
+        <span className="help" title={OPTIONAL_HELP}>When there's no data for it</span>, the deck <Pick label="When the table has no data" value={slot.optional ? "skip" : "fail"} onChange={(v) => update({ optional: v === "skip" })}
+          options={[["fail", "reports a problem (required)"], ["skip", "keeps just the header row (optional)"]]} />.
       </p>
       <p>
         If the rows don't fit on the slide,{" "}
@@ -85,8 +86,8 @@ export function TextSentences({ slot, update }: { slot: Json; update: (p: Json) 
         <Pick label="If the text is too long" value={o.overflow ?? "shrink"} onChange={(v) => update({ options: { ...o, overflow: v } })}
           options={[["shrink", "shrink the text"], ["truncate", "cut it off with “…”"], ["none", "leave it"]]} />
         {(o.overflow ?? "shrink") === "shrink" && <>, but not below <Num label="Smallest font" value={o.min_font_pt} min={4} step={0.5} onChange={(v) => update({ options: { ...o, min_font_pt: v ?? 9 } })} /> pt</>}.
-        {" "}When there's no text, the deck <Pick label="When there's no text" value={slot.optional ? "skip" : "fail"} onChange={(v) => update({ optional: v === "skip" })}
-          options={[["fail", "reports a problem"], ["skip", "leaves the box empty"]]} />.
+        {" "}<span className="help" title={OPTIONAL_HELP}>When there's no text</span>, the deck <Pick label="When there's no text" value={slot.optional ? "skip" : "fail"} onChange={(v) => update({ optional: v === "skip" })}
+          options={[["fail", "reports a problem (required)"], ["skip", "leaves the box empty (optional)"]]} />.
       </p>
     </div>
   );

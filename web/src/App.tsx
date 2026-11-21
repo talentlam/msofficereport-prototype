@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { b64ToFile, download, getBlob, getJson, Json, postForm, postJson, postJsonBlob, assistantAvailable, PPTX, setLimits, uploadLimitLabel, XLSX } from "./api";
-import { Badge, FilePick, Findings, JsonEditor, SlideView, SLOT_COLORS } from "./components";
+import { Badge, FilePick, Findings, JsonEditor, OPTIONAL_HELP, SlideView, SLOT_COLORS } from "./components";
 import { LibraryStep, type Link } from "./Library";
 import { BRAND, Logo } from "./brand";
 import { DataForm } from "./DataForm";
@@ -488,7 +488,7 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
           <div className="row small"><button className="secondary" onClick={() => download(new Blob([dataDictionary(contract)], { type: "text/csv" }), `${manifest.template}-data-dictionary.csv`)}>Download data dictionary (.csv)</button>
             <span className="muted">Descriptions and types are suggested from the template; edit them under <b>2 · Data → Rules → data → about…</b></span></div>
           <table className="grid">
-            <thead><tr><th>Path</th><th>Type</th><th>Required</th><th>What it is · how to send it</th></tr></thead>
+            <thead><tr><th>Path</th><th>Type</th><th><span className="help" title={OPTIONAL_HELP}>Required</span></th><th>What it is · how to send it</th></tr></thead>
             <tbody>
               {Object.entries(contract.fields ?? {}).map(([p, f]: [string, Json]) => {
                 const v = contract.summary[p];
@@ -647,7 +647,7 @@ function SlotEditor({ slot, update, ctx }: { slot: Json; update: (p: Json) => vo
       <div className="row">
         <Badge tone="info">{slot.type}</Badge>
         <span className="muted small">shape “{slot.locator.shape_name}”</span>
-        {!sentences && <label className="inline"><input type="checkbox" checked={!!slot.optional} onChange={(e) => update({ optional: e.target.checked })} /> optional</label>}
+        {!sentences && <label className="inline" title={OPTIONAL_HELP}><input type="checkbox" checked={!!slot.optional} onChange={(e) => update({ optional: e.target.checked })} /> <span className="help">optional</span></label>}
       </div>
       {(slot.type === "rich_text" || slot.type === "text") && !sentences && (<>
         <label>Kind<select value={slot.type} onChange={(e) => update({ type: e.target.value })}><option value="rich_text">rich text (Markdown-lite, links)</option><option value="text">plain text</option></select></label>

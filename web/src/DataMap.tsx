@@ -4,7 +4,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { b64ToFile, download, getBlob, type Json, postForm, postJson, PPTX } from "./api";
 import { FieldInfoEditor, FieldSummary, useFieldInfo } from "./FieldInfo";
-import { Badge, FilePick, SlideView } from "./components";
+import { Badge, FilePick, SlideView, OptionalTag } from "./components";
 import { TOKEN } from "./placeholders";
 
 type Filter = "all" | "sql" | "value" | "typed" | "problems";
@@ -302,7 +302,7 @@ export function DataMap({ manifest, setManifest, analysis, template, payload, se
         <tbody>
           {shown.map((r) => (<Fragment key={r.path}>
             <tr className={`dm-${r.status}`}>
-              <td><code>{r.path}</code><div className="small muted">{KIND_LABEL[r.kind] ?? r.kind}{r.format ? ` · ${r.format}` : ""}{r.required ? "" : " · optional"}</div>
+              <td><code>{r.path}</code><div className="small muted">{KIND_LABEL[r.kind] ?? r.kind}{r.format ? ` · ${r.format}` : ""}{r.required ? "" : <> · <OptionalTag className="" /></>}</div>
                 <FieldSummary info={infos[r.path]} open={about === r.path} onOpen={() => setAbout(about === r.path ? null : r.path)} /></td>
               <td className="small">{where[r.path]?.length ? where[r.path].join(", ") : <span className="muted">—</span>}</td>
               <td><RuleCell row={r} edit={() => setEditing(editing === r.path ? null : r.path)} bindings={bindings} onSaved={setBindings} /></td>

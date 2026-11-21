@@ -280,3 +280,4 @@ label.flash input { animation: flash 2.4s ease-out 2; }
 .field-editor .impact { margin: 4px 0 0; padding-left: 18px; }
 .grid tr.sub td:first-child { padding-left: 22px; }
 .field-editor .json-shape { max-height: 260px; overflow: auto; }
+.help { text-decoration: underline dotted; text-underline-offset: 2px; cursor: help; }
