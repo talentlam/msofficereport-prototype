@@ -4,12 +4,17 @@ import { upload, uploadPresigned } from "@vercel/blob/client";
 export type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 const MB = 1024 * 1024;
-let limits = { blob: false, presigned: false, directBytes: 4 * MB, maxBytes: 4 * MB, hosted: true };
+let limits = { blob: false, presigned: false, directBytes: 4 * MB, maxBytes: 4 * MB, hosted: true, renderer: null as string | null };
 
 /** Called with /api/health: decides whether big files go straight to Vercel Blob. */
 export function setLimits(h: Json) {
-  limits = { blob: !!h?.blob, presigned: h?.blob_mode === "oidc", directBytes: (h?.direct_upload_mb ?? 4) * MB, maxBytes: (h?.max_upload_mb ?? 4) * MB, hosted: !!h?.hosted };
+  limits = { blob: !!h?.blob, presigned: h?.blob_mode === "oidc", directBytes: (h?.direct_upload_mb ?? 4) * MB, maxBytes: (h?.max_upload_mb ?? 4) * MB, hosted: !!h?.hosted, renderer: h?.renderer ?? null };
+  rendererListeners.forEach((f) => f());
 }
+/** The high-fidelity renderer the server offers ("libreoffice" | "gotenberg"), or null: then slides are drawn in the browser. */
+export function serverRenderer(): string | null { return limits.renderer; }
+const rendererListeners = new Set<() => void>();
+export function onRendererKnown(f: () => void) { rendererListeners.add(f); return () => { rendererListeners.delete(f); }; }
 export function uploadLimitLabel(): string {
   if (!limits.hosted) return `${Math.round(limits.maxBytes / MB)} MB (local)`;
   return limits.blob ? `${Math.round(limits.maxBytes / MB)} MB` : `${Math.round(limits.directBytes / MB)} MB (connect Blob storage for 30 MB)`;

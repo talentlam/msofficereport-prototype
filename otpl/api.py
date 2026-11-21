@@ -120,7 +120,20 @@ def health():
 
     return {"ok": True, "version": __version__, "libreoffice": bool(soffice()), "hosted": HOSTED,
             "blob": blobstore.enabled(), "blob_mode": blobstore.mode(), "library": _library_backend(), "direct_upload_mb": MAX_UPLOAD // 1024 // 1024,
+            "renderer": _renderer(), "assistant": _assistant_ready(),
             "max_upload_mb": (blobstore.MAX_BLOB_BYTES if blobstore.enabled() or not HOSTED else MAX_UPLOAD) // 1024 // 1024}
+
+
+def _renderer() -> str | None:
+    from .preview import renderer
+
+    return renderer()
+
+
+def _assistant_ready() -> bool:
+    from .assist import available
+
+    return available()
 
 
 def _library_backend() -> str | None:
@@ -247,6 +260,77 @@ async def datamap_ep(manifest: str = Form(...), bindings: str = Form(""), params
         return data_map(m, bindings, wb, _json(params, "params", {}), _json(payload, "payload", {}), run)
     except (ValueError, yaml.YAMLError) as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/preview/pdf", dependencies=[Depends(require_key)])
+async def preview_pdf_ep(file: UploadFile | None = File(None), file_blob: str = Form("")):
+    """A .pptx laid out by LibreOffice (locally, or the Gotenberg service in OTPL_GOTENBERG_URL), as a PDF for the
+    browser to draw with pdf.js. 503 when no renderer is configured: the UI then draws the .pptx itself."""
+    from .preview import renderer, to_pdf
+
+    if renderer() is None:
+        raise HTTPException(503, "no high-fidelity renderer configured (OTPL_GOTENBERG_URL) and no local LibreOffice")
+    data = await _read(file, "deck", blob_ref=file_blob)
+    try:
+        pdf = to_pdf(data)
+    except Exception as exc:  # noqa: BLE001 - renderer down or the file can't be laid out
+        raise HTTPException(502, f"the renderer failed: {type(exc).__name__}: {exc}") from exc
+    if HOSTED and len(pdf) > MAX_INLINE_OUTPUT:
+        if not blobstore.enabled():
+            raise HTTPException(413, "the preview PDF is too big to return inline here")
+        return {"download": "/api/blob/download?pathname=" + await blobstore.store_output("preview", pdf, "pdf"), "renderer": renderer()}
+    return {"pdf_b64": base64.b64encode(pdf).decode(), "renderer": renderer()}
+
+
+class AssistBody(BaseModel):
+    manifest: dict
+    request: str
+    slot: Optional[str] = None
+    payload: Optional[dict] = None
+
+
+@app.post("/api/assist", dependencies=[Depends(require_key)])
+def assist_ep(body: AssistBody):
+    """Natural-language settings (AI): describe a change ("negative amounts in red, bold totals"); Claude proposes
+    validated operations with plain-language explanations. Nothing is applied: apply the ones you want with
+    /api/manifest/ops (and /api/template/edit for template formats). Needs ANTHROPIC_API_KEY on the server."""
+    import anthropic
+
+    from .assist import available, suggest
+
+    if not available():
+        raise HTTPException(503, "the AI assistant isn't set up here: add ANTHROPIC_API_KEY to the server's environment")
+    try:
+        return suggest(body.manifest, body.request, body.slot, body.payload)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except anthropic.AuthenticationError as exc:
+        raise HTTPException(503, "the AI assistant's API key was rejected") from exc
+    except anthropic.RateLimitError as exc:
+        raise HTTPException(429, "the AI assistant is busy; try again in a minute") from exc
+    except anthropic.APIStatusError as exc:
+        raise HTTPException(502, f"the AI service returned an error ({exc.status_code})") from exc
+    except anthropic.APIConnectionError as exc:
+        raise HTTPException(502, "couldn't reach the AI service") from exc
+
+
+class OpsBody(BaseModel):
+    manifest: dict
+    ops: list[dict]
+
+
+@app.post("/api/manifest/ops")
+def manifest_ops_ep(body: OpsBody):
+    """Apply manifest operations (see otpl/manifest_ops.py) to a manifest and return the result. All or nothing."""
+    from .manifest_ops import apply_ops
+
+    try:
+        m, migrations = apply_ops(body.manifest, body.ops)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"manifest": m, "migrations": migrations}
 
 
 class FormatBody(BaseModel):

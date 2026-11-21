@@ -250,6 +250,7 @@ class RenderReport(_Model):
     manifest_version: int = 1
     slides_in: int = 0
     slides_out: int = 0
+    slide_sources: list[Optional[int]] = Field(default_factory=list, description="For each output slide, the template slide id it came from")
     slots: list[SlotReport] = Field(default_factory=list)
     findings: list[Finding] = Field(default_factory=list)
     inline_overrides: int = 0

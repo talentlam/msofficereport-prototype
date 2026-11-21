@@ -279,51 +279,60 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
   const [selected, setSelected] = useState<string | null>(manifest.slots[0]?.id ?? null);
   const [picked, setPicked] = useState<{ slide: number; shape: number | null } | null>(null); // open in the slide editor
   const editorRef = useRef<HTMLDivElement>(null);
-  // Slides are previewed from a copy where each {{placeholder}} shows as a coloured ‹name›, or, with "Sample values",
-  // as its formatted value from the current data (still coloured). Fixed text stays as it is.
-  const [values, setValues] = useState(false);
-  const useValues = values && !!payload;
-  const [display, setDisplay] = useState<{ for: File; values: boolean; file: Blob | null } | null>(null);
+  // Two views of the slides:
+  //  - "Placeholders" (for editing): the template, each {{placeholder}} shown as ‹name› in its own style, dotted-underlined.
+  //  - "Final output": the deck the engine really produces from the current data (real pagination, formats, rules),
+  //    drawn with the same renderer. What you see is what you'll download.
+  const [view, setView] = useState<"placeholders" | "output">("placeholders");
+  const [values, setValues] = useState(false); // editor chips: names or sample values
+  const [display, setDisplay] = useState<{ for: File; file: Blob | null } | null>(null);
+  const [output, setOutput] = useState<{ file: File; preview: Json; report: Json } | null>(null);
   const [updating, setUpdating] = useState(false);
   const [displayErr, setDisplayErr] = useState<string | null>(null);
   useEffect(() => {
     if (!file) return;
     let cancelled = false;
+    postForm("/api/template/display", { template: file })
+      .then(async (r) => {
+        const b = r.file_b64 ? b64ToFile(r.file_b64, "preview.pptx", PPTX) : await getBlob(r.download);
+        if (!cancelled) { setDisplay({ for: file, file: b }); setDisplayErr(null); }
+      })
+      .catch((e) => { if (!cancelled) { setDisplay({ for: file, file: null }); setDisplayErr(String((e as Error).message ?? e)); } });
+    return () => { cancelled = true; };
+  }, [file]);
+  useEffect(() => {
+    if (view !== "output" || !file || !payload) return;
+    let cancelled = false;
     setUpdating(true);
     const t = setTimeout(() => {
-      postForm("/api/template/display", {
-        template: file,
-        ...(useValues ? { payload: JSON.stringify(payload), locale: manifest.locale, manifest: JSON.stringify(manifest) } : {}),
-      })
+      postForm("/api/render", { template: file, manifest: JSON.stringify(manifest), payload: JSON.stringify(payload) })
         .then(async (r) => {
-          const b = r.file_b64 ? b64ToFile(r.file_b64, "preview.pptx", PPTX) : await getBlob(r.download);
-          if (!cancelled) { setDisplay({ for: file, values: useValues, file: b }); setDisplayErr(null); }
+          const name = `${manifest.template}.pptx`;
+          const f = r.file_b64 ? b64ToFile(r.file_b64, name, PPTX) : new File([await getBlob(r.download)], name, { type: PPTX });
+          if (!cancelled) { setOutput({ file: f, preview: r.preview, report: r.report }); setDisplayErr(null); }
         })
-        .catch((e) => {
-          if (cancelled) return;
-          setDisplay({ for: file, values: useValues, file: null });
-          setDisplayErr(String((e as Error).message ?? e));
-        })
+        .catch((e) => { if (!cancelled) setDisplayErr(String((e as Error).message ?? e)); })
         .finally(() => { if (!cancelled) setUpdating(false); });
-    }, useValues ? 400 : 0); // values follow the data as it's typed
+    }, 600); // follows the data and settings as they change
     return () => { cancelled = true; clearTimeout(t); };
-  }, [file, useValues, useValues ? payload : null, useValues ? manifest : null, manifest.locale]); // eslint-disable-line react-hooks/exhaustive-deps
-  // keep showing the previous copy of the same file while the other mode loads (no flash to the wireframe)
+  }, [view, file, payload, manifest]); // eslint-disable-line react-hooks/exhaustive-deps
   const previewFile = display?.for === file ? display.file ?? file : null;
   const namesValues = (
-    <div className="segmented small placeholders-toggle" role="group" aria-label="Placeholders show" title="What placeholders show on the slides">
-      <button className={!values ? "on" : ""} onClick={() => setValues(false)}>Placeholder names</button>
-      <button className={values ? "on" : ""} title="Show the current data in place of each placeholder (example data is made up if there's none yet)"
+    <div className="segmented small placeholders-toggle" role="group" aria-label="Show" title="What the slides show">
+      <button className={view === "placeholders" ? "on" : ""} onClick={() => setView("placeholders")}>Placeholders</button>
+      <button className={view === "output" ? "on" : ""} title="The deck exactly as it will be produced from the current data"
         onClick={async () => {
-          setValues(true);
+          setView("output");
           if (!payload) await run("Making example data", async () => setPayload(await postJson("/api/sample-payload", { manifest })));
-        }}>Sample values</button>
+        }}>Final output</button>
     </div>
   );
-  const viewNote = displayErr ? <span className="error-text">Couldn't update the slides ({displayErr}); they show the template as uploaded.</span>
-    : updating ? <span className="view-busy">Updating the slides…</span>
-    : values ? <span className="muted">Blue text and the components show the current data (2 · Data); a table shows one example row of each kind.</span>
-    : <span className="muted">Blue <code>‹names›</code> are filled from the data; everything else is fixed.</span>;
+  const srcIndex: Record<number, number> = Object.fromEntries((analysis?.slides ?? []).map((s: Json) => [s.slide_id, s.index]));
+  const viewNote = displayErr ? <span className="error-text">Couldn't update the slides ({displayErr}).</span>
+    : updating ? <span className="view-busy">Producing the deck from the current data…</span>
+    : view === "output" ? <span className="muted">The deck as it will be downloaded, from the data on <b>2 · Data</b>: {output?.report?.slides_out ?? "…"} slides
+        {output && !output.report.ok ? <>, <span className="error-text">with problems (see 3 · Render)</span></> : ""}. Click <b>edit</b> on a slide to change its template slide.</span>
+    : <span className="muted"><code>‹names›</code> (dotted underline) are filled from the data; everything else is fixed. Click any text or component to edit it.</span>;
   const pick = (p: { slide: number; shape: number | null } | null) => {
     const moved = p && (!picked || picked.slide !== p.slide); // the editor opens (or moves) to that slide's place
     setPicked(p);
@@ -359,7 +368,18 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
         </div>
         <p className="muted small">Click a coloured box to edit that component. Click any other text (it's <b>fixed</b>: the same in every deck) to change its wording, turn part of it into a <code>{"{{placeholder}}"}</code>, or make it a component. In the wireframe, dashed boxes are fixed shapes.</p>
         <p className="small view-note">{viewNote}</p>
-        {analysis && <SlideView slides={slides} size={analysis.slide_size} manifest={manifest} selected={selected} onSelect={setSelected} file={previewFile}
+        {analysis && view === "output" && (output ? (
+          <SlideView slides={output.preview.slides} size={output.preview.slide_size} file={output.file} controls={namesValues}
+            extraCaption={(s: Json) => {
+              const src = output.report.slide_sources?.[s.index];
+              const n = src != null ? srcIndex[src] : undefined;
+              return n === undefined ? null : (<>
+                <span className="muted small">from template slide {n + 1}</span>
+                <button className="link small" onClick={() => { setView("placeholders"); pick({ slide: src, shape: null }); }}>edit</button>
+              </>);
+            }} />
+        ) : <div className="row small">{namesValues}<span className="muted">Producing the deck…</span></div>)}
+        {analysis && view === "placeholders" && <SlideView slides={slides} size={analysis.slide_size} manifest={manifest} selected={selected} onSelect={setSelected} file={previewFile}
           picked={picked?.shape != null ? `${picked.slide}:${picked.shape}` : null} onPick={(sl, sh) => pick({ slide: sl, shape: sh })}
           controls={namesValues}
           inline={picked && analysis ? { slideId: picked.slide, node: (

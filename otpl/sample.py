@@ -132,6 +132,7 @@ def _chart(slide, name, kind, x, y, w, h, categories, series, legend=False):
     gf = slide.shapes.add_chart(kind, Inches(x), Inches(y), Inches(w), Inches(h), cd)
     gf.name = name
     ch = gf.chart
+    ch.has_title = False  # no automatic series-name title (PowerPoint and LibreOffice both add one otherwise)
     ch.has_legend = legend
     if legend:
         ch.legend.position = XL_LEGEND_POSITION.BOTTOM

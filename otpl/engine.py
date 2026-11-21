@@ -201,6 +201,7 @@ def _finalize_navigation(prs, manifest: Manifest, origin: dict[int, int], report
     for s in slides:
         cur = origin.get(s.slide_id, cur)
         src_of.append(cur)
+    report.slide_sources = list(src_of)
     sections = {sp.slide_id: sp.section for sp in manifest.slides if sp.section}
     entries = section_pages(src_of, sections)
     for slot in manifest.slots:

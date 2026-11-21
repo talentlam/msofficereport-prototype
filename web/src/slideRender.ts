@@ -1,6 +1,7 @@
 // In-browser slide rendering with PptxViewJS (MIT, canvas). Approximate: good for previews and spotting
 // layout problems, not a substitute for PowerPoint. Loaded on demand so the main bundle stays small.
 import { useEffect, useState } from "react";
+import { getBlob, onRendererKnown, postForm, serverRenderer } from "./api";
 
 type Viewer = {
   loadFile(input: ArrayBuffer): Promise<unknown>;
@@ -87,15 +88,57 @@ export async function renderSlides(file: Blob, size: [number, number], width = 9
   }
 }
 
+// ------------------------------------------------------------------ high fidelity: LibreOffice on the server -> PDF -> pdf.js
+let pdfjs: Promise<typeof import("pdfjs-dist")> | null = null;
+function loadPdfJs() {
+  pdfjs ??= (async () => {
+    const lib = await import("pdfjs-dist");
+    const worker = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
+    lib.GlobalWorkerOptions.workerSrc = worker.default;
+    return lib;
+  })();
+  return pdfjs;
+}
+
+/** The deck laid out by LibreOffice (server or Gotenberg service), drawn page by page with pdf.js. */
+export async function renderSlidesHiFi(file: Blob, size: [number, number], width = 960): Promise<string[]> {
+  const r = await postForm("/api/preview/pdf", { file: file instanceof File ? file : new File([file], "deck.pptx", { type: file.type }) });
+  const bytes = r.pdf_b64 ? Uint8Array.from(atob(r.pdf_b64), (c) => c.charCodeAt(0)) : new Uint8Array(await (await getBlob(r.download)).arrayBuffer());
+  const lib = await loadPdfJs();
+  const doc = await lib.getDocument({ data: bytes }).promise;
+  const out: string[] = [];
+  for (let i = 1; i <= doc.numPages; i++) {
+    const page = await doc.getPage(i);
+    const base = page.getViewport({ scale: 1 });
+    const vp = page.getViewport({ scale: width / base.width });
+    const c = document.createElement("canvas");
+    c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+    await page.render({ canvasContext: c.getContext("2d")!, viewport: vp }).promise;
+    out.push(c.toDataURL("image/png"));
+  }
+  void size;
+  await doc.destroy();
+  return out;
+}
+
+export type RenderedBy = "libreoffice" | "gotenberg" | "browser";
+const renderedBy = new WeakMap<Blob, RenderedBy>();
+/** How a file's slides were drawn (for the label under the slides). */
+export function howRendered(file: Blob | null | undefined): RenderedBy | null { return file ? renderedBy.get(file) ?? null : null; }
+
 // Several views show the same file (slide grid, slide editor): render each file once per width.
 const cache = new WeakMap<Blob, Map<string, Promise<string[]>>>();
 export function renderSlidesCached(file: Blob, size: [number, number], width = 960): Promise<string[]> {
   let m = cache.get(file);
   if (!m) { m = new Map(); cache.set(file, m); }
-  const key = `${width}:${size[0]}x${size[1]}`;
+  const key = `${width}:${size[0]}x${size[1]}:${serverRenderer() ?? "browser"}`;
   let p = m.get(key);
   if (!p) {
-    p = renderSlides(file, size, width);
+    const hi = serverRenderer();
+    p = hi
+      ? renderSlidesHiFi(file, size, width).then((imgs) => { renderedBy.set(file, hi as RenderedBy); return imgs; })
+        .catch(() => renderSlides(file, size, width).then((imgs) => { renderedBy.set(file, "browser"); return imgs; }))
+      : renderSlides(file, size, width).then((imgs) => { renderedBy.set(file, "browser"); return imgs; });
     p.catch(() => m!.delete(key));
     m.set(key, p);
   }
@@ -107,6 +150,8 @@ export type SlideImages = { images: string[] | null; status: "idle" | "rendering
 /** Render `file` whenever it changes; null file = nothing to render. */
 export function useSlideImages(file: Blob | null | undefined, size: [number, number] | undefined, width = 960): SlideImages {
   const [state, setState] = useState<SlideImages>({ images: null, status: "idle" });
+  const [rendererTick, setRendererTick] = useState(0);
+  useEffect(() => onRendererKnown(() => setRendererTick((t) => t + 1)), []);
   useEffect(() => {
     if (!file || !size) { setState({ images: null, status: "idle" }); return; }
     let cancelled = false;
@@ -115,6 +160,6 @@ export function useSlideImages(file: Blob | null | undefined, size: [number, num
       .then((images) => { if (!cancelled) setState({ images, status: "ready" }); })
       .catch((e) => { if (!cancelled) setState({ images: null, status: "failed", error: String((e as Error)?.message ?? e) }); });
     return () => { cancelled = true; };
-  }, [file, size?.[0], size?.[1], width]);
+  }, [file, size?.[0], size?.[1], width, rendererTick]);
   return state;
 }
