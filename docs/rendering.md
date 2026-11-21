@@ -12,35 +12,78 @@ The UI shows slides two ways:
 
 Vercel functions can't run LibreOffice (too large), so the hosted app needs a Gotenberg service somewhere else.
 
-## Option 1: Google Cloud Run (free tier, scales to zero)
+## Set it up on Google Cloud Run (free tier, ~10 minutes)
 
-```bash
-gcloud run deploy gotenberg --image=gotenberg/gotenberg:8 --port=3000 --memory=2Gi --cpu=1 \
-  --allow-unauthenticated --max-instances=1 --region=us-central1
-```
+Cloud Run runs the public `gotenberg/gotenberg:8` image, scales to zero when idle and has a monthly free allowance
+that covers prototype use. It needs a Google Cloud project with billing enabled (a card on file; you're only charged
+beyond the free tier, and `--max-instances=1` keeps it small).
 
-Then set the URL it prints in Vercel (Project → Settings → Environment Variables) and redeploy:
+1. Open [Google Cloud Shell](https://shell.cloud.google.com) (a terminal in the browser; nothing to install) and pick
+   or create a project:
 
-```
-OTPL_GOTENBERG_URL=https://gotenberg-xxxx.a.run.app
-```
+   ```bash
+   gcloud config set project YOUR_PROJECT_ID
+   gcloud services enable run.googleapis.com
+   ```
 
-Cold starts take a few seconds; the free tier covers prototype traffic. To keep it private, put it behind a proxy
-that checks a bearer token and set `OTPL_GOTENBERG_TOKEN` (sent as `Authorization: Bearer …`).
+2. Make a password and deploy (Gotenberg checks it itself with `--api-enable-basic-auth`):
 
-## Option 2: Render, Fly.io or any Docker host
+   ```bash
+   PW=$(openssl rand -hex 16); echo "password: $PW"
+   gcloud run deploy gotenberg --image=docker.io/gotenberg/gotenberg:8 --region=us-central1 \
+     --port=3000 --memory=2Gi --cpu=1 --cpu-boost --min-instances=0 --max-instances=1 --concurrency=4 --timeout=60 \
+     --allow-unauthenticated \
+     --set-env-vars=GOTENBERG_API_BASIC_AUTH_USERNAME=otpl,GOTENBERG_API_BASIC_AUTH_PASSWORD=$PW \
+     --command=gotenberg --args=--api-enable-basic-auth
+   ```
 
-Run the image `gotenberg/gotenberg:8` (port 3000) and set `OTPL_GOTENBERG_URL` to it. Locally:
+   It prints a `Service URL` like `https://gotenberg-abc123-uc.a.run.app`. (`--allow-unauthenticated` only lets
+   requests reach the service; Gotenberg still refuses any without the password.)
+
+3. Check the password from Cloud Shell (an empty conversion request: `400` = password accepted, it just has no file;
+   `401` = the password didn't match):
+
+   ```bash
+   URL=$(gcloud run services describe gotenberg --region=us-central1 --format='value(status.url)'); echo $URL
+   curl -s -o /dev/null -w "%{http_code}\n" -u otpl:$PW -X POST $URL/forms/libreoffice/convert
+   ```
+
+4. In Vercel: Project `msofficereport-prototype` → Settings → Environment Variables (Production and Preview):
+
+   | Name | Value |
+   |---|---|
+   | `OTPL_GOTENBERG_URL` | the Service URL |
+   | `OTPL_GOTENBERG_USER` | `otpl` |
+   | `OTPL_GOTENBERG_PASSWORD` | the password (mark it Sensitive) |
+
+   Then redeploy (Deployments → ⋯ → Redeploy). Environment variables only apply to new deployments.
+
+5. Check the live site: open `/api/preview/check`. It lays out a one-slide deck through Gotenberg and answers
+   `{"ok": true, "seconds": …}`, or the error (`HTTP 401` = wrong password). `/api/health` shows
+   `"renderer": "gotenberg"`, and in the app the caption under a slide says "Laid out by LibreOffice".
+
+The first preview after an idle spell waits for a cold start (a few seconds); later ones are quick.
+
+## Other hosts
+
+Any Docker host works: run `gotenberg/gotenberg:8` with the same two `GOTENBERG_API_BASIC_AUTH_*` variables and
+the command `gotenberg --api-enable-basic-auth`, and give it at least 1 GB of memory (LibreOffice). Locally:
 
 ```bash
 docker run --rm -p 3000:3000 gotenberg/gotenberg:8
 OTPL_GOTENBERG_URL=http://localhost:3000 uvicorn app:app --reload
 ```
 
+A service behind a token-checking proxy instead of basic auth: set `OTPL_GOTENBERG_TOKEN` (sent as
+`Authorization: Bearer …`).
+
 ## Fonts
 
-LibreOffice substitutes fonts it doesn't have. The sample uses Aptos; for exact line breaks install the deck's fonts
-in the renderer image (build `FROM gotenberg/gotenberg:8` and copy `.ttf` files to `/usr/local/share/fonts`).
+LibreOffice substitutes fonts it doesn't have. Gotenberg ships common open fonts (Liberation, Noto, …), which match
+Arial, Calibri-sized and Times layouts closely. Microsoft's newer fonts (Aptos, used by the sample) aren't
+redistributable, so they're replaced by a similar sans-serif and line breaks can differ slightly. For exact line breaks
+with your own fonts, build `FROM gotenberg/gotenberg:8`, copy the licensed `.ttf` files to `/usr/local/share/fonts`,
+and deploy that image instead.
 
 ## Heavier alternatives (not used)
 

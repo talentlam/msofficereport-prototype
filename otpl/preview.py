@@ -7,7 +7,10 @@ either, the UI falls back to drawing the .pptx in the browser (PptxViewJS), whic
 """
 from __future__ import annotations
 
+import base64
 import os
+import time
+import urllib.error
 import urllib.request
 import uuid
 
@@ -29,16 +32,27 @@ def renderer() -> str | None:
     return None
 
 
-def _gotenberg_pdf(pptx: bytes, timeout: int = 90) -> bytes:
+def _auth_headers() -> dict[str, str]:
+    """Gotenberg's own basic auth (--api-enable-basic-auth): OTPL_GOTENBERG_USER + OTPL_GOTENBERG_PASSWORD.
+    Or OTPL_GOTENBERG_TOKEN for a service behind a token-checking proxy (sent as Bearer unless it has a scheme)."""
+    user, pw = os.environ.get("OTPL_GOTENBERG_USER"), os.environ.get("OTPL_GOTENBERG_PASSWORD")
+    if user and pw:
+        return {"Authorization": "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()}
+    token = os.environ.get("OTPL_GOTENBERG_TOKEN")
+    if token:
+        return {"Authorization": token if " " in token else f"Bearer {token}"}
+    return {}
+
+
+def _gotenberg_pdf(pptx: bytes, timeout: int = 50) -> bytes:  # under the function's 60 s limit (vercel.json)
     boundary = uuid.uuid4().hex
     body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"deck.pptx\"\r\n"
             f"Content-Type: application/vnd.openxmlformats-officedocument.presentationml.presentation\r\n\r\n").encode() + pptx + \
         f"\r\n--{boundary}--\r\n".encode()
     req = urllib.request.Request(f"{gotenberg_url()}/forms/libreoffice/convert", data=body, method="POST",
                                  headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
-    token = os.environ.get("OTPL_GOTENBERG_TOKEN")  # optional: if the service sits behind basic auth / a proxy token
-    if token:
-        req.add_header("Authorization", token if " " in token else f"Bearer {token}")
+    for k, v in _auth_headers().items():
+        req.add_header(k, v)
     with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - URL comes from the operator's config
         return resp.read()
 
@@ -53,3 +67,29 @@ def to_pdf(pptx: bytes) -> bytes:
         if pdf:
             return pdf
     raise RuntimeError("no high-fidelity renderer here: set OTPL_GOTENBERG_URL or install LibreOffice")
+
+
+def check() -> dict:
+    """Is the renderer reachable and working? Lays out a small deck and reports how long it took (for setup)."""
+    from pptx import Presentation
+
+    which = renderer()
+    out: dict = {"renderer": which, "gotenberg_url": gotenberg_url(), "auth": bool(_auth_headers())}
+    if which is None:
+        return {**out, "ok": False, "error": "no renderer configured: set OTPL_GOTENBERG_URL"}
+    import io
+
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[5])
+    slide.shapes.title.text = "Renderer check"
+    buf = io.BytesIO()
+    prs.save(buf)
+    t0 = time.monotonic()
+    try:
+        pdf = to_pdf(buf.getvalue())
+        return {**out, "ok": pdf.startswith(b"%PDF"), "seconds": round(time.monotonic() - t0, 2), "bytes": len(pdf)}
+    except urllib.error.HTTPError as exc:
+        hint = " (wrong or missing OTPL_GOTENBERG_USER / OTPL_GOTENBERG_PASSWORD)" if exc.code == 401 else ""
+        return {**out, "ok": False, "seconds": round(time.monotonic() - t0, 2), "error": f"HTTP {exc.code}{hint}"}
+    except Exception as exc:  # noqa: BLE001 - report, don't raise: this is a diagnostic
+        return {**out, "ok": False, "seconds": round(time.monotonic() - t0, 2), "error": f"{type(exc).__name__}: {exc}"}

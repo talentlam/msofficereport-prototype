@@ -122,7 +122,7 @@ Change a blank and the setting changes. The ones worth checking:
 - **Merge / Blank out repeated values in…:** merge "Equity, Equity, Equity" into one cell, but only within each region.
 - **Slot id:** the component's name in the data. Short and clear, like `transactions`.
 
-**Or just say what you want.** The box marked **AI** at the top of the settings takes a request in your own words ("show negative amounts in red", "bold the total row", "keep 5 rows on the last slide"). It proposes the changes as a list you can tick; nothing changes until you click **Apply**, and **Undo** reverts it. It needs an AI key on the server (see `docs/rendering.md`); without one, the sentences do the same job.
+**Or just say what you want.** The box marked **AI** at the top of the settings takes a request in your own words ("show negative amounts in red", "bold the total row", "keep 5 rows on the last slide"). It proposes the changes as a list you can tick; nothing changes until you click **Apply**, and **Undo** reverts it. It appears only when an AI key is set on the server (see `docs/rendering.md`); the sentences do the same job without it.
 
 Further down, a table's settings show its **number formats** per column (pick "dollars", "percent, 1 decimal"… with a live example), its **styles** (named looks with fill, text colour and bold/italic/underline, previewed) and **conditional formatting** written as sentences ("When difference is below -0.02, style the difference cell as negative"). Tick **Developer view** in the left sidebar to see the underlying config (JSON) instead.
 

@@ -43,3 +43,39 @@ def test_local_libreoffice_pdf(monkeypatch):
     import pypdfium2 as pdfium
 
     assert pdf.startswith(b"%PDF") and len(pdfium.PdfDocument(pdf)) == 10  # one page per template slide
+
+
+def test_gotenberg_basic_auth_and_check(monkeypatch):
+    """A real HTTP round trip: the request carries Gotenberg basic auth, and /api/preview/check reports ok."""
+    import http.server
+    import threading
+
+    seen = {}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            seen["auth"] = self.headers.get("Authorization")
+            seen["path"] = self.path
+            self.rfile.read(int(self.headers["Content-Length"]))
+            ok = seen["auth"] == "Basic " + base64.b64encode(b"otpl:s3cret").decode()
+            self.send_response(200 if ok else 401)
+            self.end_headers()
+            self.wfile.write(b"%PDF-1.7 fake" if ok else b"unauthorized")
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setenv("OTPL_GOTENBERG_URL", f"http://127.0.0.1:{srv.server_port}")
+        monkeypatch.setenv("OTPL_GOTENBERG_USER", "otpl")
+        monkeypatch.setenv("OTPL_GOTENBERG_PASSWORD", "s3cret")
+        r = TestClient(app).get("/api/preview/check").json()
+        assert r["ok"] and r["renderer"] == "gotenberg" and r["auth"]
+        assert seen["path"] == "/forms/libreoffice/convert"
+        monkeypatch.setenv("OTPL_GOTENBERG_PASSWORD", "wrong")
+        r = TestClient(app).get("/api/preview/check").json()
+        assert not r["ok"] and "401" in r["error"]
+    finally:
+        srv.shutdown()
