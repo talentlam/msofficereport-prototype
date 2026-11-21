@@ -409,8 +409,8 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
 
         <section className="card">
           <h2>Template settings</h2>
-          <AssistBox manifest={manifest} payload={payload} assistant={assistantAvailable()} applyManifest={(m) => setManifest(m)}
-            applyTemplate={(label, ops, m) => editTemplate(label, ops as EditOp[], m ? { manifest: m } : {})} />
+          {assistantAvailable() && <AssistBox manifest={manifest} payload={payload} assistant={assistantAvailable()} applyManifest={(m) => setManifest(m)}
+            applyTemplate={(label, ops, m) => editTemplate(label, ops as EditOp[], m ? { manifest: m } : {})} />}
           <div className="form">
             <label>Template name<input value={manifest.template} onChange={(e) => setManifest({ ...manifest, template: e.target.value })} /></label>
             <label>Version<input type="number" value={manifest.version} onChange={(e) => setManifest({ ...manifest, version: Number(e.target.value) })} /></label>
@@ -617,7 +617,7 @@ function SlotEditor({ slot, update, ctx }: { slot: Json; update: (p: Json) => vo
   const sentences = !dev && (slot.type === "table" || slot.type === "rich_text" || slot.type === "text");
   return (
     <div className="form">
-      {ctx?.setManifest && <AssistBox manifest={ctx.manifest} slotId={slot.id} payload={ctx.payload ?? {}} assistant={assistantAvailable()}
+      {ctx?.setManifest && assistantAvailable() && <AssistBox manifest={ctx.manifest} slotId={slot.id} payload={ctx.payload ?? {}} assistant={assistantAvailable()}
         applyManifest={(m) => ctx.setManifest!(m)} applyTemplate={(label, ops, m) => ctx.editTemplate(label, ops as EditOp[], m ? { manifest: m } : {})} />}
       {sentences && (slot.type === "table" ? <TableSentences slot={slot} update={update} /> : <TextSentences slot={slot} update={update} />)}
       <label>Slot id (the payload key)

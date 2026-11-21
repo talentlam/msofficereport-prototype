@@ -282,6 +282,14 @@ async def preview_pdf_ep(file: UploadFile | None = File(None), file_blob: str = 
     return {"pdf_b64": base64.b64encode(pdf).decode(), "renderer": renderer()}
 
 
+@app.get("/api/preview/check", dependencies=[Depends(require_key)])
+def preview_check_ep():
+    """Setup check for the high-fidelity renderer: lays out a one-slide deck and reports ok / seconds / error."""
+    from .preview import check
+
+    return check()
+
+
 class AssistBody(BaseModel):
     manifest: dict
     request: str

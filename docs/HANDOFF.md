@@ -45,6 +45,8 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
   slides showed the wrong charts. Use a fresh canvas per slide and autoChartRerenderDelayMs: 0.
 - Vercel limits: ~4.5 MB request/response bodies; no LibreOffice in functions. High-fidelity previews therefore use an
   external Gotenberg (OTPL_GOTENBERG_URL, docs/rendering.md); otpl/preview.py picks gotenberg > local soffice > none.
+  Auth: Gotenberg basic auth (OTPL_GOTENBERG_USER/PASSWORD). GET /api/preview/check verifies a deployment.
+  The AI box is hidden unless /api/health says assistant: true (user chose sentences for now).
 - AI settings (otpl/assist.py) need ANTHROPIC_API_KEY; ops are validated with manifest_ops before the UI shows them.
   Apply order in the UI: manifest ops first, then template set_format with that manifest (EditExtra.manifest), else
   the template edit's re-analysis overwrites the new rules.
