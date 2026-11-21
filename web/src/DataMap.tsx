@@ -3,6 +3,7 @@
 // inputs. Run the rules, then use the output as the deck's data, download it, or render a deck from it.
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { b64ToFile, download, getBlob, type Json, postForm, postJson, PPTX } from "./api";
+import { FieldInfoEditor, FieldSummary, useFieldInfo } from "./FieldInfo";
 import { Badge, FilePick, SlideView } from "./components";
 import { TOKEN } from "./placeholders";
 
@@ -12,6 +13,12 @@ const SQL_SHAPE: Record<string, string> = { scalar: "value", rich_text: "value",
 
 /** SQL rules replaced in this session, so "back to SQL" can restore them (path -> the binding as it was). */
 const remembered = new Map<string, Json>();
+
+/** The manifest without its field notes: editing a description must not re-run the queries. */
+function rulesKey(manifest: Json): string {
+  const { fields: _fields, ...rest } = manifest ?? {}; // eslint-disable-line @typescript-eslint/no-unused-vars
+  return JSON.stringify(rest);
+}
 
 /** Run the rules (POST /api/datamap) for the current manifest, bindings, data and test inputs. */
 export function useDataMap(manifest: Json, bindings: string, payload: Json, dataWb: File | null, params: Record<string, unknown> = {}) {
@@ -25,7 +32,7 @@ export function useDataMap(manifest: Json, bindings: string, payload: Json, data
     postForm("/api/datamap", { manifest: JSON.stringify(manifest), bindings, params: JSON.stringify(params), payload: JSON.stringify(payload ?? {}), data: dataWb ?? undefined })
       .then((m) => { if (live) setMap(m); }).catch((e) => { if (live) setErr(String((e as Error).message ?? e)); }).finally(() => { if (live) setBusy(false); });
     return () => { live = false; };
-  }, [manifest, bindings, dataWb, JSON.stringify(params), tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rulesKey(manifest), bindings, dataWb, JSON.stringify(params), tick]); // eslint-disable-line react-hooks/exhaustive-deps
   return { map, busy, err, rerun: () => setTick((t) => t + 1) };
 }
 
@@ -162,8 +169,8 @@ export function RuleEditor({ row, bindings, onSaved, cancel, columns = [] }: {
   );
 }
 
-export function DataMap({ manifest, analysis, template, payload, setPayload, bindings, setBindings, dataWb, setDataWb, dev }: {
-  manifest: Json; analysis: Json; template: File | null; payload: Json; setPayload: (p: Json) => void;
+export function DataMap({ manifest, setManifest, analysis, template, payload, setPayload, bindings, setBindings, dataWb, setDataWb, dev }: {
+  manifest: Json; setManifest: (m: Json) => void; analysis: Json; template: File | null; payload: Json; setPayload: (p: Json) => void;
   bindings: string; setBindings: (b: string) => void; dataWb: File | null; setDataWb: (f: File) => void; dev: boolean;
 }) {
   const [map, setMap] = useState<Json>(null);
@@ -171,6 +178,9 @@ export function DataMap({ manifest, analysis, template, payload, setPayload, bin
   const [params, setParams] = useState<Record<string, unknown>>({});
   const [filter, setFilter] = useState<Filter>("all");
   const [editing, setEditing] = useState<string | null>(null);
+  const [about, setAbout] = useState<string | null>(null);
+  const fieldInfo = useFieldInfo(manifest, payload);
+  const infos: Record<string, Json> = fieldInfo?.fields ?? {};
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [deck, setDeck] = useState<{ file: File; preview: Json; report: Json } | null>(null);
@@ -188,7 +198,7 @@ export function DataMap({ manifest, analysis, template, payload, setPayload, bin
       setMap(await postForm("/api/datamap", { manifest: JSON.stringify(manifest), bindings: b, params: JSON.stringify(params), payload: JSON.stringify(payload ?? {}), data: dataWb ?? undefined }));
     } catch (e) { setErr(String((e as Error).message ?? e)); } finally { setBusy(null); }
   }
-  useEffect(() => { runRules(); }, [manifest, bindings, dataWb, JSON.stringify(params)]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { runRules(); }, [rulesKey(manifest), bindings, dataWb, JSON.stringify(params)]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // how each value will look on the slide, using the placeholder's format in the template
   useEffect(() => {
@@ -292,11 +302,17 @@ export function DataMap({ manifest, analysis, template, payload, setPayload, bin
         <tbody>
           {shown.map((r) => (<Fragment key={r.path}>
             <tr className={`dm-${r.status}`}>
-              <td><code>{r.path}</code><div className="small muted">{KIND_LABEL[r.kind] ?? r.kind}{r.format ? ` · ${r.format}` : ""}{r.required ? "" : " · optional"}</div></td>
+              <td><code>{r.path}</code><div className="small muted">{KIND_LABEL[r.kind] ?? r.kind}{r.format ? ` · ${r.format}` : ""}{r.required ? "" : " · optional"}</div>
+                <FieldSummary info={infos[r.path]} open={about === r.path} onOpen={() => setAbout(about === r.path ? null : r.path)} /></td>
               <td className="small">{where[r.path]?.length ? where[r.path].join(", ") : <span className="muted">—</span>}</td>
               <td><RuleCell row={r} edit={() => setEditing(editing === r.path ? null : r.path)} bindings={bindings} onSaved={setBindings} /></td>
               <td><Output row={r} shown={looks[r.path]} /></td>
             </tr>
+            {about === r.path && infos[r.path] && (
+              <tr><td colSpan={4}>
+                <FieldInfoEditor path={r.path} info={infos[r.path]} all={infos} manifest={manifest} setManifest={setManifest} usedIn={where[r.path] ?? []} close={() => setAbout(null)} />
+              </td></tr>
+            )}
             {editing === r.path && (
               <tr><td colSpan={4}>
                 <RuleEditor row={r} bindings={bindings} columns={manifest.slots.find((x: Json) => x.id === r.path)?.columns ?? []} cancel={() => setEditing(null)} onSaved={(b) => { setBindings(b); setEditing(null); }} />

@@ -248,6 +248,10 @@ def edit_and_analyze(template: bytes, manifest, ops: list[dict[str, Any]], name:
                     sh._element.find(".//" + qn("p:cNvPr")).set("name", f"slot:{slot_id}")
         else:
             apply_edit(prs, op)
+            if op.get("op") == "retoken" and base is not None and op.get("to"):
+                from .fieldinfo import rename
+
+                base.fields = rename(base.fields, str(op["path"]), str(op["to"]))
     buf = io.BytesIO()
     prs.save(buf)
     data = buf.getvalue()

@@ -195,6 +195,15 @@ The **Data shape** tab lists everything the template expects.
 
 ---
 
+### Say what each field is for
+
+On **2 · Data → Rules → data**, every field shows its type and a one-line description, suggested by the app (marked
+*suggested*). Click **about…** to tune it: what it is, the data type (with how to send it, e.g. "a ratio: 0.123 for
+12.3%"), an example, and notes such as the owner or source system. Tables show the exact JSON to send and a line per
+column. **If it changes** lists what depends on the field (slides, formats, highlighting rules, merges), so you know
+the impact before renaming or removing it. Tick **Checked** once it's right. Data engineers see the same in **Show
+data contract** (and can download it as a data dictionary).
+
 ## 4. Render and download
 
 Go to **3 · Render** and click **Render deck**, then **Download .pptx**.

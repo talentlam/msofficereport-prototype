@@ -47,6 +47,11 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
   external Gotenberg (OTPL_GOTENBERG_URL, docs/rendering.md); otpl/preview.py picks gotenberg > local soffice > none.
   Auth: Gotenberg basic auth (OTPL_GOTENBERG_USER/PASSWORD). GET /api/preview/check verifies a deployment.
   The AI box is hidden unless /api/health says assistant: true (user chose sentences for now).
+- Fonts: otpl/fontlib.py (+ api_fonts.py, Setup page). Blob `fonts/<sha16>.<b64 meta>.<ext>` (metadata in the name,
+  no index). Gotenberg fetches /api/fonts/list.txt at start (basic auth = its own creds). Sample deck uses Calibri.
+- Field metadata: otpl/fieldinfo.py suggests on every call; manifest.fields stores only human edits (set_field op);
+  rename/retoken/carry_over move keys. contract._annotate adds annotations only; shared SCALAR/RICH_TEXT are copied
+  before annotating (they used to be shared by reference).
 - AI settings (otpl/assist.py) need ANTHROPIC_API_KEY; ops are validated with manifest_ops before the UI shows them.
   Apply order in the UI: manifest ops first, then template set_format with that manifest (EditExtra.manifest), else
   the template edit's re-analysis overwrites the new rules.

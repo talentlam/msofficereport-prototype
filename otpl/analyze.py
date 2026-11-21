@@ -308,6 +308,14 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
     }
 
 
+def _carry_fields(fields: dict, renamed: dict[str, str]) -> dict:
+    from .fieldinfo import rename
+
+    for old, new in renamed.items():
+        fields = rename(fields, old, new)
+    return fields
+
+
 def carry_over(base: Manifest, cand: Manifest, cand_slides: list[dict], table_rows: dict | None = None) -> tuple[Manifest, dict]:
     """Carry slot configuration from a previous version onto a re-uploaded template.
 
@@ -369,6 +377,6 @@ def carry_over(base: Manifest, cand: Manifest, cand_slides: list[dict], table_ro
                                 section=prev.section if prev else None))
     merged_manifest = cand.model_copy(update={
         "slots": out_slots, "slides": slides, "version": base.version + 1, "template": base.template,
-        "locale": base.locale, "style_map": base.style_map,
+        "locale": base.locale, "style_map": base.style_map, "fields": _carry_fields(base.fields, renamed),
     })
     return merged_manifest, {"matched": matched, "renamed": renamed, "new": new, "missing": missing}

@@ -271,3 +271,12 @@ label.flash input { animation: flash 2.4s ease-out 2; }
 .cmd pre { background: #0f1115; color: #e6e8eb; padding: 10px 12px; border-radius: var(--radius); overflow-x: auto; font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 0; }
 .cmd button { position: absolute; top: 6px; right: 8px; color: #9ecbff; }
 .step.setup { margin-top: 6px; border-style: dashed; }
+
+/* Field metadata */
+.field-sum { margin-top: 4px; max-width: 360px; }
+.field-sum .sug { font-size: 11px; color: #8a5a00; background: #fff4d6; border-radius: 3px; padding: 0 4px; }
+.field-editor { display: flex; flex-direction: column; gap: 10px; background: #fafbfc; border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
+.field-editor textarea, .field-editor input { width: 100%; }
+.field-editor .impact { margin: 4px 0 0; padding-left: 18px; }
+.grid tr.sub td:first-child { padding-left: 22px; }
+.field-editor .json-shape { max-height: 260px; overflow: auto; }

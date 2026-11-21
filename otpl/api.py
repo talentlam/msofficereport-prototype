@@ -322,6 +322,22 @@ async def preview_check_ep(fonts: str = ""):
     return await run_in_threadpool(check, fams)
 
 
+class FieldsBody(BaseModel):
+    manifest: dict
+    payload: Optional[dict] = None
+
+
+@app.post("/api/fields", dependencies=[Depends(require_key)])
+def fields_ep(body: FieldsBody):
+    """What each data field is for: description, type, how to send it, an example (from `payload` when given),
+    notes. Suggested from the template; what people wrote (`manifest.fields`, set with the `set_field` manifest op)
+    wins. `suggested` lists the values still suggested."""
+    from .fieldinfo import HOW_TO_SEND, effective
+    from .models import FIELD_TYPES
+
+    return {"fields": effective(_manifest(body.manifest), body.payload), "types": list(FIELD_TYPES), "how": HOW_TO_SEND}
+
+
 class AssistBody(BaseModel):
     manifest: dict
     request: str
@@ -428,8 +444,10 @@ def contract_ep(body: ManifestBody):
     """JSON Schema for the payload this manifest expects, plus a flat summary."""
     from .contract import contract_schema, contract_summary
 
+    from .fieldinfo import effective
+
     m = _manifest(body.manifest)
-    return {"schema": contract_schema(m), "summary": contract_summary(m)}
+    return {"schema": contract_schema(m), "summary": contract_summary(m), "fields": effective(m)}
 
 
 @app.post("/api/sample-payload")

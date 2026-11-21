@@ -375,6 +375,28 @@ run. The output payload (rules over typed values) is validated and can be used, 
 Rules are changed per field (`POST /api/bindings/field` with `set: {query}`, `set: {value}` or `remove`); in the YAML,
 `fields:` are the rules and `params:` only test values.
 
+## 12c. What each field is for (field metadata)
+
+Every field of the contract, and every table column, has a **description**, a **data type** (text, number, amount,
+percentage, date, yes/no, formatted text, table, chart, picture, list), **how to send it** in the JSON (e.g. a
+percentage is the ratio 0.123, a date is "2026-09-30"), an **example**, **notes** (owner, source system, who else uses
+it) and a **reviewed** tick.
+
+- **Suggested by the app** from the template on every call (`otpl/fieldinfo.py`): types from the placeholder's format
+  (`|currency`, `|pct`, `|date`) or the name (`*_date`, `weight`, `market_value`), descriptions from the names
+  ("Summary QTD return", "Weight, a column of the holdings table"), examples from this month's data. Suggestions are
+  marked *suggested* until a person edits or ticks them; nothing goes stale, because only edits are stored.
+- **Edited** in 2 · Data → Rules → data → *about…* (tables show their JSON shape and a row per column), stored in
+  `manifest.fields` (manifest op `set_field`). Renaming a placeholder or a table carries its metadata along, and so
+  does re-uploading the deck.
+- **Impact:** the editor lists what depends on the field: where it's shown, its format, conditional formatting rules
+  and merges that use the column, slides that only appear (or repeat) because of it, whether a deck can be made
+  without it.
+- **Data engineers** get it in the contract: `POST /api/contract` returns `fields`, and the JSON Schema carries
+  `description` (with how to send it), `examples`, `format: date`, `x-otpl-type` and `x-otpl-notes` (annotations
+  only: validation is unchanged). *Show data contract* lists it and downloads a **data dictionary (.csv)**.
+  `POST /api/fields` returns it for any manifest (with examples from a payload).
+
 ## 13. Template changes and regression
 
 - **Re-upload a changed deck:** `POST /api/analyze` with `base_manifest`, or `otpl analyze new.pptx --base old.json`. Slots are matched to the old version by name or position, and their settings are carried over. The response lists matched, new, missing and renamed slots.
