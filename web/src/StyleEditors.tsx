@@ -1,5 +1,5 @@
 // Friendly editors for formats and styles. The raw config (JSON) stays one "Developer view" tick away.
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { type Json, postJson } from "./api";
 import { FORMATS, fmtKind } from "./placeholders";
 
@@ -12,6 +12,10 @@ const THEME_LABEL: Record<string, string> = {
   accent1: "Accent 1", accent2: "Accent 2", accent3: "Accent 3", accent4: "Accent 4", accent5: "Accent 5", accent6: "Accent 6",
   tx1: "Text (dark)", tx2: "Text 2", bg1: "Background (light)", bg2: "Background 2",
 };
+/** Use the deck's own theme colours (from the analysis) for previews of "accent1" etc. */
+export function setThemeColors(theme: Record<string, string> | null | undefined) {
+  for (const k of Object.keys(THEME)) if (theme?.[k]) THEME[k] = theme[k];
+}
 const css = (c?: string | null) => (!c ? undefined : c.startsWith("#") ? c : THEME[c] ?? (c.length === 6 ? `#${c}` : undefined));
 
 // ------------------------------------------------------------------ number / date formats
@@ -64,7 +68,7 @@ export function ChartFormatSelect({ value, onChange, dev }: { value: string | nu
 }
 
 // ------------------------------------------------------------------ colours and the style map
-export function ColorField({ value, onChange, label }: { value?: string | null; onChange: (v: string | null) => void; label: string }) {
+export function ColorField({ value, onChange, label, noneLabel = "none" }: { value?: string | null; onChange: (v: string | null) => void; label: string; noneLabel?: string }) {
   const mode = !value ? "" : value.startsWith("#") ? "custom" : value;
   return (
     <span className="color-field">
@@ -73,7 +77,7 @@ export function ColorField({ value, onChange, label }: { value?: string | null; 
         const v = e.target.value;
         onChange(!v ? null : v === "custom" ? (value?.startsWith("#") ? value : "#C00000") : v);
       }}>
-        <option value="">none</option>
+        <option value="">{noneLabel}</option>
         <option value="custom">custom colour</option>
         <optgroup label="theme colours">{Object.keys(THEME).map((k) => <option key={k} value={k}>{THEME_LABEL[k]}</option>)}</optgroup>
       </select>
@@ -252,5 +256,80 @@ export function SeriesStylesEditor({ value, series, onChange }: { value: Record<
         <button className="link" disabled={!name} onClick={() => { onChange({ ...value, [name]: 0 }); setName(""); }}>+ add</button>
       </div>
     </div>
+  );
+}
+
+// ------------------------------------------------------------------ how each kind of row looks
+/** Each row type's look: its example row in PowerPoint, plus any style with the same name layered on top
+ * (the table's own style map, else the shared one). Restyling here writes that style into the table's style map. */
+export function RowTypeStyles({ slot, looks, shared, update }: { slot: Json; looks: Json[] | null; shared: Record<string, Json>; update: (p: Json) => void }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const kinds = Object.entries(slot.row_types ?? {}) as [string, Json][];
+  const header = looks?.[0];
+  const own: Record<string, Json> = slot.style_map ?? {};
+  const setOwn = (k: string, p: Json | null) => {
+    const next = { ...own };
+    if (p === null) delete next[k];
+    else {
+      const merged = { ...(own[k] ?? {}), ...p };
+      for (const x of Object.keys(merged)) if (merged[x] === null || merged[x] === undefined) delete merged[x];
+      if (Object.keys(merged).length) next[k] = merged; else delete next[k];
+    }
+    update({ style_map: next });
+  };
+  const label = (k: string) => ({ detail: "Detail rows", total: "Total rows", subtotal: "Subtotal rows", header: "Header" } as Record<string, string>)[k]
+    ?? (/^group\d+$/.test(k) ? `Group ${Number(k.slice(5)) + 1} headers` : `${k.replace(/_/g, " ")} rows`);
+  const cellText = (t?: string) => (t ?? "").replace(/\{\{\s*\.?([\w.]+)[^}]*\}\}/g, "‹$1›") || "Example";
+
+  return (
+    <div className="row-looks">
+      <table className="grid compact">
+        <thead><tr><th>Kind of row</th><th>Looks like</th><th>Comes from</th><th /></tr></thead>
+        <tbody>
+          {header && kinds.every(([, s]) => s.proto_row > 0) && (
+            <tr className="muted"><td>Header</td><td><RowSwatch look={header} text={cellText(header.sample)} /></td><td className="small">row 0 in PowerPoint</td><td /></tr>
+          )}
+          {kinds.map(([k, spec]) => {
+            const base = looks?.[spec.proto_row] ?? {};
+            const layer = own[k] ?? shared[k];
+            const merged = { ...base, ...Object.fromEntries(Object.entries(layer ?? {}).filter(([, v]) => v !== null && v !== undefined)) };
+            return (<Fragment key={k}>
+              <tr>
+                <td><b>{label(k)}</b> <code className="small">{k}</code></td>
+                <td><RowSwatch look={merged} text={cellText(base.sample)} /></td>
+                <td className="small">row {spec.proto_row} in PowerPoint{layer ? <> + style “{k}”{own[k] ? "" : " (shared)"}</> : null}</td>
+                <td className="small"><button className="link" onClick={() => setOpen(open === k ? null : k)}>{open === k ? "done" : "restyle"}</button>
+                  {own[k] && <> · <button className="link" onClick={() => setOwn(k, null)}>reset to PowerPoint</button></>}</td>
+              </tr>
+              {open === k && (
+                <tr><td colSpan={4}>
+                  <div className="row small restyle">
+                    <span>Fill</span><ColorField label={`${k} fill`} noneLabel="as in PowerPoint" value={own[k]?.fill ?? null} onChange={(v) => setOwn(k, { fill: v })} />
+                    <span>Text</span><ColorField label={`${k} text colour`} noneLabel="as in PowerPoint" value={own[k]?.font_color ?? null} onChange={(v) => setOwn(k, { font_color: v })} />
+                    {([["bold", "B"], ["italic", "I"], ["underline", "U"]] as const).map(([p, l]) => {
+                      const on = own[k]?.[p] ?? base[p] ?? false;
+                      return <button key={p} className={`toggle ${on ? "on" : ""}`} title={p} aria-pressed={!!on} onClick={() => setOwn(k, { [p]: !on })}
+                        style={{ fontWeight: p === "bold" ? 700 : 400, fontStyle: p === "italic" ? "italic" : "normal", textDecoration: p === "underline" ? "underline" : "none" }}>{l}</button>;
+                    })}
+                    <span className="muted">Applied on top of row {spec.proto_row}'s formatting in every deck. To change fonts, sizes or borders, format that row in PowerPoint.</span>
+                  </div>
+                </td></tr>
+              )}
+            </Fragment>);
+          })}
+        </tbody>
+      </table>
+      <p className="muted small">Each kind of row copies the formatting of its example row in the PowerPoint table. Restyle adds a style named after the row type on top (later wins: example row → row-type style → conditional formatting → styles sent in the data).</p>
+    </div>
+  );
+}
+
+function RowSwatch({ look, text }: { look: Json; text: string }) {
+  return (
+    <span className="row-swatch" style={{
+      background: css(look.fill) ?? "#fff", color: css(look.font_color) ?? "#111", fontWeight: look.bold ? 700 : 400,
+      fontStyle: look.italic ? "italic" : "normal", textDecoration: look.underline ? "underline" : "none",
+      fontFamily: look.font ? `"${look.font}", Carlito, Calibri, sans-serif` : undefined,
+    }}>{text} <span style={{ opacity: 0.85 }}>1,234.5</span></span>
   );
 }

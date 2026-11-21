@@ -58,6 +58,73 @@ def _cell_text(tc) -> str:
     return "".join(t.text or "" for t in tc.iter(qn("a:t")))
 
 
+_SCHEME_ALIAS = {"tx1": "dk1", "bg1": "lt1", "tx2": "dk2", "bg2": "lt2"}
+
+
+def theme_colors(prs) -> dict[str, str]:
+    """The deck's theme colours as '#RRGGBB' by name (accent1..6, dk1/lt1/dk2/lt2, hlink, and tx1/bg1/tx2/bg2)."""
+    from lxml import etree
+
+    try:
+        master = prs.slide_masters[0]
+        theme = next(r.target_part for r in master.part.rels.values() if r.reltype.endswith("/theme"))
+        root = etree.fromstring(theme.blob)
+    except Exception:  # noqa: BLE001 - a theme is optional
+        return {}
+    out = {}
+    scheme = root.find(".//" + qn("a:clrScheme"))
+    for el in scheme if scheme is not None else []:
+        name = etree.QName(el).localname
+        c = el.find(qn("a:srgbClr"))
+        sysc = el.find(qn("a:sysClr"))
+        val = c.get("val") if c is not None else sysc.get("lastClr") if sysc is not None else None
+        if val:
+            out[name] = f"#{val.upper()}"
+    for alias, real in _SCHEME_ALIAS.items():
+        if real in out:
+            out[alias] = out[real]
+    return out
+
+
+def _color(el, theme: dict[str, str]) -> str | None:
+    """'#RRGGBB' of a:solidFill (scheme colours resolved through the theme; tints/shades ignored)."""
+    if el is None:
+        return None
+    sf = el.find(qn("a:solidFill"))
+    if sf is None:
+        return None
+    c = sf.find(qn("a:srgbClr"))
+    if c is not None:
+        return f"#{c.get('val', '').upper()}"
+    sc = sf.find(qn("a:schemeClr"))
+    if sc is not None:
+        return theme.get(sc.get("val", ""))
+    return None
+
+
+def row_looks(gframe, resolver, theme: dict[str, str]) -> list[dict]:
+    """How each row of a table looks in the template (its first cell with text, else its first cell): fill, text
+    colour, bold, italic, size and font. Rows are the examples each row type copies, so this is their style."""
+    out = []
+    for tr in gframe.table._tbl.tr_lst:
+        tcs = tr.findall(qn("a:tc"))
+        tc = next((c for c in tcs if _cell_text(c).strip()), tcs[0] if tcs else None)
+        look: dict[str, Any] = {}
+        if tc is not None:
+            look["fill"] = _color(tc.find(qn("a:tcPr")), theme) or next((_color(c.find(qn("a:tcPr")), theme) for c in tcs if _color(c.find(qn("a:tcPr")), theme)), None)
+            body = tc.find(qn("a:txBody"))
+            p = body.find(qn("a:p")) if body is not None else None
+            r = p.find(qn("a:r")) if p is not None else None
+            if p is not None:
+                rf = resolver.resolve(r, p, body)
+                look.update(bold=rf.bold, italic=rf.italic, size=rf.size, font=rf.family)
+                rpr = r.find(qn("a:rPr")) if r is not None else None
+                look["font_color"] = _color(rpr, theme)
+            look["sample"] = _cell_text(tc).strip()[:40]
+        out.append(look)
+    return out
+
+
 def analyze_table(gframe, slot_id: str, locator: Locator) -> tuple[TableSlot, list[str]]:
     tbl = gframe.table._tbl
     trs = list(tbl.tr_lst)
@@ -149,6 +216,7 @@ def _title_like(shape) -> bool:
 def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest | None = None) -> dict[str, Any]:
     prs = Presentation(io.BytesIO(pptx_bytes))
     resolver = FontResolver(prs)
+    theme = theme_colors(prs)
     slides_out, slots, warnings, candidates = [], [], [], []
     tokens: dict[str, bool] = {}
     token_formats: dict[str, str] = {}
@@ -192,6 +260,7 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
                     "width": sh.width or 0, "height": sh.height or 0, "text": text_preview, "slot_id": None,
                     "title": _title_like(sh) if kind == "text" else False,
                     "rows": len(sh.table._tbl.tr_lst) if kind == "table" else None,
+                    "row_looks": row_looks(sh, resolver, theme) if kind == "table" else None,
                     "paragraphs": paragraphs(sh, fonts=resolver) if kind in ("text", "table") else [], "fixed": False}
             # inline tokens
             frames = []
@@ -303,6 +372,7 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
         "slide_size": [prs.slide_width, prs.slide_height],
         "warnings": warnings,
         "fonts": [font_status(f) for f in sorted(resolver.used)],
+        "theme_colors": theme,
         "candidates": candidates,
         "mapping": mapping,
     }

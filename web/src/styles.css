@@ -281,3 +281,5 @@ label.flash input { animation: flash 2.4s ease-out 2; }
 .grid tr.sub td:first-child { padding-left: 22px; }
 .field-editor .json-shape { max-height: 260px; overflow: auto; }
 .help { text-decoration: underline dotted; text-underline-offset: 2px; cursor: help; }
+.row-swatch { display: inline-block; min-width: 180px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 3px; font-size: 12.5px; }
+.restyle { align-items: center; gap: 8px; flex-wrap: wrap; }
