@@ -143,7 +143,11 @@ def _chart(slide, name, kind, x, y, w, h, categories, series, legend=False):
 
 
 # ------------------------------------------------------------------ the template
-FONT = "Aptos"  # Microsoft 365's default since 2024: a clean, modern sans
+# Calibri: built into PowerPoint, and every renderer here has its metric twin out of the box (Carlito, same glyph
+# widths): LibreOffice/Gotenberg map Calibri -> Carlito, the overflow estimator measures with Carlito, and the browser
+# preview loads Carlito as a web font. Same widths = same line breaks everywhere. (Aptos has no open twin: LibreOffice
+# substitutes Noto Sans, so line breaks drift.)
+FONT = "Calibri"
 
 
 def _set_theme_font(prs, face: str = FONT) -> None:

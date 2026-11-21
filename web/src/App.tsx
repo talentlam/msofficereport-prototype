@@ -9,6 +9,7 @@ import { ProductionRun } from "./ProductionRun";
 import { deletePath, getPath, setPath } from "./placeholders";
 import { type EditExtra, type EditOp, SlideEditor } from "./SlideEditor";
 import { DataMap } from "./DataMap";
+import { SetupStep } from "./Setup";
 import { ChartFormatSelect, FormatSelect, RulesEditor, SeriesStylesEditor, StyleMapEditor } from "./StyleEditors";
 import { fmtKind, TOKEN } from "./placeholders";
 import { AssistBox, SlideSentences, TableSentences, TextSentences } from "./Sentences";
@@ -31,13 +32,14 @@ function formatsOf(analysis: Json, path: string, shapes?: [number, number][]): s
   return out;
 }
 
-type Step = "template" | "data" | "render" | "compare" | "library";
+type Step = "template" | "data" | "render" | "compare" | "library" | "setup";
 const STEPS: { id: Step; label: string; hint: string }[] = [
   { id: "template", label: "1 · Template", hint: "Upload a deck, confirm its slots" },
   { id: "data", label: "2 · Data", hint: "JSON, Excel or SQL bindings" },
   { id: "render", label: "3 · Render", hint: "Validate, render, download" },
   { id: "compare", label: "4 · Compare versions", hint: "Regression-test a tweak" },
   { id: "library", label: "5 · Library", hint: "Save versions, test, publish" },
+  { id: "setup", label: "⚙ Setup", hint: "Fonts and the preview renderer" },
 ];
 const LOCALES = ["en-US", "en-GB", "en-CA", "fr-CA", "fr-FR", "de-DE", "es-ES"];
 
@@ -207,8 +209,8 @@ export default function App() {
       <div className="layout">
         <aside className="steps">
           {STEPS.map((s) => (
-            <button key={s.id} className={`step ${step === s.id ? "active" : ""}`} onClick={() => setStep(s.id)}
-              disabled={(s.id === "render" && !(ready.template && ready.data)) || (s.id === "data" && !ready.template) || (s.id === "compare" && !(ready.template && ready.data)) || (s.id === "library" && !health?.ok)}>
+            <button key={s.id} className={`step ${s.id === "setup" ? "setup " : ""}${step === s.id ? "active" : ""}`} onClick={() => setStep(s.id)}
+              disabled={(s.id === "render" && !(ready.template && ready.data)) || (s.id === "data" && !ready.template) || (s.id === "compare" && !(ready.template && ready.data)) || ((s.id === "library" || s.id === "setup") && !health?.ok)}>
               <span>{s.label}</span><small>{s.hint}</small>
             </button>
           ))}
@@ -249,6 +251,7 @@ export default function App() {
             <RenderStep template={template} manifest={manifest} payload={payload} health={health} run={run}
               bindings={bindings} dataWb={dataWb} setDataWb={setDataWb} />
           )}
+          {step === "setup" && <SetupStep health={health} analysis={analysis} run={run} />}
           {step === "library" && (
             <LibraryStep health={health} template={template} manifest={manifest} payload={payload} link={link} setLink={setLink} open={openVersion} run={run} />
           )}

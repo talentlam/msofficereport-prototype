@@ -79,11 +79,35 @@ A service behind a token-checking proxy instead of basic auth: set `OTPL_GOTENBE
 
 ## Fonts
 
-LibreOffice substitutes fonts it doesn't have. Gotenberg ships common open fonts (Liberation, Noto, …), which match
-Arial, Calibri-sized and Times layouts closely. Microsoft's newer fonts (Aptos, used by the sample) aren't
-redistributable, so they're replaced by a similar sans-serif and line breaks can differ slightly. For exact line breaks
-with your own fonts, build `FROM gotenberg/gotenberg:8`, copy the licensed `.ttf` files to `/usr/local/share/fonts`,
-and deploy that image instead.
+The sample deck uses **Calibri**: PowerPoint has it, and every renderer here has its open twin **Carlito** (same
+character widths) out of the box: LibreOffice and Gotenberg map Calibri to Carlito, the overflow estimator measures
+with Carlito, and the browser preview loads Carlito as a web font. Same widths, same line breaks. Arial ↔ Liberation
+Sans and Cambria ↔ Caladea work the same way. Aptos (Office's newer default) has no open twin: LibreOffice uses Noto
+Sans instead and line breaks drift.
+
+**Your own fonts: Setup → Fonts in the app.** Upload the .ttf/.otf files (one per weight and style). They're stored in
+the Blob store (`fonts/`, or `.otpl/fonts` locally) and used:
+
+- by the overflow estimator (synced to the function's /tmp; `fonts.add_font_dir`)
+- by a local LibreOffice (`FONTCONFIG_FILE` in `qa.to_pdf`)
+- in the browser preview (`@font-face` from `GET /api/fonts/{id}/file`)
+- by Gotenberg, which downloads them when it starts. The Setup page shows the command, with your app's URL filled in:
+
+  ```bash
+  gcloud run services update gotenberg --region=us-central1 \
+    --update-env-vars=OTPL_APP_URL=https://msofficereport-prototype.vercel.app \
+    --command=sh --args='-c,D=$HOME/.local/share/fonts/otpl; A="$GOTENBERG_API_BASIC_AUTH_USERNAME:$GOTENBERG_API_BASIC_AUTH_PASSWORD"; mkdir -p $D; curl -fsS -u "$A" "$OTPL_APP_URL/api/fonts/list.txt" | while read n p; do curl -fsS -u "$A" "$OTPL_APP_URL$p" -o "$D/$n"; done; fc-cache -f $D; exec gotenberg --api-enable-basic-auth'
+  ```
+
+  It signs in to `/api/fonts/list.txt` with the Gotenberg user and password, which the app checks against
+  `OTPL_GOTENBERG_USER` / `OTPL_GOTENBERG_PASSWORD`. If the app can't be reached, Gotenberg still starts, without them.
+  After adding fonts, restart it (`--update-env-vars=OTPL_FONTS_REV=<anything new>`); it also refetches after idling.
+
+**Check:** Setup → *Check the renderer and fonts* (`GET /api/preview/check?fonts=A,B`) lays out a line in each font
+and reads the PDF's embedded fonts: *installed*, *same-width twin* (e.g. Calibri → Carlito) or *substituted*.
+
+Check your font licence allows installing the fonts on a server (most brand licences cover this; some desktop
+licences don't).
 
 ## Heavier alternatives (not used)
 

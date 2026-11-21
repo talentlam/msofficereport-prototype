@@ -69,27 +69,67 @@ def to_pdf(pptx: bytes) -> bytes:
     raise RuntimeError("no high-fidelity renderer here: set OTPL_GOTENBERG_URL or install LibreOffice")
 
 
-def check() -> dict:
-    """Is the renderer reachable and working? Lays out a small deck and reports how long it took (for setup)."""
+def pdf_fonts(pdf: bytes) -> list[str]:
+    """Font names embedded in a PDF (subset prefixes like ABCDEF+ removed)."""
+    import re
+
+    names = {m.decode("latin-1") for m in re.findall(rb"/BaseFont\s*/(?:[A-Z]{6}\+)?([^\s/<>\[\]()]+)", pdf)}
+    return sorted(names)
+
+
+def _norm(name: str) -> str:
+    import re
+
+    return re.sub(r"[^a-z0-9]", "", name.lower().replace("#20", ""))
+
+
+def check(families: list[str] | None = None) -> dict:
+    """Is the renderer reachable and working? Lays out one slide (a line in each of `families`) and reports how
+    long it took and, per family, whether the renderer had the font or substituted another one."""
+    import io
+
     from pptx import Presentation
+    from pptx.util import Inches, Pt
 
     which = renderer()
     out: dict = {"renderer": which, "gotenberg_url": gotenberg_url(), "auth": bool(_auth_headers())}
     if which is None:
         return {**out, "ok": False, "error": "no renderer configured: set OTPL_GOTENBERG_URL"}
-    import io
-
+    families = [f for f in dict.fromkeys(families or []) if f][:30]
     prs = Presentation()
-    slide = prs.slides.add_slide(prs.slide_layouts[5])
-    slide.shapes.title.text = "Renderer check"
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    tb = slide.shapes.add_textbox(Inches(0.5), Inches(0.3), Inches(9), Inches(0.5))
+    tb.text_frame.text = "Renderer check"
+    for i, fam in enumerate(families):
+        box = slide.shapes.add_textbox(Inches(0.5), Inches(0.8 + 0.22 * i), Inches(9), Inches(0.3))
+        run = box.text_frame.paragraphs[0].add_run()
+        run.text, run.font.name, run.font.size = f"{fam} 0123456789", fam, Pt(10)
     buf = io.BytesIO()
     prs.save(buf)
     t0 = time.monotonic()
     try:
         pdf = to_pdf(buf.getvalue())
-        return {**out, "ok": pdf.startswith(b"%PDF"), "seconds": round(time.monotonic() - t0, 2), "bytes": len(pdf)}
     except urllib.error.HTTPError as exc:
         hint = " (wrong or missing OTPL_GOTENBERG_USER / OTPL_GOTENBERG_PASSWORD)" if exc.code == 401 else ""
         return {**out, "ok": False, "seconds": round(time.monotonic() - t0, 2), "error": f"HTTP {exc.code}{hint}"}
     except Exception as exc:  # noqa: BLE001 - report, don't raise: this is a diagnostic
         return {**out, "ok": False, "seconds": round(time.monotonic() - t0, 2), "error": f"{type(exc).__name__}: {exc}"}
+    embedded = pdf_fonts(pdf)
+    keys = [_norm(e) for e in embedded]
+    from .fonts import font_status
+
+    def match(name: str) -> str | None:
+        return next((e for e, k in zip(embedded, keys) if k.startswith(_norm(name))), None)
+
+    rows = []
+    for fam in families:
+        hit = match(fam)
+        twin = font_status(fam).get("twin")
+        if hit:
+            rows.append({"family": fam, "status": "installed", "as": hit})
+        elif twin and match(twin):  # e.g. Calibri laid out with Carlito: same widths, same line breaks
+            rows.append({"family": fam, "status": "twin", "as": match(twin)})
+        else:
+            rows.append({"family": fam, "status": "substituted", "as": None})
+    return {**out, "ok": pdf.startswith(b"%PDF"), "seconds": round(time.monotonic() - t0, 2), "bytes": len(pdf),
+            "embedded": embedded, "fonts": rows}

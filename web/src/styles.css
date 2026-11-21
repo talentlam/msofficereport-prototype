@@ -264,3 +264,10 @@ label.flash input { animation: flash 2.4s ease-out 2; }
 .assist-answer ul { list-style: none; padding: 0; margin: 6px 0; }
 .assist-answer li.bad { opacity: .75; }
 .error-text { color: #b42318; }
+
+/* Setup page */
+.stack { display: flex; flex-direction: column; gap: 16px; }
+.cmd { position: relative; margin: 6px 0 10px; }
+.cmd pre { background: #0f1115; color: #e6e8eb; padding: 10px 12px; border-radius: var(--radius); overflow-x: auto; font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 0; }
+.cmd button { position: absolute; top: 6px; right: 8px; color: #9ecbff; }
+.step.setup { margin-top: 6px; border-style: dashed; }

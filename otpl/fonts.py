@@ -38,11 +38,30 @@ EXACT = {"carlito", "caladea", "liberation sans", "calibri", "cambria", "arial",
          "aptos", "aptos display"}  # close enough (see ALIASES), no warning
 
 
+_USER_DIRS: dict[Path, tuple] = {}
+
+
+def add_font_dir(path: str | os.PathLike) -> None:
+    """Measure with the fonts in `path` too (the font library syncs uploaded fonts there). Call it again after the
+    folder's contents change; the font tables are only rebuilt when they did."""
+    p = Path(path)
+    sig = tuple(sorted(f.name for f in p.glob("*.[ot]tf"))) if p.exists() else ()
+    if _USER_DIRS.get(p) == sig:
+        return
+    _USER_DIRS[p] = sig
+    _extra_fonts.cache_clear()
+    _pil.cache_clear()
+
+
+def user_font_dirs() -> list[Path]:
+    d = os.environ.get("OTPL_FONT_DIR")
+    return ([Path(d)] if d else []) + list(_USER_DIRS)
+
+
 @lru_cache(maxsize=None)
 def _extra_fonts() -> dict[tuple[str, bool, bool], str]:
     out: dict[tuple[str, bool, bool], str] = {}
-    d = os.environ.get("OTPL_FONT_DIR")
-    for folder in [FONT_DIR] + ([Path(d)] if d else []):
+    for folder in [FONT_DIR] + user_font_dirs():
         if not folder.exists():
             continue
         for f in folder.glob("*.[ot]tf"):
@@ -68,6 +87,24 @@ def font_file(family: str, bold: bool, italic: bool) -> tuple[str, bool]:
         return str(FONT_DIR / f"{stem}.ttf"), fam in EXACT
     stem = FAMILIES["carlito"][(1 if bold else 0) + (2 if italic else 0)]
     return str(FONT_DIR / f"{stem}.ttf"), False
+
+
+def font_status(family: str) -> dict:
+    """How a family is measured and laid out: 'installed' (its own file: bundled or uploaded), 'twin' (an open font
+    with the same glyph widths, e.g. Calibri -> Carlito; LibreOffice uses the same twin), 'similar' (close, not exact)
+    or 'missing' (a fallback: upload the font)."""
+    fam = (family or "").lower()
+    extra = _extra_fonts()
+    if any(k[0] == fam for k in extra):
+        builtin = any(k[0] == fam and Path(v).parent == FONT_DIR for k, v in extra.items())
+        return {"family": family, "status": "installed", "uploaded": not builtin}
+    target = ALIASES.get(fam)
+    if target and fam in EXACT:
+        twin = {"carlito": "Carlito", "caladea": "Caladea", "liberation sans": "Liberation Sans"}[target]
+        return {"family": family, "status": "similar" if fam.startswith("aptos") else "twin", "twin": twin}
+    if target:
+        return {"family": family, "status": "similar", "twin": target.title()}
+    return {"family": family, "status": "missing"}
 
 
 @lru_cache(maxsize=256)
@@ -113,6 +150,7 @@ class FontResolver:
         except Exception:  # noqa: BLE001 - theme is optional for measurement
             pass
         self.missing: set[str] = set()
+        self.used: set[str] = set()
 
     def _typeface(self, name: str | None) -> str | None:
         if not name:
@@ -159,6 +197,7 @@ class FontResolver:
             bold = bold if bold is not None else b
             italic = italic if italic is not None else i
         fam = self._typeface(family) or self.minor
+        self.used.add(fam)
         _, exact = font_file(fam, bool(bold), bool(italic))
         if not exact:
             self.missing.add(fam)

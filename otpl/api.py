@@ -56,7 +56,30 @@ class _VercelHeaders:
         await self.inner(scope, receive, send)
 
 
+class _UserFonts:
+    """Before anything lays a deck out, make the uploaded fonts (Setup → Fonts) available to the estimator and a
+    local LibreOffice. Throttled in fontlib.sync, so this is a no-op on most requests. Added before _VercelHeaders,
+    so it runs inside it (the Blob SDK needs the request's OIDC header)."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        if scope["type"] == "http" and scope.get("method") == "POST" and path.startswith("/api/") and not path.startswith("/api/fonts"):
+            from . import fontlib
+
+            try:
+                await fontlib.sync()
+            except Exception:  # noqa: BLE001 - fonts are an improvement, never a reason to fail
+                pass
+        await self.inner(scope, receive, send)
+
+
+app.add_middleware(_UserFonts)
 app.add_middleware(_VercelHeaders)
+
+
 
 
 def require_key(x_api_key: Optional[str] = Header(default=None)) -> None:
@@ -283,11 +306,20 @@ async def preview_pdf_ep(file: UploadFile | None = File(None), file_blob: str = 
 
 
 @app.get("/api/preview/check", dependencies=[Depends(require_key)])
-def preview_check_ep():
-    """Setup check for the high-fidelity renderer: lays out a one-slide deck and reports ok / seconds / error."""
+async def preview_check_ep(fonts: str = ""):
+    """Setup check for the high-fidelity renderer: lays out a one-slide deck and reports ok / seconds / error, and
+    for each font family (comma-separated `fonts`, default: the uploaded fonts and Calibri) whether the renderer
+    has it or substitutes another."""
+    from starlette.concurrency import run_in_threadpool
+
+    from . import fontlib
     from .preview import check
 
-    return check()
+    fams = [f.strip() for f in fonts.split(",") if f.strip()]
+    if not fams:
+        store = fontlib.default_store()
+        fams = list(dict.fromkeys([m["family"] for m in (await store.list() if store else [])] + ["Calibri"]))
+    return await run_in_threadpool(check, fams)
 
 
 class AssistBody(BaseModel):
@@ -645,6 +677,9 @@ async def diff_ep(base_template: UploadFile | None = File(None), base_manifest: 
 from .api_library import router as _library_router  # noqa: E402 - routes are registered after the helpers they use
 
 app.include_router(_library_router)
+from .api_fonts import router as _fonts_router  # noqa: E402
+
+app.include_router(_fonts_router)
 
 
 @app.exception_handler(ValueError)
