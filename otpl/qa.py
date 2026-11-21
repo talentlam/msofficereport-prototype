@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import io
+import os
 import shutil
 import subprocess
 import tempfile
@@ -24,8 +25,19 @@ def to_pdf(pptx: bytes, timeout: int = 120) -> bytes | None:
         src = Path(d) / "deck.pptx"
         src.write_bytes(pptx)
         profile = Path(d) / "profile"
+        env = None
+        from .fonts import user_font_dirs
+
+        dirs = [p for p in user_font_dirs() if p.exists()]
+        if dirs:  # uploaded fonts (Setup → Fonts): add their folders to the system's font configuration
+            conf = Path(d) / "fonts.conf"
+            conf.write_text('<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig>'
+                            '<include ignore_missing="yes">/etc/fonts/fonts.conf</include>'
+                            + "".join(f"<dir>{p.resolve()}</dir>" for p in dirs)
+                            + f"<cachedir>{Path(d) / 'fc-cache'}</cachedir></fontconfig>")
+            env = {**os.environ, "FONTCONFIG_FILE": str(conf)}
         subprocess.run([exe, f"-env:UserInstallation=file://{profile}", "--headless", "--convert-to", "pdf", "--outdir", d, str(src)],
-                       check=True, capture_output=True, timeout=timeout)
+                       check=True, capture_output=True, timeout=timeout, env=env)
         return (Path(d) / "deck.pdf").read_bytes()
 
 

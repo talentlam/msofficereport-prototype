@@ -1,7 +1,7 @@
 // In-browser slide rendering with PptxViewJS (MIT, canvas). Approximate: good for previews and spotting
 // layout problems, not a substitute for PowerPoint. Loaded on demand so the main bundle stays small.
 import { useEffect, useState } from "react";
-import { getBlob, onRendererKnown, postForm, serverRenderer } from "./api";
+import { getBlob, getJson, onRendererKnown, postForm, serverRenderer } from "./api";
 
 type Viewer = {
   loadFile(input: ArrayBuffer): Promise<unknown>;
@@ -41,10 +41,18 @@ function loadFonts() {
         }
       }
     }
+    // fonts uploaded under Setup → Fonts, under the family name the font itself gives (the one PowerPoint uses)
+    try {
+      for (const f of (await getJson("/api/fonts")).fonts ?? []) {
+        faces.push(new FontFace(f.family, `url(/api/fonts/${f.id}/file)`, { weight: f.bold ? "700" : "400", style: f.italic ? "italic" : "normal" }));
+      }
+    } catch { /* no font storage here: the built-in look-alikes still apply */ }
     await Promise.all(faces.map((f) => f.load().then((l) => document.fonts.add(l)).catch(() => {})));
   })();
   return fontsReady;
 }
+/** Call after fonts are added or removed, so the next browser-drawn preview picks them up. */
+export function refreshUserFonts() { fontsReady = null; }
 
 function loadViewer() {
   lib ??= (async () => {

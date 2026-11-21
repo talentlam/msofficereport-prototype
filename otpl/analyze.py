@@ -11,7 +11,7 @@ from pptx.enum.shapes import MSO_SHAPE_TYPE, PP_PLACEHOLDER
 from pptx.oxml.ns import qn
 
 from . import text as T
-from .fonts import FontResolver
+from .fonts import FontResolver, font_status
 from .models import (ChartSlot, ImageSlot, Locator, Manifest, RepeatColumns, RowTypeSpec, SlideSpec, TableSlot, TextSlot,
                      TocSlot)
 from .ooxml import iter_shapes
@@ -278,7 +278,7 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
                             for r in p.findall(qn("a:r")):
                                 resolver.resolve(r, p, body)
     for fam in sorted(resolver.missing):
-        warnings.append({"level": "warning", "code": "font_not_bundled", "message": f"font '{fam}' has no metric-compatible file bundled; overflow estimates use a fallback (add the .ttf to otpl/fonts or OTPL_FONT_DIR)"})
+        warnings.append({"level": "warning", "code": "font_not_bundled", "message": f"font '{fam}' has no metric-compatible file bundled; overflow estimates and previews use a fallback (upload it under Setup → Fonts)"})
     for (sid_, name), n in name_counts.items():
         if n > 1:
             warnings.append({"level": "warning", "code": "duplicate_shape_name", "message": f"shape name '{name}' appears {n} times on one slide; slot ids are taken from names"})
@@ -302,6 +302,7 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
         "slides": slides_out,
         "slide_size": [prs.slide_width, prs.slide_height],
         "warnings": warnings,
+        "fonts": [font_status(f) for f in sorted(resolver.used)],
         "candidates": candidates,
         "mapping": mapping,
     }

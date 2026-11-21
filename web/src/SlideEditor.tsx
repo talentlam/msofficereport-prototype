@@ -497,9 +497,22 @@ function PlaceholderPopover({ pop, slide, slides, manifest, payload, bindings, d
         <button className="link" onClick={close} aria-label="Close">✕</button></div>
 
       <label className="small">Name
-        <input list="known-tokens" value={name} onChange={(e) => setName(e.target.value.replace(/[^A-Za-z0-9_.]/g, ""))} aria-label="Placeholder name" />
-        <datalist id="known-tokens">{tokens.map((t) => <option key={t} value={t} />)}</datalist>
+        <input value={name} onChange={(e) => setName(e.target.value.replace(/[^A-Za-z0-9_.]/g, ""))} aria-label="Placeholder name" />
       </label>
+      {tokens.length > 0 && (
+        <label className="small">…or reuse one that already exists
+          <select value={tokens.includes(name) ? name : ""} onChange={(e) => e.target.value && setName(e.target.value)} aria-label="Existing placeholders">
+            <option value="">choose a placeholder ({tokens.length})…</option>
+            {Object.entries(tokens.reduce<Record<string, string[]>>((g, t) => {
+              const k = t.includes(".") ? t.split(".")[0] : "other"; (g[k] ??= []).push(t); return g;
+            }, {})).map(([group, ts]) => (
+              <optgroup key={group} label={group}>
+                {ts.map((t) => { const v = getPath(payload, t); return <option key={t} value={t}>{t}{v !== undefined && v !== null && typeof v !== "object" ? ` = ${String(v).slice(0, 30)}` : ""}</option>; })}
+              </optgroup>
+            ))}
+          </select>
+        </label>
+      )}
       {suggestions.length > 1 && (
         <div className="chips small">{suggestions.map((s) => (
           <button key={s.name} className={`chip ${s.name === name ? "on" : ""}`} title={s.why} onClick={() => setName(s.name)}>{s.name}</button>
