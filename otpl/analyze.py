@@ -237,6 +237,10 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
     if base is not None:
         base_pos = {sp.slide_id: k for k, sp in enumerate(base.slides)}
         static = {(base_pos[loc.slide_id], loc.shape_id) for loc in base.static_shapes if loc.slide_id in base_pos}
+        # the same file edited in the app (slide ids kept): match by slide id, so inserting a slide shifts nothing
+        if {s.slide_id for s in prs.slides} & set(base_pos):
+            pos_now = {s.slide_id: k for k, s in enumerate(prs.slides)}
+            static = {(pos_now[loc.slide_id], loc.shape_id) for loc in base.static_shapes if loc.slide_id in pos_now}
     static_out: list[Locator] = []
 
     for idx, slide in enumerate(prs.slides):
@@ -441,8 +445,10 @@ def carry_over(base: Manifest, cand: Manifest, cand_slides: list[dict], table_ro
     missing = [s.id for s in base.slots if s.id not in used]
     slides = []
     base_slides_by_pos = {k: sp for k, sp in enumerate(base.slides)}
+    base_by_sid = {sp.slide_id: sp for sp in base.slides}
+    same_file = any(s["slide_id"] in base_by_sid for s in cand_slides)  # edited in the app: ids are stable
     for s in cand_slides:
-        prev = base_slides_by_pos.get(s["index"])
+        prev = base_by_sid.get(s["slide_id"]) if same_file else base_slides_by_pos.get(s["index"])
         slides.append(SlideSpec(slide_id=s["slide_id"], include_if=prev.include_if if prev else None, repeat=prev.repeat if prev else None,
                                 section=prev.section if prev else None))
     merged_manifest = cand.model_copy(update={

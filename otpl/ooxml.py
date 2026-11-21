@@ -130,3 +130,14 @@ def delete_slide(prs, slide) -> None:
             lst.remove(e)
             prs.part.drop_rel(rid)
             return
+
+
+def add_slide_after(prs, after, layout=None):
+    """A new slide right after `after`, on its layout (or `layout`), keeping only title placeholders."""
+    dst = prs.slides.add_slide(layout or after.slide_layout)
+    _ensure_unique_partname(prs, dst)
+    for ph in list(dst.placeholders):
+        if ph.placeholder_format.type not in (1, 3):  # TITLE, CENTER_TITLE
+            ph._element.getparent().remove(ph._element)
+    move_slide(prs, dst, slide_index(prs, after) + 1)
+    return dst

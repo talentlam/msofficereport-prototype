@@ -397,6 +397,11 @@ it) and a **reviewed** tick.
   only: validation is unchanged). *Show data contract* lists it and downloads a **data dictionary (.csv)**.
   `POST /api/fields` returns it for any manifest (with examples from a payload).
 
+## 12f. Component menu
+
+**+ Add component** in the slide editor adds ready-made tables, charts, KPI tiles and text blocks (35, common in
+financial reports) to a slide of your deck, styled from its theme. See `docs/adding-components.md`.
+
 ## 12e. How each kind of row looks
 
 A table's settings show **How each kind of row looks**: header, detail, group, subtotal and total rows with a preview

@@ -49,6 +49,10 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
   The AI box is hidden unless /api/health says assistant: true (user chose sentences for now).
 - Fonts: otpl/fontlib.py (+ api_fonts.py, Setup page). Blob `fonts/<sha16>.<b64 meta>.<ext>` (metadata in the name,
   no index). Gotenberg fetches /api/fonts/list.txt at start (basic auth = its own creds). Sample deck uses Calibri.
+- Component menu: otpl/components.py (CATALOG, builders using theme colours, gallery for previews), op add_component in
+  template_edit (new slides via ooxml.add_slide_after), /api/components (+ /preview), web/src/AddComponent.tsx.
+  carry_over/static shapes now match slides by slide_id when the file is the same (inserted slides shift nothing).
+  Engine strips {{@row}} markers from every cell; display_copy hides them.
 - Field metadata: otpl/fieldinfo.py suggests on every call; manifest.fields stores only human edits (set_field op);
   rename/retoken/carry_over move keys. contract._annotate adds annotations only; shared SCALAR/RICH_TEXT are copied
   before annotating (they used to be shared by reference).

@@ -338,6 +338,44 @@ def fields_ep(body: FieldsBody):
     return {"fields": effective(_manifest(body.manifest), body.payload), "types": list(FIELD_TYPES), "how": HOW_TO_SEND}
 
 
+@app.get("/api/components")
+def components_ep():
+    """The component menu (Template → slide editor → + Add component): tables, charts, KPI tiles and text common in
+    financial reports, with their options, example data and the fields they add. Insert one with the template edit
+    op `add_component`."""
+    from .components import CATALOG, COLORS, DEFAULTS, catalog
+
+    return {"components": catalog(), "colors": COLORS, "defaults": DEFAULTS, "order": [c["id"] for c in CATALOG]}
+
+
+@app.post("/api/components/preview", dependencies=[Depends(require_key)])
+async def components_preview_ep(template: UploadFile | None = File(None), template_blob: str = Form(""),
+                                component: str = Form(""), options: str = Form("")):
+    """Previews in the deck's own theme: every component, one per slide in `order` (no `component`), or one component
+    with `options` (to try a colour or header style before adding it). Filled with example data by the engine."""
+    from .analyze import analyze
+    from .components import BY_ID, CATALOG, gallery
+    from .engine import render
+
+    data = await _read(template, "template", required=False, blob_ref=template_blob) if (template or template_blob) else None
+    only = [component] if component else None
+    if component and component not in BY_ID:
+        raise HTTPException(404, f"no component '{component}'")
+    try:
+        boxes: list = []
+        deck, payload = gallery(data, only=only, options=_json(options, "options", {}) if options else None, boxes=boxes)
+        m = analyze(deck, "components")["manifest"]
+        out, rep = render(deck, Manifest.model_validate(m), payload)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(400, f"could not build the previews: {type(exc).__name__}: {exc}") from exc
+    order = only or [c["id"] for c in CATALOG]
+    if HOSTED and len(out) > MAX_INLINE_OUTPUT:
+        if not blobstore.enabled():
+            raise HTTPException(413, "the previews are too big to return inline here")
+        return {"download": "/api/blob/download?pathname=" + await blobstore.store_output("components", out), "order": order, "boxes": boxes}
+    return {"file_b64": base64.b64encode(out).decode(), "order": order, "boxes": boxes}
+
+
 class AssistBody(BaseModel):
     manifest: dict
     request: str

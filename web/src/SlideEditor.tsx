@@ -4,6 +4,7 @@
 // POST /api/template/edit (the .pptx is edited and re-analyzed), so it can be undone from the app's history.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Json, postForm, postJson } from "./api";
+import { AddComponent, type DrawBox } from "./AddComponent";
 import { Badge, SLOT_COLORS, OptionalTag } from "./components";
 import {
   detectFormat, diff, findValues, FORMATS, fmtKind, getPath, NAME_RE, occurrences, seedValue, slug, suggestNames, TOKEN,
@@ -119,6 +120,10 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
   const [find, setFind] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
   const [reset, setReset] = useState(0);
+  const [adding, setAdding] = useState(false);
+  const [drawing, setDrawing] = useState(false);
+  const [drawBox, setDrawBox] = useState<DrawBox>(null);
+  const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const scale = width / (size[0] / K); // px per point
   const slotById = useMemo(() => Object.fromEntries((manifest.slots ?? []).map((s: Json) => [s.id, s])), [manifest]);
 
@@ -264,6 +269,7 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
           <button className={!values ? "on" : ""} onClick={() => setValues(false)}>Placeholder names</button>
           <button className={values ? "on" : ""} onClick={() => setValues(true)}>Sample values</button>
         </div>
+        <button className={adding ? "" : "secondary"} onClick={() => { setAdding(!adding); setDrawing(false); setDrawBox(null); }}>{adding ? "Cancel adding" : "+ Add component"}</button>
         <button className="secondary" onClick={() => setFind(!find)}>{find ? "Hide" : "Find"} values to turn into placeholders</button>
         <span className="row">
           <button className="secondary" disabled={!history.past.length} onClick={history.undo} title="Ctrl+Z">↶ Undo{history.past.length ? `: ${history.past[history.past.length - 1]}` : ""}</button>
@@ -277,10 +283,31 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
       </div>
       <p className="muted small">Click any text to edit it in place. <b>Select words</b> to turn them into a placeholder (or press <kbd>Ctrl</kbd>+<kbd>K</kbd>, or type <kbd>{"{{"}</kbd>). Click a <span className="tok tok-val">chip</span> to change a placeholder. <kbd>Enter</kbd> saves, <kbd>Esc</kbd> cancels.</p>
       {hint && <div className="banner info small" onClick={() => setHint(null)}>{hint}</div>}
+      {adding && <AddComponent file={file ?? null} size={size} slide={slide} manifest={manifest} bindings={bindings} apply={apply}
+        box={drawBox} startDraw={() => { setDrawBox(null); setDrawing(true); }} close={() => { setAdding(false); setDrawing(false); setDrawBox(null); }} />}
+      {drawing && <div className="banner info small">Drag on the slide to mark where the component goes.</div>}
 
       <div className="editor-layout">
       <div className="edit-canvas" ref={box} style={{ aspectRatio: `${size[0]} / ${size[1]}` }}
         onClick={() => { if (!dirty.length) setPicked({ slide: slide.slide_id, shape: null }); }}>
+        {(drawing || drawBox) && adding && (() => {
+          const k = width / size[0]; // px per EMU
+          const r = drag ?? (drawBox ? { x0: drawBox[0] * k, y0: drawBox[1] * k, x1: (drawBox[0] + drawBox[2]) * k, y1: (drawBox[1] + drawBox[3]) * k } : null);
+          const at = (e: React.PointerEvent) => { const b = (e.currentTarget as HTMLElement).getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+          return (
+            <div className={`draw-layer ${drawing ? "on" : ""}`} onClick={(e) => e.stopPropagation()}
+              onPointerDown={(e) => { if (!drawing) return; (e.target as HTMLElement).setPointerCapture(e.pointerId); const [x, y] = at(e); setDrag({ x0: x, y0: y, x1: x, y1: y }); }}
+              onPointerMove={(e) => { if (drag) { const [x, y] = at(e); setDrag({ ...drag, x1: x, y1: y }); } }}
+              onPointerUp={() => {
+                if (!drag) return;
+                const l = Math.min(drag.x0, drag.x1), t = Math.min(drag.y0, drag.y1), w = Math.abs(drag.x1 - drag.x0), h = Math.abs(drag.y1 - drag.y0);
+                setDrag(null);
+                if (w > 12 && h > 12) { setDrawBox([Math.round(l / k), Math.round(t / k), Math.round(w / k), Math.round(h / k)]); setDrawing(false); }
+              }}>
+              {r && <div className="draw-box" style={{ left: Math.min(r.x0, r.x1), top: Math.min(r.y0, r.y1), width: Math.abs(r.x1 - r.x0), height: Math.abs(r.y1 - r.y0) }} />}
+            </div>
+          );
+        })()}
         {images?.[slide.index] ? <img src={images[slide.index]} alt={`Slide ${idx + 1}`} draggable={false} />
           : <div className="muted small edit-loading">{status === "rendering" ? "Rendering the slide…" : "Wireframe (the slide could not be drawn in this browser)"}</div>}
         {slide.shapes.filter(editable).map((sh: Json) => {
