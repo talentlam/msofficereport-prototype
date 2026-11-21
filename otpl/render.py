@@ -336,6 +336,9 @@ def fill_table(gframe, slot: TableSlot, value: Any, global_styles: dict[str, Sty
                     report.add("warning", "format_error", f"row {i} column {field}: {exc}", slot.id)
                     _write_cell_text(tc, str(v))
             # else: no data for this column -> keep the prototype's static text (e.g. a 'Total' label)
+        for t in tr.iter(qn("a:t")):  # {{@row kind}} markers never show, also in cells with only static text
+            if t.text and ROW_MARKER.search(t.text):
+                t.text = ROW_MARKER.sub("", t.text)
         # styles, in precedence order
         ncols = len(tr.findall(qn("a:tc")))
 

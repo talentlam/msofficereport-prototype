@@ -77,34 +77,45 @@ are kept when a field is appended).
 `frame` is 0 for a text box, the row-major cell index for a table; `analyze()` lists each shape's `paragraphs` with
 these coordinates. Slide and shape ids never change, so slot locators stay valid.
 
-## Adding a table or chart (proposal, not built)
+## Adding a table, chart, KPI tile or text block (built: the component menu)
 
-A table or chart is more than text: its look (fonts, fills, borders, axis, colours) is the design, so the question is
-where that design comes from. Three options, which can coexist:
+In the slide editor, **+ Add component** opens a menu of ready-made components common in financial reports
+(`otpl/components.py`, 35 of them), previewed in the deck's own theme colours and fonts:
 
-**A. In PowerPoint, then re-upload (works today).** Insert and style the table/chart in PowerPoint, type the example
-rows (`{{.name}}`, `{{.value|currency}}`), upload the new file. Every existing setting is carried over and the new
-component is reported as *new*. Best fidelity, but a round trip.
+- **Tables (14):** top holdings, allocation vs target, returns by period, calendar-year returns, transactions, sector
+  exposure, fixed income characteristics, risk statistics, account summary, change in value, income summary, holdings
+  grouped by asset class (group, subtotal and total rows), contributors and detractors, currency exposure.
+- **Charts (12):** allocation doughnut and pie, allocation vs target bars, cumulative performance line, calendar-year
+  returns columns, sector bars, market value area, monthly returns, top holdings bars, allocation over time (100%
+  stacked), income by month (stacked), risk vs return scatter.
+- **KPIs & text (9):** KPI tiles (amount, return), a row of three KPI tiles, commentary, key takeaways, callout box,
+  footnote, section title, an "as of" line.
 
-**B. "Add component" in the app (recommended next step).**
-1. On the Template step, choose **Add table** or **Add chart**, then drag a rectangle on the slide.
-2. Pick columns (name, format, alignment) or a chart type (bar, column, line, pie, combo) and series.
-3. The server inserts a native object styled from the deck: tables take the theme's table style (or copy the look of
-   an existing table in the deck: header fill, fonts, banding) with one header row and one example row of dot
-   placeholders; charts are created by python-pptx with placeholder data and the theme colours.
-4. The analyzer then sees a normal table/chart component; the data form gets its columns/series.
+Pick one, then:
 
-   Implementation: new ops in `template_edit.py`, `add_table {slide_id, box, columns, style_from?}` and
-   `add_chart {slide_id, box, kind, series, categories}`, via python-pptx `shapes.add_table` / `add_chart`, then the
-   same re-analysis as label edits. The box is drawn in EMU over the rendered slide (the slide view already knows the
-   geometry). Effort: about two to three days including the drag UI.
+1. **Style:** a theme colour (accent 1–6 or dark: it follows the deck's theme, so the same component looks native in
+   any deck), and per kind: table header (filled, light, underlined), text size, row lines, total row; chart legend
+   and value labels; tile style. The preview redraws as you change them (`POST /api/components/preview` with
+   `component` and `options`).
+2. **Data:** start with example data (seeded into the data form), or a SQL query (written into the SQL bindings with
+   the right shape: tables read a `row_type` column for total/group/subtotal rows, charts take categories from the first
+   column and one series per further column, KPI tiles one row).
+3. **Where:** in free space on the slide, in a box you draw on the slide, or on a new slide after this one (titled in
+   the deck's own title style).
 
-**C. Component library.** Keep a "components" deck (the house table styles, KPI tiles, standard charts) in the template
-library. **Add component** copies a shape from it onto the slide (shape copy plus its chart part and relationships,
-through `ooxml.py`). Gives brand-consistent results without styling in the app; builds on B's UI.
+It's inserted with the template edit op `add_component` (so Undo works) and the deck is re-analysed: the new
+component is an ordinary one (row looks, formats, conditional formatting, field metadata, contract). Tables mark
+every example row with `{{@row kind}}`, so row types never depend on wording; signed columns get a "negative" rule;
+the component's description becomes the field's description. Sections, conditions and fixed shapes of other slides
+stay put when a slide is inserted (matched by slide id).
 
-Recommendation: ship B with "copy the look of the nearest table in this deck" as the default style, then add C once
-there's a house components deck.
+```json
+{"op": "add_component", "slide_id": 258, "component": "top_holdings", "slot_id": "top_holdings",
+ "box": [457200, 1600000, 7800000, 2200000], "options": {"color": "accent2", "header": "light"}, "new_slide": false}
+```
+
+Next steps: a **house components deck** in the template library (your own branded tables and charts, offered in the
+same menu, copied with their chart parts through `ooxml.py`), and removing a component from the slide editor.
 
 ## Word and Excel
 

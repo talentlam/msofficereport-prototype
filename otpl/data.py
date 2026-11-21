@@ -342,7 +342,7 @@ def _shape_table(rows: list[dict], m: dict) -> list[dict]:
                 out.append({"row_type": gh.get("row_type", "group0"), "cells": {k: r.get(v) for k, v in gh.get("cells", {by: by}).items()}})
                 last = key
         cmap = (m.get("cells_by_type") or {}).get(rt, cells_map)
-        cells = {k: r.get(v) for k, v in cmap.items()} if cmap else dict(r)
+        cells = {k: r.get(v) for k, v in cmap.items()} if cmap else {k: v for k, v in r.items() if not (isinstance(rt_cfg, str) and k == rt_cfg)}
         row = {"cells": {k: v for k, v in cells.items() if v is not None}}
         if rt:
             row["row_type"] = rt

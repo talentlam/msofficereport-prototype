@@ -195,6 +195,15 @@ The **Data shape** tab lists everything the template expects.
 
 ---
 
+### Add a table, chart or KPI tile
+
+In the slide editor, click **+ Add component**. The menu has tables, charts, KPI tiles and text blocks common in
+financial reports (holdings, allocation, returns, transactions, risk statistics, performance charts, commentary…),
+shown in your deck's colours and fonts. Pick one, choose its colour and style (the preview updates), whether it starts
+with example data or a SQL query, and where it goes: free space on this slide, a box you draw, or a new slide after
+this one. Click **Add**. It's then a normal component: click it to change its settings, row looks and formats, and
+**Undo** takes it out again.
+
 ### How each kind of row looks
 
 Click a table: **How each kind of row looks** shows the header, detail, group, subtotal and total rows as they'll

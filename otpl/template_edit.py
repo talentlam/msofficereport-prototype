@@ -17,10 +17,13 @@ Authoring only: this is never called from render().
 from __future__ import annotations
 
 import io
+import re
 from typing import Any
 
 from pptx import Presentation
 from pptx.oxml.ns import qn
+
+ROW_MARKER = re.compile(r"\{\{\s*@row\s+[\w-]+\s*\}\}")  # as in render.py
 
 from .ooxml import iter_shapes
 
@@ -216,12 +219,49 @@ def _slugify(s: str) -> str:
     return re.sub(r"[^0-9a-zA-Z]+", "_", s.strip()).strip("_").lower() or "slot"
 
 
+def _new_slide_title(prs, src, slide, text: str) -> None:
+    """Title a new slide: its layout's title placeholder, else a copy of the source slide's title box (the top-most
+    text near the top), else a plain bold text box."""
+    if slide.shapes.title is not None:
+        slide.shapes.title.text = text
+        return
+    import copy as _copy
+
+    tops = [sh for sh in src.shapes if getattr(sh, "has_text_frame", False) and sh.has_text_frame and sh.text_frame.text.strip()
+            and (sh.top or 0) < prs.slide_height * 0.2 and not sh.name.startswith("slot:")]
+    if tops:
+        el = _copy.deepcopy(min(tops, key=lambda s: s.top or 0)._element)
+        slide.shapes._spTree.append(el)
+        sh = slide.shapes[-1]
+        ids = [s.shape_id for s in slide.shapes]
+        el.find(".//" + qn("p:cNvPr")).set("id", str(max(ids[:-1] or [1]) + 1))
+        p = sh.text_frame.paragraphs[0]
+        for extra in sh.text_frame.paragraphs[1:]:
+            extra._p.getparent().remove(extra._p)
+        if p.runs:
+            p.runs[0].text = text
+            for r in p.runs[1:]:
+                r._r.getparent().remove(r._r)
+        else:
+            p.add_run().text = text
+        sh.name = "Title"
+        return
+    from pptx.util import Inches, Pt
+
+    tb = slide.shapes.add_textbox(Inches(0.5), Inches(0.35), prs.slide_width - Inches(1), Inches(0.7))
+    r = tb.text_frame.paragraphs[0].add_run()
+    r.text, r.font.size, r.font.bold = text, Pt(26), True
+    tb.name = "Title"
+
+
 def edit_and_analyze(template: bytes, manifest, ops: list[dict[str, Any]], name: str = "template") -> dict[str, Any]:
     """Apply file edits and fixed/component switches, then re-analyze with the current settings carried over.
 
     Besides the file ops above:
         {"op": "make_fixed", "slide_id": 256, "shape_id": 7}       # no longer a component (remembered on re-upload)
         {"op": "make_component", "slide_id": 256, "shape_id": 7, "slot_id": "summary"}
+        {"op": "add_component", "slide_id": 256, "component": "top_holdings", "slot_id": "top_holdings",
+         "box": [left, top, width, height] (EMU, optional), "options": {"color": "accent2", ...}, "new_slide": false}
 
     Returns analyze()'s result plus `template` (the new file's bytes).
     """
@@ -230,8 +270,25 @@ def edit_and_analyze(template: bytes, manifest, ops: list[dict[str, Any]], name:
 
     base: Manifest | None = manifest.model_copy(deep=True) if manifest is not None else None
     prs = Presentation(io.BytesIO(template))
+    added: dict[str, dict] = {}
     for op in ops:
         kind = op.get("op")
+        if kind == "add_component":
+            from .components import add_component, settings_for
+            from .ooxml import add_slide_after
+
+            slide = next((s for s in prs.slides if s.slide_id == int(op["slide_id"])), None)
+            if slide is None:
+                raise ValueError(f"no slide {op['slide_id']}")
+            if op.get("new_slide"):
+                src = slide
+                slide = add_slide_after(prs, slide)
+                if op.get("title"):
+                    _new_slide_title(prs, src, slide, str(op["title"]))
+            sid = str(op.get("slot_id") or op["component"])
+            add_component(prs, slide, str(op["component"]), sid, op.get("box"), op.get("options"))
+            added[sid] = settings_for(str(op["component"]), sid)
+            continue
         if kind in ("make_fixed", "make_component"):
             if base is None:
                 raise ValueError(f"'{kind}' needs the current manifest")
@@ -258,6 +315,16 @@ def edit_and_analyze(template: bytes, manifest, ops: list[dict[str, Any]], name:
     out = analyze(data, base.template if base else name, base)
     if base is not None:
         out["manifest"]["version"] = base.version  # an in-place edit is not a new version
+    for slot in out["manifest"]["slots"]:  # added components: their rules, styles and description
+        extra = added.get(slot["id"])
+        if not extra:
+            continue
+        for k, v in extra.items():
+            if isinstance(v, dict) and isinstance(slot.get(k), dict):
+                slot[k] = {**slot[k], **v}
+            elif v is not None or k in slot:
+                slot[k] = v
+    out["added"] = list(added)
     out["template"] = data
     return out
 
@@ -369,6 +436,9 @@ def display_copy(template: bytes, payload: dict | None = None, locale: str = "en
         for sh in iter_shapes(slide.shapes):
             for tf in text_frames(sh):
                 for p in tf.paragraphs:
+                    full = "".join(r.text for r in p.runs)
+                    for m in reversed(list(ROW_MARKER.finditer(full))):  # {{@row kind}} markers never show
+                        splice_paragraph(p, m.start(), m.end(), "")
                     full = "".join(r.text for r in p.runs)
                     for m in reversed(list(TOKEN_RE.finditer(full))):
                         path = m.group(1)
