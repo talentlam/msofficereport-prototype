@@ -18,6 +18,7 @@ dependencies = [
     "openxml-audit==0.8.0",
     "sqlalchemy>=2.0",       # template library metadata (SQLite locally, Postgres hosted)
     "psycopg[binary]>=3.2",  # Open XML SDK-equivalent validation in pure Python (pinned: young project)
+    "anthropic>=2",          # optional AI assistant for settings (only used when ANTHROPIC_API_KEY is set)
 ]
 
 [project.optional-dependencies]

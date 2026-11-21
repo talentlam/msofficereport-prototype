@@ -333,12 +333,12 @@ def _fill_components(prs, manifest, payload: dict, locale: str) -> set[tuple[int
 
 
 def display_copy(template: bytes, payload: dict | None = None, locale: str = "en-US", manifest=None) -> bytes:
-    """A copy of the template for previews: every {{path|format}} shows as a coloured ‹path›, so placeholders
-    stand out from fixed text. With `payload`, a placeholder that has a value shows that value instead, formatted as
-    on the slide (still coloured), and with `manifest` too, components show their data: a table's example rows show
+    """A copy of the template for previews: every {{path|format}} shows as ‹path› in the run's own style, with a
+    dotted underline, so placeholders stand out from fixed text. With `payload`, a placeholder that has a value shows
+    that value instead, formatted as on the slide (unmarked), and with `manifest` too, components show their data: a table's example rows show
     the first data row of their kind, charts their series, text boxes their text. Page numbers stay as names.
     Geometry, slide and shape ids are unchanged. Never rendered or saved as a template."""
-    from pptx.dml.color import RGBColor
+    from pptx.enum.text import MSO_UNDERLINE
 
     from .text import TOKEN_RE, apply_filters, is_reserved, parse_filters
 
@@ -371,8 +371,10 @@ def display_copy(template: bytes, payload: dict | None = None, locale: str = "en
                         label = value_of(path, m.group(2) or "") or f"‹{path[1:] if path.startswith('.') else path}›"
                         splice_paragraph(p, m.start(), m.end(), label)
                         run = _isolate(p, m.start(), m.start() + len(label))
-                        if run is not None:
-                            run.font.color.rgb = RGBColor.from_string(PLACEHOLDER_RGB)
+                        if run is not None and label.startswith("‹"):
+                            # keep the run's own font and colour (what the deck will look like); mark it with a dotted
+                            # underline, which no report text uses, so placeholders still stand out from fixed text
+                            run.font.underline = MSO_UNDERLINE.DOTTED_LINE
     buf = io.BytesIO()
     prs.save(buf)
     return buf.getvalue()

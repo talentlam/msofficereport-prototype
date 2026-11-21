@@ -190,7 +190,7 @@ async def store_output(name: str, data: bytes, ext: str = "pptx") -> str:
     from vercel import blob
 
     safe = re.sub(r"[^A-Za-z0-9._-]+", "-", name)[:80] or "deck"
-    ctype = "application/zip" if ext == "zip" else "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    ctype = {"zip": "application/zip", "pdf": "application/pdf"}.get(ext, "application/vnd.openxmlformats-officedocument.presentationml.presentation")
     res = await blob.put_blob(f"outputs/{safe}.{ext}", data, access="private", add_random_suffix=True, content_type=ctype)
     return res.pathname
 

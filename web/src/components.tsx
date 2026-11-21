@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Json } from "./api";
-import { useSlideImages } from "./slideRender";
+import { howRendered, useSlideImages } from "./slideRender";
+import { serverRenderer } from "./api";
 
 export const SLOT_COLORS: Record<string, string> = {
   table: "#2563eb",
@@ -96,7 +97,7 @@ function stored<T extends string>(key: string, fallback: T, allowed: readonly T[
 function store(key: string, v: string) { try { localStorage.setItem(key, v); } catch { /* private mode */ } }
 
 export function SlideView({
-  slides, size, manifest, selected, onSelect, compact = false, file, picked, onPick, inline, controls,
+  slides, size, manifest, selected, onSelect, compact = false, file, picked, onPick, inline, controls, extraCaption,
 }: {
   slides: Json[]; size: [number, number]; manifest?: Json; selected?: string | null; onSelect?: (id: string) => void; compact?: boolean;
   picked?: string | null; onPick?: (slideId: number, shapeId: number) => void;
@@ -104,6 +105,8 @@ export function SlideView({
   inline?: { slideId: number; node: React.ReactNode } | null;
   /** Extra view controls (e.g. placeholder names / sample values), shown in the toolbar and the full-size view. */
   controls?: React.ReactNode;
+  /** Extra caption content per slide (e.g. "from template slide 4 · edit"). */
+  extraCaption?: (s: Json) => React.ReactNode;
   /** The .pptx itself: when given, slides are rendered in the browser and the slot boxes are drawn on top. */
   file?: Blob | null;
 }) {
@@ -138,6 +141,7 @@ export function SlideView({
       {spec?.section && <Badge tone="neutral">{spec.section}</Badge>}
       {spec?.repeat && <Badge tone="info">repeat: {spec.repeat}</Badge>}
       {spec?.include_if && <Badge tone="info">if: {spec.include_if}</Badge>}
+      {extraCaption?.(s)}
     </>);
   };
   const cur = open !== null ? slides[open] : null;
@@ -159,8 +163,10 @@ export function SlideView({
       </div>
       {hasSlots && images && <label className="inline"><input type="checkbox" checked={boxes} onChange={(e) => setBoxes(e.target.checked)} /> component boxes</label>}
       {file && mode === "rendered" && <span className="muted">
-        {rendered.status === "rendering" && "Rendering slides in your browser…"}
-        {rendered.status === "ready" && "Click a slide to see it full size. Approximate in-browser rendering: PowerPoint may differ slightly."}
+        {rendered.status === "rendering" && (serverRenderer() ? "Laying out the slides with LibreOffice…" : "Rendering slides in your browser…")}
+        {rendered.status === "ready" && (howRendered(file) === "browser"
+          ? "Click a slide to see it full size. Drawn in your browser (approximate); connect a LibreOffice renderer for an exact layout."
+          : "Click a slide to see it full size. Laid out by LibreOffice: very close to PowerPoint.")}
         {rendered.status === "failed" && <>Could not render in the browser ({rendered.error}); showing the wireframe.</>}
       </span>}
     </div>

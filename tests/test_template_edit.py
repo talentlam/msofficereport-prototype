@@ -162,8 +162,11 @@ def test_display_copy_marks_placeholders():
     assert sh.text_frame.text == "Prepared for ‹client.name›"
     runs = sh.text_frame.paragraphs[0].runs
     label = next(r for r in runs if r.text == "‹client.name›")
-    assert str(label.font.color.rgb) == "3B82F6"
-    assert all(str(r.font.color.rgb) != "3B82F6" for r in runs if r is not label and r.font.color and r.font.color.type)
+    other = next(r for r in runs if r is not label)
+    from pptx.enum.text import MSO_UNDERLINE
+
+    assert label.font.underline == MSO_UNDERLINE.DOTTED_LINE and not other.font.underline
+    assert label.font.bold and str(label.font.color.rgb) == str(other.font.color.rgb)  # its own style, not recoloured
     assert "{{" not in _shape(data, COVER, DATE).text_frame.text
     r = TestClient(app).post("/api/template/display", files={"template": ("t.pptx", T)})
     assert r.status_code == 200 and r.json()["file_b64"] and r.json()["values"] is False

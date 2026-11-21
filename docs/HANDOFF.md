@@ -43,7 +43,11 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
 - Slide previews in the UI use PptxViewJS (web/src/slideRender.ts, lazy chunk). It attaches charts to slides by part
   name, so render() renumbers slide parts into presentation order (ooxml.renumber_slide_parts); otherwise cloned
   slides showed the wrong charts. Use a fresh canvas per slide and autoChartRerenderDelayMs: 0.
-- Vercel limits: ~4.5 MB request/response bodies; no LibreOffice in functions.
+- Vercel limits: ~4.5 MB request/response bodies; no LibreOffice in functions. High-fidelity previews therefore use an
+  external Gotenberg (OTPL_GOTENBERG_URL, docs/rendering.md); otpl/preview.py picks gotenberg > local soffice > none.
+- AI settings (otpl/assist.py) need ANTHROPIC_API_KEY; ops are validated with manifest_ops before the UI shows them.
+  Apply order in the UI: manifest ops first, then template set_format with that manifest (EditExtra.manifest), else
+  the template edit's re-analysis overwrites the new rules.
 - blobstore.client_token is a port of @vercel/blob's generateClientTokenFromReadWriteToken (read-write-token
   stores) and blobstore.presign a port of its presign() (token-less OIDC stores, BLOB_STORE_ID). Both are
   test-locked byte-for-byte (tests/test_blob.py). Keep them identical.

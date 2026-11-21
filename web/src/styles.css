@@ -250,3 +250,17 @@ label.flash input { animation: flash 2.4s ease-out 2; }
 .rule-style { display: inline-flex; align-items: center; gap: 6px; padding: 2px 6px; border: 1px dashed #cbd5e1; border-radius: 6px; background: #f8fafc; }
 .rule-style .style-preview { font-size: 12px; padding: 1px 6px; }
 .repeat-cols { border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; background: #f8fafc; display: flex; flex-direction: column; gap: 6px; }
+
+/* Natural-language settings: sentences with inline blanks, and the AI "describe a change" box */
+.sentences p { line-height: 2.1; margin: 4px 0 8px; }
+.sentences .blank { display: inline-block; width: auto; padding: 1px 4px; margin: 0 2px; border: 0; border-bottom: 1.5px dashed var(--accent);
+  background: #eef4fe; border-radius: 3px; font: inherit; color: var(--ink); field-sizing: content; min-width: 2.5em; }
+.sentences .blank.num { width: 52px; text-align: center; }
+.sentences select.blank { padding-right: 18px; }
+.assist { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; margin-bottom: 10px; background: #fafbfc; }
+.assist .row { flex-wrap: nowrap; }
+.assist-input { flex: 1; min-width: 0; }
+.assist-badge { font-size: 11px; font-weight: 600; color: #fff; background: var(--accent); border-radius: 4px; padding: 1px 6px; }
+.assist-answer ul { list-style: none; padding: 0; margin: 6px 0; }
+.assist-answer li.bad { opacity: .75; }
+.error-text { color: #b42318; }
