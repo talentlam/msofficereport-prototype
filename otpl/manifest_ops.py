@@ -10,6 +10,7 @@
     {"op": "remove_style", "key": "best"}
     {"op": "set_slide", "slide_id": 258, "repeat": "regions", "include_if": null, "section": "Regions"}
     {"op": "rename_slot", "from": "rev_chart", "to": "revenue_chart"}    # also records a migration
+    {"op": "set_field", "path": "client.name", "info": {"description": "...", "type": "text", "notes": "..."}}  # null clears
 
 Pure: (manifest dict, op) -> (new manifest dict, migrations dict). The result is validated as a Manifest,
 so a bad edit is rejected immediately instead of failing at render time. Locators (which shape a slot is)
@@ -108,11 +109,23 @@ def apply_op(manifest: dict, op: dict, migrations: dict[str, str] | None = None)
         if any(s["id"] == new for s in m.get("slots", [])):
             raise ValueError(f"slot '{new}' already exists")
         _slot(m, old)["id"] = new
+        from .fieldinfo import rename
+
+        m["fields"] = rename(m.get("fields") or {}, old, new)
         # payloads written for the parent version use the *original* name: keep the chain pointing at the newest
         origin = next((k for k, v in mig.items() if v == old), old)
         mig[origin] = new
         if origin == new:
             mig.pop(origin)
+    elif kind == "set_field":
+        path = str(op.get("path") or "").strip()
+        if not path:
+            raise ValueError("set_field needs a path")
+        fields = m.setdefault("fields", {})
+        if op.get("info") is None:
+            fields.pop(path, None)
+        else:
+            fields[path] = {**(fields.get(path) or {}), **op["info"]}
     else:
         raise ValueError(f"unknown op '{kind}'")
     try:

@@ -1,6 +1,8 @@
 """Data contract: JSON Schema derived from the manifest, payload validation, sample payloads and contract diffs."""
 from __future__ import annotations
 
+import copy
+import re
 from typing import Any
 
 from jsonschema import Draft202012Validator
@@ -26,7 +28,7 @@ def _slot_schema(slot, m: Manifest) -> dict:
         return {"type": ["string", "number"]} if slot.type == "text" else RICH_TEXT
     if isinstance(slot, TableSlot):
         style_keys = sorted({*slot.style_map, *m.style_map})
-        cell_props = {c: SCALAR for c in [*slot.columns, *slot.fields]}
+        cell_props = {c: dict(SCALAR) for c in [*slot.columns, *slot.fields]}
         rc = slot.repeat_columns
         extra: dict = {}
         if rc is not None:
@@ -78,7 +80,7 @@ def _put(tree: dict, path: str, schema: dict, required: bool) -> None:
         node.setdefault("type", "object")
         props = node.setdefault("properties", {})
         if last:
-            props[part] = schema
+            props[part] = copy.deepcopy(schema) if schema is SCALAR else schema
         else:
             props.setdefault(part, {"type": "object"})
         if required:
@@ -103,7 +105,7 @@ def contract_schema(m: Manifest) -> dict:
     for slot in m.slots:
         if isinstance(slot, TocSlot):
             continue  # filled by the engine after pagination, not from the payload
-        sch = _slot_schema(slot, m)
+        sch = copy.deepcopy(_slot_schema(slot, m))
         if slot.description:
             sch = {**sch, "description": slot.description}
         if slot.locator.slide_id in repeats:
@@ -117,10 +119,48 @@ def contract_schema(m: Manifest) -> dict:
                 root["required"].append(slot.id)
     for path, it in items.items():
         _put(root, path, {"type": "array", "items": it}, True)
+    _annotate(root, m)
     for s in m.slides:
         if s.include_if and s.include_if.split(".")[0] not in root["properties"]:
             _put(root, s.include_if, {"description": "slide is included when this is truthy / non-empty"}, False)
     return root
+
+
+def _annotate(root: dict, m: Manifest) -> None:
+    """Field metadata (descriptions, types, examples) as JSON Schema annotations: they don't change validation."""
+    from .fieldinfo import effective
+
+    def node(path: str) -> dict | None:
+        cur = root
+        for part in [p for p in re.split(r"\.|\[\]", path) if p]:
+            if cur.get("type") == "array" or "items" in cur and "properties" not in cur:
+                cur = cur.get("items", {})
+            if part in (cur.get("properties") or {}):
+                cur = cur["properties"][part]
+            elif "rows" in (cur.get("properties") or {}):  # a table column: rows[].cells.<column>
+                cells = cur["properties"]["rows"]["items"]["properties"]["cells"]["properties"]
+                if part not in cells:
+                    return None
+                cur = cells[part]
+            else:
+                return None
+        return cur
+
+    for path, info in effective(m).items():
+        n = node(path)
+        if n is None:
+            continue
+        desc = info.get("description") or ""
+        if info.get("how"):
+            desc = f"{desc}. Send {info['how']}." if desc else f"Send {info['how']}."
+        n["description"] = desc
+        n["x-otpl-type"] = info.get("type")
+        if info.get("example") is not None and info.get("type") not in ("table", "chart", "image", "list"):
+            n["examples"] = [info["example"]]
+        if info.get("type") == "date":
+            n["format"] = "date"
+        if info.get("notes"):
+            n["x-otpl-notes"] = info["notes"]
 
 
 def validate_payload(m: Manifest, payload: Any) -> list[dict]:

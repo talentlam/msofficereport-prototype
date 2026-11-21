@@ -205,6 +205,19 @@ class SlideSpec(_Model):
     section: Optional[str] = Field(default=None, description="Section title for the table of contents; its page numbers are worked out after pagination")
 
 
+FIELD_TYPES = ("text", "number", "currency", "percent", "date", "boolean", "rich_text", "table", "chart", "image", "list")
+
+
+class FieldInfo(_Model):
+    """What a data field is for, written for the data engineer and the report designer. Unset values are suggested
+    from the template (otpl/fieldinfo.py); what's stored here is what a person wrote or confirmed."""
+    description: Optional[str] = Field(None, description="What the value means and where it comes from in business terms")
+    type: Optional[Literal["text", "number", "currency", "percent", "date", "boolean", "rich_text", "table", "chart", "image", "list"]] = None
+    example: Any = None
+    notes: Optional[str] = Field(None, description="Owner, source system, downstream use: what to check before changing it")
+    reviewed: bool = Field(False, description="A person has checked the suggested description and type")
+
+
 class Manifest(_Model):
     template: str = "untitled"
     version: int = 1
@@ -216,6 +229,7 @@ class Manifest(_Model):
     slots: list[Slot] = Field(default_factory=list)
     style_map: dict[str, StyleSpec] = Field(default_factory=dict, description="Global style keys, merged under each table's style_map")
     static_shapes: list[Locator] = Field(default_factory=list, description="Shapes the author marked fixed: the analyzer makes no slot of them (kept across re-uploads by slide position and shape id)")
+    fields: dict[str, FieldInfo] = Field(default_factory=dict, description="Per data field (contract path; table columns as `slot[].column`): description, type, example, notes. Missing entries are suggested")
 
     def slot(self, slot_id: str):
         for s in self.slots:

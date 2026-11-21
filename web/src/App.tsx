@@ -10,6 +10,7 @@ import { deletePath, getPath, setPath } from "./placeholders";
 import { type EditExtra, type EditOp, SlideEditor } from "./SlideEditor";
 import { DataMap } from "./DataMap";
 import { SetupStep } from "./Setup";
+import { TYPE_LABEL } from "./FieldInfo";
 import { ChartFormatSelect, FormatSelect, RulesEditor, SeriesStylesEditor, StyleMapEditor } from "./StyleEditors";
 import { fmtKind, TOKEN } from "./placeholders";
 import { AssistBox, SlideSentences, TableSentences, TextSentences } from "./Sentences";
@@ -41,6 +42,16 @@ const STEPS: { id: Step; label: string; hint: string }[] = [
   { id: "library", label: "5 · Library", hint: "Save versions, test, publish" },
   { id: "setup", label: "⚙ Setup", hint: "Fonts and the preview renderer" },
 ];
+/** The contract as a CSV data dictionary: one line per field and table column. */
+function dataDictionary(contract: Json): string {
+  const q = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const lines = [["path", "type", "required", "description", "how to send", "example", "notes", "reviewed"].join(",")];
+  for (const [p, f] of Object.entries(contract.fields ?? {}) as [string, Json][]) {
+    const v = contract.summary[p];
+    lines.push([p, f.type, v ? (v.required ? "yes" : "no") : "", f.description, f.how, typeof f.example === "object" ? JSON.stringify(f.example) : f.example, f.notes, f.reviewed ? "yes" : "no"].map(q).join(","));
+  }
+  return lines.join("\n");
+}
 const LOCALES = ["en-US", "en-GB", "en-CA", "fr-CA", "fr-FR", "de-DE", "es-ES"];
 
 export default function App() {
@@ -474,13 +485,20 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
         <section className="card">
           <div className="card-head"><h2>Data contract</h2><button className="link" onClick={() => setContract(null)}>close</button></div>
           <p className="muted small">What a data producer, citizen developer or agent must send. Generated from the manifest; agents fetch it via <code>POST /api/contract</code>.</p>
+          <div className="row small"><button className="secondary" onClick={() => download(new Blob([dataDictionary(contract)], { type: "text/csv" }), `${manifest.template}-data-dictionary.csv`)}>Download data dictionary (.csv)</button>
+            <span className="muted">Descriptions and types are suggested from the template; edit them under <b>2 · Data → Rules → data → about…</b></span></div>
           <table className="grid">
-            <thead><tr><th>Path</th><th>Kind</th><th>Required</th><th>Details</th></tr></thead>
+            <thead><tr><th>Path</th><th>Type</th><th>Required</th><th>What it is · how to send it</th></tr></thead>
             <tbody>
-              {Object.entries(contract.summary).map(([p, v]: [string, Json]) => (
-                <tr key={p}><td><code>{p}</code></td><td>{v.kind}</td><td>{v.required ? "yes" : "no"}</td>
-                  <td className="small">{v.row_types && <>row types: {v.row_types.join(", ")}; columns: {v.columns.join(", ")}</>}{v.series_styles?.length ? <>series styles: {v.series_styles.join(", ")}</> : null}</td></tr>
-              ))}
+              {Object.entries(contract.fields ?? {}).map(([p, f]: [string, Json]) => {
+                const v = contract.summary[p];
+                return (
+                  <tr key={p} className={v ? "" : "sub"}><td><code>{p}</code></td><td>{TYPE_LABEL[f.type] ?? f.type}</td><td>{v ? (v.required ? "yes" : "no") : ""}</td>
+                    <td className="small">{f.description}{f.suggested?.length && !f.reviewed ? <span className="muted"> (suggested)</span> : null}
+                      <div className="muted">Send {f.how}.{f.example !== undefined && f.example !== null && typeof f.example !== "object" ? <> e.g. <code>{JSON.stringify(f.example)}</code></> : null}</div>
+                      {f.notes && <div>Notes: {f.notes}</div>}</td></tr>
+                );
+              })}
             </tbody>
           </table>
           <details><summary>JSON Schema</summary><pre className="code">{JSON.stringify(contract.schema, null, 2)}</pre></details>
@@ -765,7 +783,7 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
 
       {mode === "map" && (<>
         <p className="muted small">How the deck's data is produced: each field's <b>rule</b> (a SQL query, a fixed value, or typed in the form), run with <b>test inputs</b>, gives the <b>output data</b>. Change a rule with <b>change</b>; the output updates.</p>
-        <DataMap manifest={manifest} analysis={analysis} template={template} payload={payload} setPayload={setPayload}
+        <DataMap manifest={manifest} setManifest={setManifest} analysis={analysis} template={template} payload={payload} setPayload={setPayload}
           bindings={bindings} setBindings={setBindings} dataWb={dataWb} setDataWb={setDataWb} dev={dev} />
       </>)}
 
