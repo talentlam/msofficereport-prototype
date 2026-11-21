@@ -87,7 +87,9 @@ Open the app and click **Upload .pptx**. Or click **Load sample** first to explo
 
 ![Start page](guide/01-start.png)
 
-Above the slides, **Placeholders show: Placeholder names / Sample values** switches every placeholder between its name (`‹client.name›`) and this month's value, in blue, so anything in normal text is fixed. With sample values, charts and text boxes show their data too, and each example row of a table shows the first data row of its kind. If there's no data yet, example data is made up. The slide editor uses the same switch.
+Above the slides, **Placeholders show: Placeholder names / Sample values / Final output** switches what you see. **Placeholder names** shows every placeholder as its name (`‹client.name›`, dotted underline, in the placeholder's own font and colour), so anything without the underline is fixed text. **Sample values** shows this month's value in its place. **Final output** shows the real deck the report engine makes, slide for slide (tables spilled onto extra slides, conditional slides dropped); each slide says which template slide it came from, and **edit** jumps back to it.
+
+When the server has a layout renderer (LibreOffice, or a Gotenberg service), the slides are laid out by LibreOffice, so what you see is very close to PowerPoint; the caption under a slide says which renderer drew it. With sample values, charts and text boxes show their data too, and each example row of a table shows the first data row of its kind. If there's no data yet, example data is made up. The slide editor uses the same switch.
 
 ### The template and the data: what goes where
 
@@ -108,12 +110,19 @@ Click a box to see its settings. The ones worth checking:
 
 ![Settings of a table](guide/03-component-settings.png)
 
+The settings read as sentences, with the choices in the blanks (dashed underline):
+
+> If the rows don't fit on the slide, **[continue on new slides ▾]**, keeping at least **[3]** rows on the last slide, never ending a slide on a **[group0]** row, **[repeating the header row ▾]** and "**[ (continued)]**" added to the title.
+
+Change a blank and the setting changes. The ones worth checking:
+
+- **…copying the example row of its kind:** which example row each kind of line uses (group header, detail, subtotal, total). These are found from your formatting; just confirm them.
+- **When there's no data for it:** "leaves the table empty" if it can be empty some months.
+- **If the rows don't fit:** usually "continue on new slides"; "never ending a slide on a group row" keeps a group header with its rows, and "at least 3 rows on the last slide" avoids a lonely total row.
+- **Merge / Blank out repeated values in…:** merge "Equity, Equity, Equity" into one cell, but only within each region.
 - **Slot id:** the component's name in the data. Short and clear, like `transactions`.
-- **optional:** tick it if the component can be left empty some months.
-- **Row types:** which example row each kind of line uses (group header, detail, subtotal, total). These are found from your formatting; just confirm them.
-- **If rows don't fit:** usually "spill onto continuation slides".
-- **Keep with next row:** a group header never ends up alone at the bottom of a slide.
-- **Min rows on last slide:** avoids a lonely total row on the last slide.
+
+**Or just say what you want.** The box marked **AI** at the top of the settings takes a request in your own words ("show negative amounts in red", "bold the total row", "keep 5 rows on the last slide"). It proposes the changes as a list you can tick; nothing changes until you click **Apply**, and **Undo** reverts it. It needs an AI key on the server (see `docs/rendering.md`); without one, the sentences do the same job.
 
 Further down, a table's settings show its **number formats** per column (pick "dollars", "percent, 1 decimal"… with a live example), its **styles** (named looks with fill, text colour and bold/italic/underline, previewed) and **conditional formatting** written as sentences ("When difference is below -0.02, style the difference cell as negative"). Tick **Developer view** in the left sidebar to see the underlying config (JSON) instead.
 
@@ -134,7 +143,7 @@ Click **✎ Edit text on the slides** (or any text on a slide). The slide opens 
 
 To add a new table or chart, add it in PowerPoint and upload the deck again; your settings are kept.
 
-Under **Template settings** you can also:
+Under **Template settings** (also as sentences: "Slide 4 is listed in the contents as Trades, appears only when there's data in transactions.rows and is shown once") you can also:
 - give a slide a **Section** name, so it's listed in the contents page (see below)
 - make a slide **repeat** for each item in a list (one slide per fund, say)
 - **include a slide only if** there's data (the sample's transactions slide disappears in a quarter with no trades)
