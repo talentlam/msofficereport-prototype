@@ -325,6 +325,7 @@ async def preview_check_ep(fonts: str = ""):
 class FieldsBody(BaseModel):
     manifest: dict
     payload: Optional[dict] = None
+    bindings: Optional[str] = None
 
 
 @app.post("/api/fields", dependencies=[Depends(require_key)])
@@ -335,7 +336,7 @@ def fields_ep(body: FieldsBody):
     from .fieldinfo import HOW_TO_SEND, effective
     from .models import FIELD_TYPES
 
-    return {"fields": effective(_manifest(body.manifest), body.payload), "types": list(FIELD_TYPES), "how": HOW_TO_SEND}
+    return {"fields": effective(_manifest(body.manifest), body.payload, body.bindings), "types": list(FIELD_TYPES), "how": HOW_TO_SEND}
 
 
 @app.get("/api/components")
@@ -374,6 +375,69 @@ async def components_preview_ep(template: UploadFile | None = File(None), templa
             raise HTTPException(413, "the previews are too big to return inline here")
         return {"download": "/api/blob/download?pathname=" + await blobstore.store_output("components", out), "order": order, "boxes": boxes}
     return {"file_b64": base64.b64encode(out).decode(), "order": order, "boxes": boxes}
+
+
+class CatalogBody(BaseModel):
+    manifest: Optional[dict] = None
+    analysis: Optional[dict] = None
+    bindings: Optional[str] = None
+    name: Optional[str] = None
+
+
+_ANALYSIS_CACHE: dict[str, dict] = {}
+
+
+async def _library_entries() -> tuple[list[dict], str | None]:
+    """Every live (channel) version and the latest draft of each template in the library, with its slide analysis."""
+    from .analyze import analyze
+    from .library import default_library
+
+    try:
+        lib = default_library()
+    except Exception as exc:  # noqa: BLE001
+        return [], f"template library unavailable: {exc}"
+    if lib is None:
+        return [], "the template library isn't connected on this deployment (templates saved there would be included)"
+    out = []
+    try:
+        for t in lib.list_templates():
+            info = lib.get_template(t["slug"])
+            chans: dict[int, list[str]] = {}
+            for ch, ver in (info.get("channels") or {}).items():
+                chans.setdefault(ver, []).append(ch)
+            wanted = set(chans) | ({info["versions"][0]["version"]} if info["versions"] else set())
+            for vn in sorted(wanted):
+                v = lib.get_version(t["slug"], vn)
+                sha = v["template_sha"]
+                if sha not in _ANALYSIS_CACHE:
+                    _ANALYSIS_CACHE[sha] = analyze(await lib.template_bytes(t["slug"], vn), t["slug"])
+                    if len(_ANALYSIS_CACHE) > 64:
+                        _ANALYSIS_CACHE.pop(next(iter(_ANALYSIS_CACHE)))
+                status = ", ".join(sorted(chans[vn])) if vn in chans else v.get("status", "draft")
+                out.append({"template": t["slug"], "name": t["name"], "version": vn, "status": status,
+                            "manifest": v["manifest"], "analysis": _ANALYSIS_CACHE[sha]})
+    except Exception as exc:  # noqa: BLE001 - a broken library entry must not hide the rest of the catalog
+        return out, f"some library templates could not be read: {type(exc).__name__}: {exc}"
+    return out, None
+
+
+@app.post("/api/catalog", dependencies=[Depends(require_key)])
+async def catalog_ep(body: CatalogBody, format: str = Query("json", pattern="^(json|csv)$")):
+    """The data catalog: every data model column and report field the templates use, and what each one impacts
+    (templates and versions, slides, components, how: shown / formatted / highlighting rule / merge / slide
+    condition). Covers the template library (live and latest draft versions) plus the template open in the editor
+    (`manifest`, `analysis`, `bindings`). `?format=csv` returns one line per use."""
+    from .catalog import build, rows_csv
+
+    entries, note = await _library_entries()
+    if body.manifest:
+        m = _manifest(body.manifest)
+        entries.insert(0, {"template": m.template, "name": body.name or m.template, "version": m.version,
+                           "status": "open in the editor", "manifest": m, "analysis": body.analysis, "bindings": body.bindings})
+    cat = build(entries)
+    if format == "csv":
+        return Response(rows_csv(cat), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="data-catalog.csv"'})
+    return {**cat, "note": note}
 
 
 class AssistBody(BaseModel):

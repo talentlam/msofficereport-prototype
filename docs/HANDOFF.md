@@ -53,6 +53,8 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
   template_edit (new slides via ooxml.add_slide_after), /api/components (+ /preview), web/src/AddComponent.tsx.
   carry_over/static shapes now match slides by slide_id when the file is the same (inserted slides shift nothing).
   Engine strips {{@row}} markers from every cell; display_copy hides them.
+- Data catalog: otpl/lineage.py (sqlglot column lineage from SQL rules), FieldInfo.source (recorded sources travel with
+  the manifest into the library), otpl/catalog.py (field_uses + build), POST /api/catalog, web/src/Catalog.tsx.
 - Field metadata: otpl/fieldinfo.py suggests on every call; manifest.fields stores only human edits (set_field op);
   rename/retoken/carry_over move keys. contract._annotate adds annotations only; shared SCALAR/RICH_TEXT are copied
   before annotating (they used to be shared by reference).

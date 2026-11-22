@@ -179,7 +179,7 @@ export function DataMap({ manifest, setManifest, analysis, template, payload, se
   const [filter, setFilter] = useState<Filter>("all");
   const [editing, setEditing] = useState<string | null>(null);
   const [about, setAbout] = useState<string | null>(null);
-  const fieldInfo = useFieldInfo(manifest, payload);
+  const fieldInfo = useFieldInfo(manifest, payload, bindings);
   const infos: Record<string, Json> = fieldInfo?.fields ?? {};
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);

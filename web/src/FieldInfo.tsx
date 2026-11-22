@@ -12,15 +12,15 @@ export const TYPE_LABEL: Record<string, string> = {
 const SCALAR_TYPES = ["text", "number", "currency", "percent", "date", "boolean"];
 
 /** Field metadata for the whole manifest, refreshed when the manifest (or its data) changes. */
-export function useFieldInfo(manifest: Json, payload: Json) {
+export function useFieldInfo(manifest: Json, payload: Json, bindings?: string) {
   const [info, setInfo] = useState<Json>(null);
   useEffect(() => {
     let live = true;
     const t = setTimeout(() => {
-      postJson("/api/fields", { manifest, payload: payload ?? null }).then((r) => { if (live) setInfo(r); }).catch(() => {});
+      postJson("/api/fields", { manifest, payload: payload ?? null, bindings: bindings ?? null }).then((r) => { if (live) setInfo(r); }).catch(() => {});
     }, 250);
     return () => { live = false; clearTimeout(t); };
-  }, [manifest, payload]);
+  }, [manifest, payload, bindings]);
   return info;
 }
 
@@ -138,6 +138,7 @@ export function FieldInfoEditor({ path, info, all, manifest, setManifest, usedIn
           </table>
         </div>
       )}
+      <SourceField stored={stored.source} suggested={info.suggested?.includes("source") ? info.source : null} save={(v) => save({ source: v })} />
       <label>Notes <span className="muted small">(owner, source system, who else uses it: what to check before changing it)</span>
         <textarea rows={2} value={stored.notes ?? ""} placeholder="e.g. From the performance engine (daily close). Also used in the client portal. Owner: data platform team."
           onChange={(e) => save({ notes: e.target.value })} aria-label="Notes" />
@@ -149,5 +150,20 @@ export function FieldInfoEditor({ path, info, all, manifest, setManifest, usedIn
       <label className="inline small"><input type="checkbox" checked={!!stored.reviewed} onChange={(e) => save({ reviewed: e.target.checked || undefined })} />
         Checked: the description and type are right {info.suggested?.length ? <span className="muted">(still suggested: {info.suggested.join(", ")})</span> : null}</label>
     </div>
+  );
+}
+
+/** "Comes from": the data model columns behind a field. Suggested from the SQL rule; recorded here for data that
+ * arrives some other way (an upload, or a payload your data layer sends), so the data catalog can trace it. */
+function SourceField({ stored, suggested, save }: { stored?: string[]; suggested: string[] | null; save: (v: string[] | undefined) => void }) {
+  const [text, setText] = useState<string | null>(null);
+  const shown = text ?? (stored ?? suggested ?? []).join(", ");
+  return (
+    <label>Comes from <span className="muted small">(data model columns, e.g. positions.market_value; used by the data catalog)</span>
+      <input value={shown} placeholder="table.column, table.column" aria-label="Comes from"
+        onChange={(e) => setText(e.target.value)}
+        onBlur={() => { if (text === null) return; const v = text.split(",").map((x) => x.trim()).filter(Boolean); save(v.length ? v : undefined); setText(null); }} />
+      {!stored?.length && suggested?.length ? <span className="small muted">Suggested from the SQL rule. <button className="link small" onClick={(e) => { e.preventDefault(); save(suggested); }}>keep it</button></span> : null}
+    </label>
   );
 }

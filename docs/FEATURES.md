@@ -397,6 +397,26 @@ it) and a **reviewed** tick.
   only: validation is unchanged). *Show data contract* lists it and downloads a **data dictionary (.csv)**.
   `POST /api/fields` returns it for any manifest (with examples from a payload).
 
+## 12g. Data catalog (what a data point change touches)
+
+**▦ Data catalog** (sidebar) answers "this column is changing: which templates, reports and components does it
+touch?". Look up by **data model column** (`holdings.market_value`) or **report field** (`holdings[].market_value`):
+
+- **Columns → fields:** from the SQL rules, parsed with sqlglot (`otpl/lineage.py`: aliases, expressions such as
+  `SUM(a) / b`, UNION branches, CTEs and subqueries, `SELECT *` followed to the base table), and from what people
+  record per field under *about… → Comes from* (`manifest.fields[path].source`), for data that arrives by upload or a
+  payload your data layer sends. *Record them with the template* stores the SQL-derived sources in the manifest, so
+  they're versioned with the template and known in the library without the rules.
+- **Fields → templates → components** (`otpl/catalog.py`): every live (channel) version and the latest draft of each
+  library template, plus the template open in the editor. Each use says slide, component and how: shown
+  (placeholder, table column, component), formatted, highlighting rule, merge, repeated column heading, slide condition
+  or repetition; with an impact level: *breaks a report* (shown where required), *shown*, *changes slides*, *changes
+  the look*.
+- Fields with no known source are listed so they can be filled in. Download as CSV (one line per use).
+
+API: `POST /api/catalog` {manifest?, analysis?, bindings?, name?} (`?format=csv`); `POST /api/fields` takes
+`bindings` to suggest each field's source.
+
 ## 12f. Component menu
 
 **+ Add component** in the slide editor adds ready-made tables, charts, KPI tiles and text blocks (35, common in

@@ -310,3 +310,11 @@ label.flash input { animation: flash 2.4s ease-out 2; }
 .comp-preview { padding: 10px; min-height: 200px; }
 .comp-card .thumb { display: block; width: 100%; box-sizing: border-box; text-align: center; }
 .comp-preview { display: block; }
+
+/* Data catalog */
+.catalog-search { min-width: 260px; flex: 1; }
+.catalog-row { cursor: pointer; }
+.catalog-row:hover td { background: #f6f8fb; }
+.impact-tree { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 8px; }
+.impact-template .grid { margin-top: 4px; }
+.step.setup + .step.setup { margin-top: 0; }

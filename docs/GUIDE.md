@@ -195,6 +195,14 @@ The **Data shape** tab lists everything the template expects.
 
 ---
 
+### Which reports use a data point?
+
+**▦ Data catalog** in the sidebar lists every data model column and report field the templates use. Search for the
+one that's changing and open **details**: each template (live, draft, or the one open here), the slides and
+components that use it, how (shown, formatted, a highlighting rule, a slide that only appears when it has data), and
+whether a change would break a report or only change its look. **Download (.csv)** for a full list. Where a field's
+source isn't known (typed or uploaded data), record it under **2 · Data → Rules → data → about… → Comes from**.
+
 ### Add a table, chart or KPI tile
 
 In the slide editor, click **+ Add component**. The menu has tables, charts, KPI tiles and text blocks common in

@@ -10,6 +10,7 @@ import { deletePath, getPath, setPath } from "./placeholders";
 import { type EditExtra, type EditOp, SlideEditor } from "./SlideEditor";
 import { DataMap } from "./DataMap";
 import { SetupStep } from "./Setup";
+import { CatalogStep } from "./Catalog";
 import { TYPE_LABEL } from "./FieldInfo";
 import { ChartFormatSelect, FormatSelect, RowTypeStyles, RulesEditor, SeriesStylesEditor, setThemeColors, StyleMapEditor } from "./StyleEditors";
 import { fmtKind, TOKEN } from "./placeholders";
@@ -33,13 +34,14 @@ function formatsOf(analysis: Json, path: string, shapes?: [number, number][]): s
   return out;
 }
 
-type Step = "template" | "data" | "render" | "compare" | "library" | "setup";
+type Step = "template" | "data" | "render" | "compare" | "library" | "catalog" | "setup";
 const STEPS: { id: Step; label: string; hint: string }[] = [
   { id: "template", label: "1 · Template", hint: "Upload a deck, confirm its slots" },
   { id: "data", label: "2 · Data", hint: "JSON, Excel or SQL bindings" },
   { id: "render", label: "3 · Render", hint: "Validate, render, download" },
   { id: "compare", label: "4 · Compare versions", hint: "Regression-test a tweak" },
   { id: "library", label: "5 · Library", hint: "Save versions, test, publish" },
+  { id: "catalog", label: "▦ Data catalog", hint: "Which reports a data point touches" },
   { id: "setup", label: "⚙ Setup", hint: "Fonts and the preview renderer" },
 ];
 /** The contract as a CSV data dictionary: one line per field and table column. */
@@ -221,8 +223,8 @@ export default function App() {
       <div className="layout">
         <aside className="steps">
           {STEPS.map((s) => (
-            <button key={s.id} className={`step ${s.id === "setup" ? "setup " : ""}${step === s.id ? "active" : ""}`} onClick={() => setStep(s.id)}
-              disabled={(s.id === "render" && !(ready.template && ready.data)) || (s.id === "data" && !ready.template) || (s.id === "compare" && !(ready.template && ready.data)) || ((s.id === "library" || s.id === "setup") && !health?.ok)}>
+            <button key={s.id} className={`step ${s.id === "setup" || s.id === "catalog" ? "setup " : ""}${step === s.id ? "active" : ""}`} onClick={() => setStep(s.id)}
+              disabled={(s.id === "render" && !(ready.template && ready.data)) || (s.id === "data" && !ready.template) || (s.id === "compare" && !(ready.template && ready.data)) || ((s.id === "library" || s.id === "setup" || s.id === "catalog") && !health?.ok)}>
               <span>{s.label}</span><small>{s.hint}</small>
             </button>
           ))}
@@ -264,6 +266,7 @@ export default function App() {
               bindings={bindings} dataWb={dataWb} setDataWb={setDataWb} />
           )}
           {step === "setup" && <SetupStep health={health} analysis={analysis} run={run} />}
+          {step === "catalog" && <CatalogStep manifest={manifest} analysis={analysis} bindings={bindings} name={template?.name?.replace(/\.pptx$/i, "")} setManifest={setManifest} run={run} />}
           {step === "library" && (
             <LibraryStep health={health} template={template} manifest={manifest} payload={payload} link={link} setLink={setLink} open={openVersion} run={run} />
           )}

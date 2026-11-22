@@ -19,6 +19,7 @@ dependencies = [
     "sqlalchemy>=2.0",       # template library metadata (SQLite locally, Postgres hosted)
     "psycopg[binary]>=3.2",  # Open XML SDK-equivalent validation in pure Python (pinned: young project)
     "anthropic>=2",          # optional AI assistant for settings (only used when ANTHROPIC_API_KEY is set)
+    "sqlglot>=25",           # data catalog: which data model columns each SQL rule reads
 ]
 
 [project.optional-dependencies]
