@@ -215,6 +215,7 @@ class FieldInfo(_Model):
     type: Optional[Literal["text", "number", "currency", "percent", "date", "boolean", "rich_text", "table", "chart", "image", "list"]] = None
     example: Any = None
     notes: Optional[str] = Field(None, description="Owner, source system, downstream use: what to check before changing it")
+    source: Optional[list[str]] = Field(None, description="Data model columns that feed it (table.column); suggested from the SQL rules")
     reviewed: bool = Field(False, description="A person has checked the suggested description and type")
 
 

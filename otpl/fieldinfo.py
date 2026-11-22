@@ -147,16 +147,21 @@ def suggest(m: Manifest, payload: dict | None = None) -> dict[str, dict]:
     return out
 
 
-def effective(m: Manifest, payload: dict | None = None) -> dict[str, dict]:
+def effective(m: Manifest, payload: dict | None = None, bindings: str | dict | None = None) -> dict[str, dict]:
     """Suggestions overlaid with what people wrote: {path: {description, type, example, notes, reviewed, how,
     suggested: [names of values still suggested]}}."""
+    from .lineage import field_sources
+
+    sources = field_sources(m, bindings) if bindings else {}
     out = {}
     for path, sug in suggest(m, payload).items():
+        if sources.get(path):
+            sug = {**sug, "source": sources[path]}
         stored = m.fields.get(path)
         mine = stored.model_dump(exclude_none=True) if stored else {}
         merged = {**sug, **{k: v for k, v in mine.items() if v not in (None, "")}}
         merged["reviewed"] = bool(mine.get("reviewed"))
-        merged["suggested"] = [k for k in ("description", "type", "example") if mine.get(k) in (None, "")]
+        merged["suggested"] = [k for k in ("description", "type", "example", "source") if mine.get(k) in (None, "", [])]
         merged["how"] = HOW_TO_SEND.get(merged.get("type") or "text", "")
         out[path] = merged
     return out
