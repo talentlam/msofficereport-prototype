@@ -161,7 +161,8 @@ def effective(m: Manifest, payload: dict | None = None, bindings: str | dict | N
         mine = stored.model_dump(exclude_none=True) if stored else {}
         merged = {**sug, **{k: v for k, v in mine.items() if v not in (None, "")}}
         merged["reviewed"] = bool(mine.get("reviewed"))
-        merged["suggested"] = [k for k in ("description", "type", "example", "source") if mine.get(k) in (None, "", [])]
+        merged["suggested"] = [k for k in ("description", "type", "example", "source")
+                               if mine.get(k) in (None, "", []) and (k != "source" or sug.get("source"))]
         merged["how"] = HOW_TO_SEND.get(merged.get("type") or "text", "")
         out[path] = merged
     return out
