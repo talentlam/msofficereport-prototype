@@ -53,6 +53,8 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
   template_edit (new slides via ooxml.add_slide_after), /api/components (+ /preview), web/src/AddComponent.tsx.
   carry_over/static shapes now match slides by slide_id when the file is the same (inserted slides shift nothing).
   Engine strips {{@row}} markers from every cell; display_copy hides them.
+- Header/footer: otpl/headerfooter.py (scan, reference_text, set_page_numbers; engine: fill_master_tokens,
+  refresh_slide_numbers). Page numbers = native a:fld slidenum + {{slide.count}}; master/layout tokens are deck-level.
 - Data catalog: otpl/lineage.py (sqlglot column lineage from SQL rules), FieldInfo.source (recorded sources travel with
   the manifest into the library), otpl/catalog.py (field_uses + build), POST /api/catalog, web/src/Catalog.tsx.
 - Field metadata: otpl/fieldinfo.py suggests on every call; manifest.fields stores only human edits (set_field op);

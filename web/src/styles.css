@@ -370,3 +370,8 @@ label.flash input { animation: flash 2.4s ease-out 2; }
 .vl-note { font-size: 11px; }
 .vl-arrow { align-self: center; color: var(--muted); font-size: 18px; }
 .vl-help { margin: 4px 0 2px; }
+
+/* Header, footer and page numbers */
+.hf { display: flex; flex-direction: column; gap: 8px; }
+.hf-pages p { margin: 2px 0; }
+.hf-ref { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: #fafbfc; min-width: 260px; }

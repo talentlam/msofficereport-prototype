@@ -207,6 +207,14 @@ The **Data shape** tab lists everything the template expects.
 
 ---
 
+### Headers, footers and page numbers
+
+**Template settings → Header, footer and page numbers** lists the footers, dates and master text found in the deck
+(footer placeholders, the slide master, and text repeated at the bottom of slides). **Make "…" a reference** turns the
+typed words into one placeholder with a fixed value, changed once for every slide; dates become real dates with a
+format. **Page numbers** is one setting for the whole deck ("Page 3 of 10", skip the cover): no need to add numbers
+slide by slide, and they stay right when tables continue onto extra slides.
+
 ### Which reports use a data point?
 
 **▦ Data catalog** in the sidebar lists every data model column and report field the templates use. Search for the

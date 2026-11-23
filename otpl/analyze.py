@@ -358,6 +358,14 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
     if split_tokens:
         warnings.append({"level": "info", "code": "split_tokens", "message": f"{split_tokens} token(s) are split across text runs by PowerPoint; the engine handles this"})
 
+    from .headerfooter import master_tokens, scan as scan_header_footer
+
+    for path, fmt in master_tokens(prs).items():  # text on the slide master / layouts is shown on every slide
+        tokens.setdefault(path, False)
+        if fmt:
+            token_formats.setdefault(path, fmt)
+    header_footer = scan_header_footer(prs)
+
     manifest = Manifest(template=template_name, tokens=sorted(tokens), optional_tokens=sorted(p for p, d in tokens.items() if d),
                         token_formats=token_formats,
                         slides=[SlideSpec(slide_id=s["slide_id"]) for s in slides_out], slots=slots,
@@ -376,6 +384,7 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
         "slide_size": [prs.slide_width, prs.slide_height],
         "warnings": warnings,
         "fonts": [font_status(f) for f in sorted(resolver.used)],
+        "header_footer": header_footer,
         "theme_colors": theme,
         "candidates": candidates,
         "mapping": mapping,

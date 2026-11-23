@@ -403,6 +403,25 @@ it) and a **reviewed** tick.
 stores the quarter's last day and keeps the wording; "Jun 2026" / "June 2026" store the month's first day. The
 placeholder popover suggests an existing date in the same quarter/month (e.g. `period.end`) to reuse.
 
+## 12h. Headers, footers and page numbers
+
+The analyzer reads headers and footers wherever PowerPoint keeps them (`otpl/headerfooter.py`, analysis
+`header_footer`): the footer / date / slide-number / header placeholders on each slide, text on the slide master and
+layouts (shown on every slide using them), and text boxes repeated along the bottom or top edge of several slides.
+Identical items are grouped ("Footer · 9 slides").
+
+**Make it a reference** (Template settings → Header, footer and page numbers): hard-coded text ("Confidential – For
+client use only", "Acme Asset Management", "September 30, 2026") is replaced everywhere at once by one placeholder
+(`reference_text` edit op over slides, layouts and the master) with a **fixed-value rule** holding the same words, so
+it's changed in one place. Dates become real dates with a format. Tokens in master/layout text are filled once per
+deck (top-level fields and `{{slide.count}}`) and join the contract.
+
+**Page numbers are one deck setting** (`page_numbers` op: off, 3, 3 / 10, 3 of 10, Page 3, Page 3 of 10; every slide
+or all but the first). Each slide gets PowerPoint's own slide-number field in its slide-number placeholder (or the
+layout's, or a box at the bottom right), so numbers stay right on continuation and repeated slides and after anyone
+adds slides in PowerPoint; "of N" is `{{slide.count}}`, filled after pagination. The engine also writes each field's
+cached number, so LibreOffice previews and PDFs agree. Typed `{{slide.number}}` boxes are converted in place.
+
 ## 12g. Data catalog (what a data point change touches)
 
 **▦ Data catalog** (sidebar) answers "this column is changing: which templates, reports and components does it
