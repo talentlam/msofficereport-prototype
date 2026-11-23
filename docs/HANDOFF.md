@@ -36,6 +36,10 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
   (revenue_trend renamed), pull mode with client_id=GLOBEX works.
 
 ## Gotchas already hit
+- Real decks (tests/test_real_decks.py): charts linked to an outside workbook (external c:externalData rel: python-pptx
+  can't read it; ooxml.unlink_external_chart_data embeds new data, also when cloning slides); headers merged over two
+  rows (analyze_table counts rowSpan into header_rows, carry_over takes header_rows from the file); duplicate shape ids
+  (ooxml.fix_duplicate_shape_ids before save).
 - python-pptx names new slides from the slide count -> duplicate part names after a delete;
   fixed in ooxml._ensure_unique_partname. structural_check runs on every render.
 - YAML 1.1 parses a bare `on:` key as True (use `by:` in group_header).
