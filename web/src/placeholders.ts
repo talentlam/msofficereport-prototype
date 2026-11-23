@@ -20,7 +20,13 @@ export const FORMATS: Fmt[] = [
   { value: "pct:1", label: "percent, 1 decimal", kind: "number" },
   { value: "signed_pct:1", label: "percent with + / −", kind: "number" },
   { value: "arrow", label: "trend arrow", kind: "number" },
+  { value: "date:%K quarter %Y", label: "quarter in words", kind: "date" },
+  { value: "date:Q%Q %Y", label: "quarter", kind: "date" },
+  { value: "date:Q%Q", label: "quarter only", kind: "date" },
+  { value: "date:%B", label: "month only", kind: "date" },
+  { value: "date:%Y", label: "year only", kind: "date" },
   { value: "date:%B %Y", label: "month and year", kind: "date" },
+  { value: "date:%b %Y", label: "short month and year", kind: "date" },
   { value: "date:%B %d, %Y", label: "full date", kind: "date" },
   { value: "date:%b %d, %Y", label: "short date", kind: "date" },
   { value: "date:%d/%m/%Y", label: "day/month/year", kind: "date" },
@@ -67,10 +73,28 @@ const DATE_PATTERNS: [RegExp, string, (m: RegExpMatchArray) => [number, number, 
   [/^(\d{4})-(\d{2})-(\d{2})$/, "date:%Y-%m-%d", (m) => [+m[1], +m[2], +m[3]]],
   [/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/, "date:%m/%d/%Y", (m) => [+m[3], +m[1], +m[2]]],
 ];
+// quarters: stored as the quarter's last day (2026-06-30), the usual "period end" of a quarterly report
+const QWORD = "(first|second|third|fourth|1st|2nd|3rd|4th)";
+const QN: Record<string, number> = { first: 1, second: 2, third: 3, fourth: 4, "1st": 1, "2nd": 2, "3rd": 3, "4th": 4 };
+const QEND = (y: number, q: number): [number, number, number] => [y, q * 3, [31, 30, 30, 31][q - 1]];
+const QUARTER_PATTERNS: [RegExp, (m: RegExpMatchArray) => [number, number, number], (t: string) => string][] = [
+  [new RegExp(`^${QWORD}\\s+quarter(\\s+of)?\\s+(\\d{4})$`, "i"), (m) => QEND(+m[3], QN[m[1].toLowerCase()]),
+    (t) => `date:${/^\d/.test(t) ? "%O" : /^[A-Z]/.test(t) ? "%K" : "%k"} quarter${/\sof\s/i.test(t) ? " of" : ""} %Y`],
+  [/^Q([1-4])\s+(\d{4})$/i, (m) => QEND(+m[2], +m[1]), () => "date:Q%Q %Y"],
+  [/^(\d{4})\s+Q([1-4])$/i, (m) => QEND(+m[1], +m[2]), () => "date:%Y Q%Q"],
+  [/^([1-4])Q\s*(\d{4})$/i, (m) => QEND(+m[2], +m[1]), () => "date:%QQ %Y"],
+];
 function mon(s: string) { return MONTHS.findIndex((x) => x.startsWith(s.toLowerCase().replace(".", "").slice(0, 3))) + 1; }
 
 function parseDate(t: string): { iso: string; fmt: string } | null {
-  for (const [re, fmt, get] of DATE_PATTERNS) {
+  for (const [re, get, fmtOf] of QUARTER_PATTERNS) {
+    const m = t.match(re);
+    if (!m) continue;
+    const [y, mo, d] = get(m);
+    return { iso: `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`, fmt: fmtOf(t) };
+  }
+  for (const [re, fmt0, get] of DATE_PATTERNS) {
+    const fmt = fmt0 === "date:%B %Y" && /^[a-z]{3}\.?\s/i.test(t) && !/^may\s/i.test(t) ? "date:%b %Y" : fmt0;
     const m = t.match(re);
     if (!m) continue;
     const [y, mo, d] = get(m);
@@ -169,6 +193,14 @@ export function suggestNames(ctx: Ctx): { name: string; why: string }[] {
   const add = (name: string, why: string) => { if (NAME_RE.test(name) && !out.some((o) => o.name === name)) out.push({ name, why }); };
   for (const [p, v] of scalars(ctx.payload)) {
     if (v !== null && v !== "" && (v === seed || String(v) === text)) add(p, "already in the data with this value");
+  }
+  // a date already in the data for the same quarter or month: reuse it, shown with this format
+  if (fmtKind(fmt) === "date" && typeof seed === "string" && /^\d{4}-\d{2}/.test(seed)) {
+    const per = /%[QKk]/.test(fmt) ? "quarter" : /%d/.test(fmt) ? "day" : /%[Bbm]/.test(fmt) ? "month" : "year";
+    const key = (iso: string) => per === "quarter" ? `${iso.slice(0, 4)}Q${Math.floor((+iso.slice(5, 7) - 1) / 3)}` : per === "day" ? iso.slice(0, 10) : per === "month" ? iso.slice(0, 7) : iso.slice(0, 4);
+    for (const [p, v] of scalars(ctx.payload)) {
+      if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) && key(v) === key(seed)) add(p, `a date already in the data (${v}) in the same ${per}: reused, shown as “${text}”`);
+    }
   }
   const group = groupOf(ctx);
   const label = nearbyLabel(ctx);

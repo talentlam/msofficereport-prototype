@@ -397,6 +397,12 @@ it) and a **reviewed** tick.
   only: validation is unchanged). *Show data contract* lists it and downloads a **data dictionary (.csv)**.
   `POST /api/fields` returns it for any manifest (with examples from a payload).
 
+**Dates and quarters (formatter `date`):** strftime codes plus quarter codes: `%Q` → 2, `%K` → Second, `%k` → second,
+`%O` → 2nd. One date (`2026-06-30`) shows as `Q%Q %Y` → Q2 2026, `%K quarter %Y` → Second quarter 2026, `%B` → June,
+`%Y` → 2026. Making a placeholder from "Second quarter 2026", "Q2 2026", "2026 Q2", "2Q 2026" or "2nd quarter 2026"
+stores the quarter's last day and keeps the wording; "Jun 2026" / "June 2026" store the month's first day. The
+placeholder popover suggests an existing date in the same quarter/month (e.g. `period.end`) to reuse.
+
 ## 12g. Data catalog (what a data point change touches)
 
 **▦ Data catalog** (sidebar) answers "this column is changing: which templates, reports and components does it

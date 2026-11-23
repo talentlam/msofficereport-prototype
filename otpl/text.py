@@ -70,6 +70,36 @@ def parse_filters(spec: str) -> list[tuple[str, str | None]]:
     return out
 
 
+_QUARTER_WORDS = ["first", "second", "third", "fourth"]
+
+
+def _strftime(d, fmt: str) -> str:
+    """strftime plus quarter codes: %Q -> 2, %K -> Second, %k -> second, %O -> 2nd (quarters of the calendar year).
+    So one date (2026-06-30) can show as "Q2 2026" (Q%Q %Y), "Second quarter 2026" (%K quarter %Y), "June" (%B)."""
+    q = (d.month - 1) // 3 + 1
+    out, i = [], 0
+    while i < len(fmt):
+        if fmt[i] == "%" and i + 1 < len(fmt):
+            c = fmt[i + 1]
+            if c == "Q":
+                out.append(str(q))
+            elif c == "K":
+                out.append(_QUARTER_WORDS[q - 1].capitalize())
+            elif c == "k":
+                out.append(_QUARTER_WORDS[q - 1])
+            elif c == "O":
+                out.append(["1st", "2nd", "3rd", "4th"][q - 1])
+            elif c == "%":
+                out.append("%")
+            else:
+                out.append(d.strftime("%" + c))
+            i += 2
+        else:
+            out.append(fmt[i])
+            i += 1
+    return "".join(out)
+
+
 def apply_filters(value: Any, filters: list[tuple[str, str | None]], locale: str = "en-US") -> str:
     for name, arg in filters:
         if name == "default":
@@ -97,7 +127,7 @@ def apply_filters(value: Any, filters: list[tuple[str, str | None]], locale: str
             value = "▲" if n > band else "▼" if n < -band else "▬"
         elif name == "date":
             d = value if isinstance(value, (dt.date, dt.datetime)) else dt.date.fromisoformat(str(value)[:10])
-            value = d.strftime(arg or "%b %d, %Y")
+            value = _strftime(d, arg or "%b %d, %Y")
         elif name == "upper":
             value = str(value).upper()
         elif name == "lower":

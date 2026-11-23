@@ -526,6 +526,7 @@ function PlaceholderPopover({ pop, slide, slides, manifest, payload, bindings, d
       <label className="small">Name
         <input value={name} onChange={(e) => setName(e.target.value.replace(/[^A-Za-z0-9_.]/g, ""))} aria-label="Placeholder name" />
       </label>
+      <NameAnatomy name={name} tokens={tokens} seed={seed} />
       {tokens.length > 0 && (
         <label className="small">…or reuse one that already exists
           <select value={tokens.includes(name) ? name : ""} onChange={(e) => e.target.value && setName(e.target.value)} aria-label="Existing placeholders">
@@ -552,7 +553,23 @@ function PlaceholderPopover({ pop, slide, slides, manifest, payload, bindings, d
         <label className="inline small"><input type="checkbox" checked={everywhere} onChange={(e) => setEverywhere(e.target.checked)} /> rename it in all {tokenUses} places</label>
       )}
 
-      <div className="small fmt-head">Shown as {!allFormats && <button className="link" onClick={() => setAllFormats(true)}>more formats</button>}</div>
+      <div className="value-look">
+        <div className="vl-box">
+          <span className="vl-cap">In the data <span className="muted">(one plain {kind === "date" ? "date" : kind === "number" ? "number" : "value"})</span></span>
+          <input value={seedText ?? (seed === undefined || seed === null ? "" : String(seed))} onChange={(e) => setSeedText(e.target.value)} aria-label="Starting value" className="mono" />
+          <span className="muted vl-note">{isNew ? "starting value; the data replaces it every run" : "this run's value"}</span>
+        </div>
+        <span className="vl-arrow" aria-hidden>→</span>
+        <div className="vl-box vl-out">
+          <span className="vl-cap">Shown here as</span>
+          <span className="vl-shown">{examples[fmt] ?? "…"}</span>
+          <span className="muted vl-note">{FORMATS.find((f) => f.value === fmt)?.label ?? (fmt || "as typed")}</span>
+        </div>
+      </div>
+      <p className="muted small vl-help">The format only changes how the value looks <b>here</b>. The same {kind === "date" ? "date" : "value"} can be shown differently elsewhere
+        {kind === "date" ? <> (e.g. “Q2 2026” in a footer, “June” in a chart title)</> : null}: reuse the name and pick another format.
+        {kind === "date" && /%[QKkO]/.test(fmt) ? <> A quarter is stored as its last day; any day in the quarter shows the same.</> : null}</p>
+      <div className="small fmt-head">Choose how it's shown {!allFormats && <button className="link" onClick={() => setAllFormats(true)}>more formats</button>}</div>
       <div className="fmt-list">
         {shown.map((f) => (
           <label key={f.value} className={`fmt ${fmt === f.value ? "on" : ""} ${examples[f.value] === null ? "bad" : ""}`}>
@@ -561,10 +578,6 @@ function PlaceholderPopover({ pop, slide, slides, manifest, payload, bindings, d
           </label>
         ))}
       </div>
-
-      <label className="small">{isNew ? "Starting value in the data" : "Value in the data"}
-        <input value={seedText ?? (seed === undefined || seed === null ? "" : String(seed))} onChange={(e) => setSeedText(e.target.value)} aria-label="Starting value" />
-      </label>
 
       <div className="small fmt-head">Where the value comes from</div>
       <label className="inline small"><input type="radio" checked={source === "typed"} onChange={() => setSource("typed")} /> typed in the data form{binding && !binding.exact ? " (or the existing SQL binding)" : ""}</label>
@@ -742,6 +755,34 @@ function ShapeData({ shape, slot, manifest, payload, bindings, dataWb, apply }: 
         );
       })}
       {map && !rows.length && <p className="muted small">Nothing in this shape is filled from data.</p>}
+    </div>
+  );
+}
+
+/** What a dotted name means: "period.end" is the value `end` in the group `period`, which arrives in the data as
+ * {"period": {"end": …}} together with the group's other values. */
+function NameAnatomy({ name, tokens, seed }: { name: string; tokens: string[]; seed: unknown }) {
+  if (!NAME_RE.test(name)) return null;
+  const parts = name.split(".");
+  const group = parts.slice(0, -1).join(".");
+  const siblings = group ? [...new Set(tokens.filter((t) => t.startsWith(`${group}.`) && t !== name).map((t) => t.slice(group.length + 1)))] : [];
+  const json = parts.reduceRight<unknown>((acc, k) => ({ [k]: acc }), seed === undefined || seed === "" ? "…" : seed);
+  return (
+    <div className="name-anatomy small">
+      <div className="na-parts">
+        {parts.map((p, i) => (
+          <span key={i} className="na-seg">
+            {i > 0 && <span className="na-dot" title="a dot = inside the group before it">›</span>}
+            <span className={i < parts.length - 1 ? "na-group" : "na-leaf"}>{p}</span>
+          </span>
+        ))}
+        <span className="muted">{group ? <>the value <b>{parts[parts.length - 1]}</b> in the group <b>{group}</b></> : <>a value on its own (no group)</>}</span>
+      </div>
+      <div className="muted">
+        {group ? <>A dot puts it in a group: everything starting with <code>{group}.</code> arrives together{siblings.length ? <> (here also {siblings.slice(0, 4).join(", ")}{siblings.length > 4 ? "…" : ""})</> : null}.</>
+          : <>Add a dot to group related values, e.g. <code>period.end</code> next to <code>period.start</code>.</>}
+        {" "}In the data: <code className="na-json">{JSON.stringify(json)}</code>
+      </div>
     </div>
   );
 }
