@@ -207,6 +207,15 @@ The **Data shape** tab lists everything the template expects.
 
 ---
 
+### Header & footer
+
+**Template settings → Header & footer** sets one footer, date, page numbers and header for the whole deck. If the deck
+already has footers, **Use these as the deck's header & footer** starts from them. Type the footer text (placeholders
+like `{{client.name}}` work), pick how page numbers look ("Page 3 of 10"), and click the slide numbers to opt slides in
+or out (the cover usually stays out). **Apply to the deck** writes it onto every opted-in slide in the same place and
+style; new slides get it automatically and page numbers stay right when tables continue onto extra slides. If someone
+changes a slide's footer in PowerPoint, the app lists it and offers **Make them all match again**.
+
 ### Which reports use a data point?
 
 **▦ Data catalog** in the sidebar lists every data model column and report field the templates use. Search for the

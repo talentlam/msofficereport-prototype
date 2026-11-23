@@ -370,3 +370,15 @@ label.flash input { animation: flash 2.4s ease-out 2; }
 .vl-note { font-size: 11px; }
 .vl-arrow { align-self: center; color: var(--muted); font-size: 18px; }
 .vl-help { margin: 4px 0 2px; }
+
+/* Header, footer and page numbers */
+.hf { display: flex; flex-direction: column; gap: 8px; }
+.hf-pages p { margin: 2px 0; }
+.hf-ref { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: #fafbfc; min-width: 260px; }
+.hf-spec .blank.wide { width: min(520px, 100%); }
+.hf-found ul { margin: 4px 0 8px; padding-left: 18px; }
+.hf-slides { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+.hf-slide { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 28px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; color: var(--muted); background: #fff; font-weight: 600; }
+.hf-slide input { display: none; }
+.hf-slide.on { background: #e6eefc; border-color: #b9cdf5; color: #1d4fb8; }
+.banner.warn { background: #fff7e0; border: 1px solid #f1d58a; color: #6b4e00; padding: 8px 10px; border-radius: var(--radius); }

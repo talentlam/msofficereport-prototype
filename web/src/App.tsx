@@ -12,6 +12,7 @@ import { DataMap } from "./DataMap";
 import { SetupStep } from "./Setup";
 import { ICONS } from "./NavIcons";
 import { CatalogStep } from "./Catalog";
+import { HeaderFooter } from "./HeaderFooter";
 import { TYPE_LABEL } from "./FieldInfo";
 import { ChartFormatSelect, FormatSelect, RowTypeStyles, RulesEditor, SeriesStylesEditor, setThemeColors, StyleMapEditor } from "./StyleEditors";
 import { fmtKind, TOKEN } from "./placeholders";
@@ -497,6 +498,8 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
           </table>
           )}
           <p className="small muted">Slides with a section are listed in a table named <code>slot:toc</code> (cells <code>{"{{.title}}"}</code>, <code>{"{{.page}}"}</code> or <code>{"{{.pages}}"}</code>), and <code>{"{{slide.number}}"}</code> / <code>{"{{slide.count}}"}</code> work in any text. Both are filled after tables have spilled onto extra slides and conditional slides were dropped.</p>
+          <h3>Header &amp; footer</h3>
+          <HeaderFooter analysis={analysis} manifest={manifest} bindings={bindings} editTemplate={editTemplate} />
           <h3>Placeholders and how they're shown</h3>
           {manifest.tokens.length ? (
             <table className="grid compact">

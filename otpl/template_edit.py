@@ -133,6 +133,16 @@ def _all_shapes(prs, only: list | None):
 
 
 def apply_edit(prs, op: dict[str, Any]) -> None:
+    if op.get("op") == "reference_text":  # header/footer text -> a placeholder, on slides, layouts and the master
+        from .headerfooter import reference_text
+
+        reference_text(prs, str(op.get("text") or ""), str(op.get("token") or ""), list(op.get("places") or []))
+        return
+    if op.get("op") == "page_numbers":
+        from .headerfooter import set_page_numbers
+
+        set_page_numbers(prs, str(op.get("style") or "n_of_m"), bool(op.get("skip_first", True)))
+        return
     kind = op.get("op")
     if kind == "replace_all":
         find = str(op.get("find") or "")
@@ -260,6 +270,10 @@ def edit_and_analyze(template: bytes, manifest, ops: list[dict[str, Any]], name:
     Besides the file ops above:
         {"op": "make_fixed", "slide_id": 256, "shape_id": 7}       # no longer a component (remembered on re-upload)
         {"op": "make_component", "slide_id": 256, "shape_id": 7, "slot_id": "summary"}
+        {"op": "reference_text", "text": "Confidential", "token": "{{footer.note}}", "places": [{where, slide_id|index, shape_id}]}
+        {"op": "page_numbers", "style": "n_of_m", "skip_first": true}   # n | n_of_m | page_n | page_n_of_m | off
+        {"op": "header_footer", "spec": {"footer": "...", "date": "...", "page_numbers": "n_of_m", "header": "..."} | null,
+         "include": {"256": false}, "adopt": {"footer": [places from scan]}}   # stored in the manifest; null removes it
         {"op": "add_component", "slide_id": 256, "component": "top_holdings", "slot_id": "top_holdings",
          "box": [left, top, width, height] (EMU, optional), "options": {"color": "accent2", ...}, "new_slide": false}
 
@@ -273,6 +287,21 @@ def edit_and_analyze(template: bytes, manifest, ops: list[dict[str, Any]], name:
     added: dict[str, dict] = {}
     for op in ops:
         kind = op.get("op")
+        if kind == "header_footer":  # the deck's header & footer: stored in the manifest, written onto the slides
+            from .headerfooter import apply_header_footer
+            from .models import HeaderFooterSpec
+
+            if base is None:
+                raise ValueError("'header_footer' needs the current manifest")
+            spec = op.get("spec")
+            include = {int(k): bool(v) for k, v in (op.get("include") or {}).items()}
+            base.header_footer = HeaderFooterSpec.model_validate(spec) if spec else None
+            for sp in base.slides:
+                if sp.slide_id in include:
+                    sp.header_footer = include[sp.slide_id]
+            apply_header_footer(prs, base.header_footer.model_dump() if base.header_footer else None,
+                                {sp.slide_id: sp.header_footer for sp in base.slides}, op.get("adopt"))
+            continue
         if kind == "add_component":
             from .components import add_component, settings_for
             from .ooxml import add_slide_after
@@ -309,6 +338,10 @@ def edit_and_analyze(template: bytes, manifest, ops: list[dict[str, Any]], name:
                 from .fieldinfo import rename
 
                 base.fields = rename(base.fields, str(op["path"]), str(op["to"]))
+    if base is not None and base.header_footer is not None and any(o.get("op") == "add_component" and o.get("new_slide") for o in ops):
+        from .headerfooter import apply_header_footer  # a new slide gets the deck's header & footer like the others
+
+        apply_header_footer(prs, base.header_footer.model_dump(), {sp.slide_id: sp.header_footer for sp in base.slides})
     buf = io.BytesIO()
     prs.save(buf)
     data = buf.getvalue()
@@ -432,7 +465,8 @@ def display_copy(template: bytes, payload: dict | None = None, locale: str = "en
     prs = Presentation(io.BytesIO(template))
     if payload is not None and manifest is not None:
         _fill_components(prs, manifest, payload, locale)
-    for slide in prs.slides:
+    layers = list(prs.slides) + [x for m in prs.slide_masters for x in [m, *m.slide_layouts]]  # masters/layouts too
+    for slide in layers:
         for sh in iter_shapes(slide.shapes):
             for tf in text_frames(sh):
                 for p in tf.paragraphs:

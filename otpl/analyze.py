@@ -358,6 +358,14 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
     if split_tokens:
         warnings.append({"level": "info", "code": "split_tokens", "message": f"{split_tokens} token(s) are split across text runs by PowerPoint; the engine handles this"})
 
+    from .headerfooter import master_tokens, scan as scan_header_footer
+
+    for path, fmt in master_tokens(prs).items():  # text on the slide master / layouts is shown on every slide
+        tokens.setdefault(path, False)
+        if fmt:
+            token_formats.setdefault(path, fmt)
+    header_footer = scan_header_footer(prs)
+
     manifest = Manifest(template=template_name, tokens=sorted(tokens), optional_tokens=sorted(p for p, d in tokens.items() if d),
                         token_formats=token_formats,
                         slides=[SlideSpec(slide_id=s["slide_id"]) for s in slides_out], slots=slots,
@@ -370,12 +378,18 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
                 if getattr(sh, "has_table", False) and sh.has_table:
                     table_rows[(slide.slide_id, sh.shape_id)] = len(sh.table._tbl.tr_lst)
         manifest, mapping = carry_over(base, manifest, slides_out, table_rows)
+    if manifest.header_footer is not None:  # did someone change the header & footer in PowerPoint?
+        from .headerfooter import check as check_header_footer
+
+        header_footer["check"] = check_header_footer(prs, manifest.header_footer.model_dump(),
+                                                     {sp.slide_id: sp.header_footer for sp in manifest.slides})
     return {
         "manifest": manifest.model_dump(mode="json"),
         "slides": slides_out,
         "slide_size": [prs.slide_width, prs.slide_height],
         "warnings": warnings,
         "fonts": [font_status(f) for f in sorted(resolver.used)],
+        "header_footer": header_footer,
         "theme_colors": theme,
         "candidates": candidates,
         "mapping": mapping,
@@ -450,9 +464,10 @@ def carry_over(base: Manifest, cand: Manifest, cand_slides: list[dict], table_ro
     for s in cand_slides:
         prev = base_by_sid.get(s["slide_id"]) if same_file else base_slides_by_pos.get(s["index"])
         slides.append(SlideSpec(slide_id=s["slide_id"], include_if=prev.include_if if prev else None, repeat=prev.repeat if prev else None,
-                                section=prev.section if prev else None))
+                                section=prev.section if prev else None, header_footer=prev.header_footer if prev else True))
     merged_manifest = cand.model_copy(update={
         "slots": out_slots, "slides": slides, "version": base.version + 1, "template": base.template,
         "locale": base.locale, "style_map": base.style_map, "fields": _carry_fields(base.fields, renamed),
+        "header_footer": base.header_footer,
     })
     return merged_manifest, {"matched": matched, "renamed": renamed, "new": new, "missing": missing}

@@ -156,6 +156,11 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
 
     # ---- 5. navigation: table of contents and {{slide.number}} / {{slide.count}}, now that the slide order is final
     _finalize_navigation(prs, manifest, {inst.slide_id: sid for inst, sid, _ in work}, report)
+    from .headerfooter import fill_master_tokens, refresh_slide_numbers
+
+    refresh_slide_numbers(prs)  # PowerPoint slide-number fields: cached text = the final slide number
+    for problem in fill_master_tokens(prs, payload, manifest.locale, len(prs.slides)):
+        report.add("warning", "master_text", problem)
 
     renumber_slide_parts(prs)
     out = io.BytesIO()
