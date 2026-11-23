@@ -136,6 +136,14 @@ Click **✎ Edit text on the slides** (or any text on a slide). The slide opens 
 
 - **Change the wording:** type, then press **Enter**. The formatting stays.
 - **Make part of it change each month:** select the words (e.g. "Acme Corp"). A small **Make placeholder** button appears (or press **Ctrl+K**, or type `{{`). The app suggests a name and how it's shown, with a live example; press **Enter** to accept. The data form gets "Acme Corp" as its starting value, and **Show … in the data form** takes you there.
+- **Dates written as words** ("Second quarter 2026", "Q2 2026", "June 2026"): select them and **Make placeholder**.
+  The value becomes a real date (a quarter is stored as its last day, 2026-06-30), shown in the same words. Pick another
+  format to show the same date as "Q2 2026", "Q2", "June", "2026" or "June 30, 2026", and reuse one date (say
+  `period.end`) everywhere with a different format in each place.
+- **What the name means:** under the name, `period › end` reads "the value *end* in the group *period*". Everything
+  starting with `period.` arrives together in the data (`{"period": {"end": …}}`); no dot means a value on its own.
+  The box below shows **In the data → Shown here as**: the data holds one plain value, the format only changes how it
+  looks in this place.
 - **The same text in other places** (a client name on every slide) is listed and replaced in one go.
 - **Values from the database:** in the same box, choose **a SQL query**, type it and click **Test**. The query is saved in the SQL bindings for that value.
 - **Placeholders show as blue `‹name›` chips** (switch to **Sample values** to see this month's data instead); on the slide previews they're blue `‹name›` labels, so anything in normal text is fixed. Click a chip to rename it, change how it's shown, hard-code it back to fixed text, or remove it.

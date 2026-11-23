@@ -351,3 +351,22 @@ label.flash input { animation: flash 2.4s ease-out 2; }
   .steps.narrow .nav-sep::before { width: 1px; height: 100%; }
   .side-actions.narrow { flex-direction: row; margin: 0 0 0 auto; }
 }
+
+/* Placeholder popover: what a name means, and value -> look */
+.name-anatomy { background: #f6f8fb; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin: 2px 0 6px; display: flex; flex-direction: column; gap: 3px; }
+.na-parts { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.na-seg { display: inline-flex; align-items: center; gap: 4px; }
+.na-group, .na-leaf { font-family: ui-monospace, Menlo, monospace; padding: 0 6px; border-radius: 10px; font-size: 12px; }
+.na-group { background: #e6eefc; color: #1d4fb8; }
+.na-leaf { background: #111316; color: #fff; }
+.na-dot { color: var(--muted); font-weight: 700; }
+.na-json { font-size: 11px; word-break: break-all; }
+.value-look { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; gap: 6px; margin-top: 8px; }
+.vl-box { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; display: flex; flex-direction: column; gap: 3px; background: #fff; min-width: 0; }
+.vl-box input { width: 100%; }
+.vl-out { background: #fafbfc; }
+.vl-cap { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.vl-shown { font-size: 15px; font-weight: 600; min-height: 22px; overflow-wrap: anywhere; }
+.vl-note { font-size: 11px; }
+.vl-arrow { align-self: center; color: var(--muted); font-size: 18px; }
+.vl-help { margin: 4px 0 2px; }
