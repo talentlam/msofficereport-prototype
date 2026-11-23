@@ -24,6 +24,10 @@ You need PowerPoint and a browser. No coding. The first setup takes about an hou
 
 ---
 
+**The menu on the left** has the five steps (numbered 1–5) and, under *Tools*, the data catalog and setup. Click
+**‹ Shrink menu** to reduce it to icons with their step numbers, so the slides get more of the screen (hover an icon
+for its name; **›** brings the full menu back). The app remembers your choice.
+
 ## 1. Prepare your deck (in PowerPoint)
 
 Start from last month's finished deck and save a copy as `template.pptx`. Then make three kinds of changes.

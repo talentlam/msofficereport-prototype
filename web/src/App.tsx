@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { b64ToFile, download, getBlob, getJson, Json, postForm, postJson, postJsonBlob, assistantAvailable, PPTX, setLimits, uploadLimitLabel, XLSX } from "./api";
 import { Badge, FilePick, Findings, JsonEditor, OPTIONAL_HELP, SlideView, SLOT_COLORS } from "./components";
 import { LibraryStep, type Link } from "./Library";
@@ -10,6 +10,7 @@ import { deletePath, getPath, setPath } from "./placeholders";
 import { type EditExtra, type EditOp, SlideEditor } from "./SlideEditor";
 import { DataMap } from "./DataMap";
 import { SetupStep } from "./Setup";
+import { ICONS } from "./NavIcons";
 import { CatalogStep } from "./Catalog";
 import { TYPE_LABEL } from "./FieldInfo";
 import { ChartFormatSelect, FormatSelect, RowTypeStyles, RulesEditor, SeriesStylesEditor, setThemeColors, StyleMapEditor } from "./StyleEditors";
@@ -35,15 +36,20 @@ function formatsOf(analysis: Json, path: string, shapes?: [number, number][]): s
 }
 
 type Step = "template" | "data" | "render" | "compare" | "library" | "catalog" | "setup";
-const STEPS: { id: Step; label: string; hint: string }[] = [
-  { id: "template", label: "1 · Template", hint: "Upload a deck, confirm its slots" },
-  { id: "data", label: "2 · Data", hint: "JSON, Excel or SQL bindings" },
-  { id: "render", label: "3 · Render", hint: "Validate, render, download" },
-  { id: "compare", label: "4 · Compare versions", hint: "Regression-test a tweak" },
-  { id: "library", label: "5 · Library", hint: "Save versions, test, publish" },
-  { id: "catalog", label: "▦ Data catalog", hint: "Which reports a data point touches" },
-  { id: "setup", label: "⚙ Setup", hint: "Fonts and the preview renderer" },
+const STEPS: { id: Step; n?: number; label: string; hint: string }[] = [
+  { id: "template", n: 1, label: "Template", hint: "Upload a deck, confirm its slots" },
+  { id: "data", n: 2, label: "Data", hint: "JSON, Excel or SQL bindings" },
+  { id: "render", n: 3, label: "Render", hint: "Validate, render, download" },
+  { id: "compare", n: 4, label: "Compare versions", hint: "Regression-test a tweak" },
+  { id: "library", n: 5, label: "Library", hint: "Save versions, test, publish" },
+  { id: "catalog", label: "Data catalog", hint: "Which reports a data point touches" },
+  { id: "setup", label: "Setup", hint: "Fonts and the preview renderer" },
 ];
+/** Left navigation: wide (icon, number, name, hint) or narrow (icon and number only), remembered per browser. */
+function useNavCollapsed(): [boolean, (v: boolean) => void] {
+  const [v, setV] = useState(() => { try { return localStorage.getItem("otpl.nav") === "narrow"; } catch { return false; } });
+  return [v, (x: boolean) => { setV(x); try { localStorage.setItem("otpl.nav", x ? "narrow" : "wide"); } catch { /* private mode */ } }];
+}
 /** The contract as a CSV data dictionary: one line per field and table column. */
 function dataDictionary(contract: Json): string {
   const q = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
@@ -72,6 +78,7 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const [link, setLink] = useState<Link>(null);
   const [dev, setDev] = useDev();
+  const [narrow, setNarrow] = useNavCollapsed();
   const [focusField, setFocusField] = useState<string | null>(null); // highlighted in the data form
   const [noticeAction, setNoticeAction] = useState<{ label: string; go: () => void } | null>(null);
   // undo/redo for template edits: whole snapshots (files are in memory anyway)
@@ -220,23 +227,43 @@ export default function App() {
         </nav>
       </header>
 
-      <div className="layout">
-        <aside className="steps">
-          {STEPS.map((s) => (
-            <button key={s.id} className={`step ${s.id === "setup" || s.id === "catalog" ? "setup " : ""}${step === s.id ? "active" : ""}`} onClick={() => setStep(s.id)}
-              disabled={(s.id === "render" && !(ready.template && ready.data)) || (s.id === "data" && !ready.template) || (s.id === "compare" && !(ready.template && ready.data)) || ((s.id === "library" || s.id === "setup" || s.id === "catalog") && !health?.ok)}>
-              <span>{s.label}</span><small>{s.hint}</small>
-            </button>
-          ))}
-          <div className="side-actions">
-            <button onClick={loadSample} disabled={!!busy}>Load sample</button>
-            <FilePick label="Upload .pptx" accept=".pptx" onFile={uploadTemplate} />
-            {template && <p className="muted small">Template: {template.name} ({(template.size / 1048576).toFixed(1)} MB)</p>}
-            {link && <p className="muted small">Library: <b>{link.slug} v{link.version}</b> ({link.status})</p>}
-            {health?.ok && <p className="muted small">Upload limit: {uploadLimitLabel()}</p>}
-            <label className="inline small dev-toggle" title="Show the underlying config (JSON, YAML, format codes) next to the friendly editors">
-              <input type="checkbox" checked={dev} onChange={(e) => setDev(e.target.checked)} /> Developer view</label>
-          </div>
+      <div className={`layout ${narrow ? "nav-narrow" : ""}`}>
+        <aside className={`steps ${narrow ? "narrow" : ""}`} aria-label="Steps">
+          <button className="nav-toggle" onClick={() => setNarrow(!narrow)} title={narrow ? "Show the full menu" : "Shrink the menu to icons (more room for the slides)"}
+            aria-label={narrow ? "Expand menu" : "Collapse menu"} aria-expanded={!narrow}>
+            {narrow ? ICONS.expand : <>{ICONS.collapse}<span>Shrink menu</span></>}
+          </button>
+          {STEPS.map((s) => {
+            const disabled = (s.id === "render" && !(ready.template && ready.data)) || (s.id === "data" && !ready.template) || (s.id === "compare" && !(ready.template && ready.data))
+              || ((s.id === "library" || s.id === "setup" || s.id === "catalog") && !health?.ok);
+            return (<Fragment key={s.id}>
+              {s.id === "catalog" && <div className="nav-sep" role="separator">{!narrow && <span>Tools</span>}</div>}
+              <button className={`step ${s.n ? "" : "tool "}${step === s.id ? "active" : ""}`} onClick={() => setStep(s.id)} disabled={disabled}
+                title={narrow ? `${s.n ? `${s.n} · ` : ""}${s.label}: ${s.hint}` : undefined} aria-label={`${s.n ? `Step ${s.n}: ` : ""}${s.label}`}
+                aria-current={step === s.id ? "step" : undefined}>
+                <span className="step-icon">{ICONS[s.id]}{s.n && <span className="step-n">{s.n}</span>}</span>
+                {!narrow && <span className="step-text"><span>{s.label}</span><small>{s.hint}</small></span>}
+              </button>
+            </Fragment>);
+          })}
+          {narrow ? (
+            <div className="side-actions narrow">
+              <button className="icon-btn" onClick={loadSample} disabled={!!busy} title="Load sample" aria-label="Load sample">{ICONS.sample}</button>
+              <label className="icon-btn file" title="Upload .pptx" aria-label="Upload .pptx">{ICONS.upload}
+                <input type="file" accept=".pptx" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadTemplate(f); e.target.value = ""; }} /></label>
+              <button className={`icon-btn ${dev ? "on" : ""}`} onClick={() => setDev(!dev)} title={`Developer view: ${dev ? "on" : "off"}`} aria-pressed={dev} aria-label="Developer view">{ICONS.code}</button>
+            </div>
+          ) : (
+            <div className="side-actions">
+              <button onClick={loadSample} disabled={!!busy}>Load sample</button>
+              <FilePick label="Upload .pptx" accept=".pptx" onFile={uploadTemplate} />
+              {template && <p className="muted small">Template: {template.name} ({(template.size / 1048576).toFixed(1)} MB)</p>}
+              {link && <p className="muted small">Library: <b>{link.slug} v{link.version}</b> ({link.status})</p>}
+              {health?.ok && <p className="muted small">Upload limit: {uploadLimitLabel()}</p>}
+              <label className="inline small dev-toggle" title="Show the underlying config (JSON, YAML, format codes) next to the friendly editors">
+                <input type="checkbox" checked={dev} onChange={(e) => setDev(e.target.checked)} /> Developer view</label>
+            </div>
+          )}
         </aside>
 
         <main>
