@@ -22,6 +22,7 @@ from typing import Any
 
 from lxml import etree
 from pptx.enum.shapes import PP_PLACEHOLDER
+from pptx.enum.text import PP_ALIGN
 from pptx.oxml.ns import qn
 from pptx.util import Emu, Inches, Pt
 
@@ -303,7 +304,7 @@ def set_page_numbers(prs, style: str = "n_of_m", skip_first: bool = True) -> int
                 target = slide.shapes.add_textbox(Emu(W - w - Inches(0.4)), Emu(H - h - Inches(0.25)), w, h)
                 r = target.text_frame.paragraphs[0].add_run()
                 r.text, r.font.size = " ", Pt(10)
-                target.text_frame.paragraphs[0].alignment = 3  # right
+                target.text_frame.paragraphs[0].alignment = PP_ALIGN.RIGHT
             target.name = PAGE_SHAPE
         _write_page_number(target, style)
         count += 1
@@ -353,4 +354,158 @@ def master_tokens(prs) -> dict[str, str]:
                     for path, filters in T.find_tokens(sh.text_frame.text):
                         if not path.startswith((".", "@")) and not T.is_reserved(path):
                             out.setdefault(path, filters.strip("| "))
+    return out
+
+
+# ------------------------------------------------------------------ the deck's header & footer (one definition)
+ELEMENTS = {  # kind -> (PowerPoint placeholder type, name of our shape when there's no placeholder)
+    "footer": (PP_PLACEHOLDER.FOOTER, "Footer"),
+    "date": (PP_PLACEHOLDER.DATE, "Date"),
+    "page_number": (PP_PLACEHOLDER.SLIDE_NUMBER, PAGE_SHAPE),
+    "header": (None, "Header"),
+}
+
+
+def _find(slide, kind: str, adopt: set) -> list:
+    ph, name = ELEMENTS[kind]
+    out = []
+    for sh in slide.shapes:
+        if (ph is not None and _ph_type(sh) == ph) or sh.name == name or (slide.slide_id, sh.shape_id) in adopt:
+            out.append(sh)
+        elif kind == "page_number" and _ph_type(sh) is None and getattr(sh, "has_text_frame", False) and sh.has_text_frame \
+                and _PAGE_ONLY.match(_shape_text(sh)[0] or "x"):
+            out.append(sh)
+    return out
+
+
+def _freeze_geometry(sh) -> None:
+    """Give a placeholder an explicit position, so copies land in the same place whatever their slide's layout."""
+    spPr = sh._element.find(qn("p:spPr"))
+    if spPr is None or spPr.find(qn("a:xfrm")) is not None:
+        return
+    left, top, width, height = sh.left, sh.top, sh.width, sh.height
+    if None in (left, top, width, height):
+        return
+    xfrm = etree.Element(qn("a:xfrm"))
+    etree.SubElement(xfrm, qn("a:off"), x=str(left), y=str(top))
+    etree.SubElement(xfrm, qn("a:ext"), cx=str(width), cy=str(height))
+    spPr.insert(0, xfrm)
+
+
+def _append_copy(slide, el):
+    tree = slide.shapes._spTree
+    new = deepcopy(el)
+    new.find(".//" + qn("p:cNvPr")).set("id", str(max([int(c.get("id", "0")) for c in tree.iter(qn("p:cNvPr"))] or [1]) + 1))
+    tree.append(new)
+    return next(sh for sh in slide.shapes if sh._element is new)
+
+
+def _default_shape(prs, slide, kind: str):
+    """Where an element goes when the deck has none yet: the layout's placeholder, else a small box on the edge."""
+    ph, name = ELEMENTS[kind]
+    W, H = prs.slide_width, prs.slide_height
+    lay = next((s for s in slide.slide_layout.placeholders if ph is not None and s.placeholder_format.type == ph), None)
+    if lay is not None and lay.left is not None and lay.left + lay.width <= W and lay.top + lay.height <= H:
+        sh = _append_copy(slide, lay._element)
+        _freeze_geometry(sh)
+        return sh
+    box = {"footer": (Inches(0.5), H - Inches(0.45), int(W * 0.5), Inches(0.3)),
+           "date": (int(W * 0.56), H - Inches(0.45), int(W * 0.22), Inches(0.3)),
+           "page_number": (W - Inches(2.0), H - Inches(0.45), Inches(1.5), Inches(0.3)),
+           "header": (int(W * 0.5), Inches(0.15), int(W * 0.5) - Inches(0.5), Inches(0.3))}[kind]
+    sh = slide.shapes.add_textbox(Emu(box[0]), Emu(box[1]), Emu(box[2]), Emu(box[3]))
+    r = sh.text_frame.paragraphs[0].add_run()
+    r.text, r.font.size = " ", Pt(9)
+    if kind in ("page_number", "header"):
+        sh.text_frame.paragraphs[0].alignment = PP_ALIGN.RIGHT
+    sh.name = name
+    return sh
+
+
+def _set_text(sh, text: str) -> None:
+    """Replace the shape's text with one paragraph of `text`, in the shape's first run's formatting."""
+    tf = sh.text_frame
+    p = tf.paragraphs[0]._p
+    rpr = next((el.find(qn("a:rPr")) for el in p if el.tag in (qn("a:r"), qn("a:fld")) and el.find(qn("a:rPr")) is not None), None)
+    rpr = deepcopy(rpr) if rpr is not None else None
+    if rpr is not None:
+        rpr.tag = qn("a:rPr")
+    for extra in tf.paragraphs[1:]:
+        extra._p.getparent().remove(extra._p)
+    for el in list(p):
+        if el.tag in (qn("a:r"), qn("a:fld"), qn("a:br")):
+            p.remove(el)
+    end = p.find(qn("a:endParaRPr"))
+    r = _run(text, rpr)
+    if end is not None:
+        end.addprevious(r)
+    else:
+        p.append(r)
+
+
+def apply_header_footer(prs, spec: dict | None, include: dict[int, bool], adopt: dict[str, list[dict]] | None = None) -> dict:
+    """Put the deck's header & footer on every slide that doesn't opt out, identical everywhere: each element is copied
+    from one reference (the first slide that already has it, or the layout's placeholder) and written with the
+    definition's text; opted-out slides lose them. `adopt` maps a kind to existing shapes (typed footers found by
+    `scan`) that become those elements. `spec=None` removes the header & footer from every slide."""
+    spec = spec or {}
+    adopt_ids = {k: {(int(p["slide_id"]), int(p["shape_id"])) for p in v if p.get("where", "slide") == "slide"} for k, v in (adopt or {}).items()}
+    wanted = {"footer": spec.get("footer"), "date": spec.get("date"), "header": spec.get("header"),
+              "page_number": spec.get("page_numbers") if spec.get("page_numbers") not in (None, "off") else None}
+    slides = list(prs.slides)
+    refs: dict[str, Any] = {}
+    for kind in ELEMENTS:
+        if not wanted[kind]:
+            continue
+        on_first = sorted(slides, key=lambda s: not include.get(s.slide_id, True))
+        ref = next((sh for s in on_first for sh in _find(s, kind, adopt_ids.get(kind, set()))), None)
+        if ref is not None:
+            _freeze_geometry(ref)
+            refs[kind] = deepcopy(ref._element)
+    shown = {k: 0 for k in ELEMENTS}
+    for slide in slides:
+        on = include.get(slide.slide_id, True)
+        for kind, (ph, name) in ELEMENTS.items():
+            existing = _find(slide, kind, adopt_ids.get(kind, set()))
+            for sh in existing:
+                sh._element.getparent().remove(sh._element)
+            if not on or not wanted[kind]:
+                continue
+            if kind in refs:
+                sh = _append_copy(slide, refs[kind])
+            else:
+                sh = _default_shape(prs, slide, kind)
+                _freeze_geometry(sh)
+                refs[kind] = deepcopy(sh._element)
+            if ph is None or _ph_type(sh) is None:
+                sh.name = name
+            if kind == "page_number":
+                _write_page_number(sh, wanted[kind])
+            else:
+                _set_text(sh, str(wanted[kind]))
+            shown[kind] += 1
+    return shown
+
+
+def check(prs, spec: dict | None, include: dict[int, bool]) -> list[dict]:
+    """Slides whose header & footer differ from the definition (after someone edited the deck in PowerPoint)."""
+    if not spec:
+        return []
+    wanted = {"footer": spec.get("footer"), "date": spec.get("date"), "header": spec.get("header"),
+              "page_number": spec.get("page_numbers") if spec.get("page_numbers") not in (None, "off") else None}
+    label = {"footer": "footer", "date": "date", "header": "header", "page_number": "page number"}
+    out = []
+    for i, slide in enumerate(prs.slides, start=1):
+        on = include.get(slide.slide_id, True)
+        issues = []
+        for kind in ELEMENTS:
+            found = _find(slide, kind, set())
+            if on and wanted[kind] and not found:
+                issues.append(f"no {label[kind]}")
+            elif on and wanted[kind] and kind != "page_number" and _shape_text(found[0])[0] != wanted[kind]:
+                issues.append(f"{label[kind]} reads “{_shape_text(found[0])[0][:40]}”")
+            elif not on and found and wanted[kind]:
+                issues.append(f"has a {label[kind]} but is opted out")
+        if issues:
+            out.append({"slide": i, "slide_id": slide.slide_id, "issues": issues})
     return out

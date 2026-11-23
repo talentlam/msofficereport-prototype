@@ -403,24 +403,28 @@ it) and a **reviewed** tick.
 stores the quarter's last day and keeps the wording; "Jun 2026" / "June 2026" store the month's first day. The
 placeholder popover suggests an existing date in the same quarter/month (e.g. `period.end`) to reuse.
 
-## 12h. Headers, footers and page numbers
+## 12h. Header & footer (one definition, per-slide opt-out)
 
-The analyzer reads headers and footers wherever PowerPoint keeps them (`otpl/headerfooter.py`, analysis
-`header_footer`): the footer / date / slide-number / header placeholders on each slide, text on the slide master and
-layouts (shown on every slide using them), and text boxes repeated along the bottom or top edge of several slides.
-Identical items are grouped ("Footer · 9 slides").
+Decided after a design debate (detect-what's-there vs a copied component): **one definition, stored in the manifest,
+written into the PowerPoint file with PowerPoint's own placeholders.**
 
-**Make it a reference** (Template settings → Header, footer and page numbers): hard-coded text ("Confidential – For
-client use only", "Acme Asset Management", "September 30, 2026") is replaced everywhere at once by one placeholder
-(`reference_text` edit op over slides, layouts and the master) with a **fixed-value rule** holding the same words, so
-it's changed in one place. Dates become real dates with a format. Tokens in master/layout text are filled once per
-deck (top-level fields and `{{slide.count}}`) and join the contract.
-
-**Page numbers are one deck setting** (`page_numbers` op: off, 3, 3 / 10, 3 of 10, Page 3, Page 3 of 10; every slide
-or all but the first). Each slide gets PowerPoint's own slide-number field in its slide-number placeholder (or the
-layout's, or a box at the bottom right), so numbers stay right on continuation and repeated slides and after anyone
-adds slides in PowerPoint; "of N" is `{{slide.count}}`, filled after pagination. The engine also writes each field's
-cached number, so LibreOffice previews and PDFs agree. Typed `{{slide.number}}` boxes are converted in place.
+- **The definition** (`manifest.header_footer`): footer text, date, page-number style (3 · 3 / 10 · 3 of 10 · Page 3 ·
+  Page 3 of 10), header text; any of them may hold `{{placeholders}}`. **Per-slide opt-out**: `slides[].header_footer`
+  (the cover, a divider). Template settings → **Header & footer**: sentences plus a row of slide toggles.
+- **Applied as a template edit** (`header_footer` op, `apply_header_footer`): every opted-in slide gets the footer,
+  date and slide-number placeholders (and a header box: slides have no header placeholder), each copied from one
+  reference with a fixed position, so they're identical everywhere; opted-out slides lose them. The .pptx shows
+  exactly what's rendered, and designers can still restyle it in PowerPoint (then "make them all match again").
+- **Page numbers** use PowerPoint's slide-number field; "of N" is `{{slide.count}}` after pagination; continuation and
+  repeated slides inherit from their slide; **new slides** (e.g. "+ Add component" on a new slide) get the header &
+  footer automatically.
+- **Existing decks**: the analyzer (`scan`) finds footers wherever they are (footer/date/slide-number placeholders,
+  master and layout text, text repeated along the edges) and **"Use these as the deck's header & footer"** adopts them
+  (their shapes keep position and style; slides without them are opted out). Typed words in the footer or header can
+  become **references** (one placeholder with a fixed-value rule). Master/layout text can be referenced too; its
+  tokens are filled once per deck.
+- **Drift check**: on every re-analysis (e.g. after re-uploading an edited deck) slides that differ from the
+  definition are listed ("slide 4: no footer") with **Make them all match again**.
 
 ## 12g. Data catalog (what a data point change touches)
 

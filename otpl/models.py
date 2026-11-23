@@ -203,6 +203,17 @@ class SlideSpec(_Model):
     include_if: Optional[str] = Field(default=None, description="Payload path; slide dropped when falsy/empty")
     repeat: Optional[str] = Field(default=None, description="Payload path to a list; one slide per item, item available as {{item.*}}")
     section: Optional[str] = Field(default=None, description="Section title for the table of contents; its page numbers are worked out after pagination")
+    header_footer: bool = Field(default=True, description="Shows the deck's header & footer (when one is defined); False opts this slide out")
+
+
+class HeaderFooterSpec(_Model):
+    """The deck's header & footer: defined once, on every slide that doesn't opt out (SlideSpec.header_footer).
+    Written into the template as PowerPoint's own footer / date / slide-number placeholders (and a header box), all
+    in the same position and style. Text may hold {{placeholders}}."""
+    footer: Optional[str] = Field(None, description="Footer text, e.g. '{{client.name}} · Confidential'")
+    date: Optional[str] = Field(None, description="Date text, e.g. '{{report.date|date:%B %Y}}'")
+    page_numbers: Literal["off", "n", "n_slash_m", "n_of_m", "page_n", "page_n_of_m"] = "off"
+    header: Optional[str] = Field(None, description="Header text along the top edge (PowerPoint slides have no header placeholder)")
 
 
 FIELD_TYPES = ("text", "number", "currency", "percent", "date", "boolean", "rich_text", "table", "chart", "image", "list")
@@ -230,6 +241,7 @@ class Manifest(_Model):
     slots: list[Slot] = Field(default_factory=list)
     style_map: dict[str, StyleSpec] = Field(default_factory=dict, description="Global style keys, merged under each table's style_map")
     static_shapes: list[Locator] = Field(default_factory=list, description="Shapes the author marked fixed: the analyzer makes no slot of them (kept across re-uploads by slide position and shape id)")
+    header_footer: Optional[HeaderFooterSpec] = Field(None, description="The deck's header & footer, applied to every slide that doesn't opt out")
     fields: dict[str, FieldInfo] = Field(default_factory=dict, description="Per data field (contract path; table columns as `slot[].column`): description, type, example, notes. Missing entries are suggested")
 
     def slot(self, slot_id: str):

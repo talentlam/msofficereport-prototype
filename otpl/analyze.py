@@ -378,6 +378,11 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
                 if getattr(sh, "has_table", False) and sh.has_table:
                     table_rows[(slide.slide_id, sh.shape_id)] = len(sh.table._tbl.tr_lst)
         manifest, mapping = carry_over(base, manifest, slides_out, table_rows)
+    if manifest.header_footer is not None:  # did someone change the header & footer in PowerPoint?
+        from .headerfooter import check as check_header_footer
+
+        header_footer["check"] = check_header_footer(prs, manifest.header_footer.model_dump(),
+                                                     {sp.slide_id: sp.header_footer for sp in manifest.slides})
     return {
         "manifest": manifest.model_dump(mode="json"),
         "slides": slides_out,
@@ -459,9 +464,10 @@ def carry_over(base: Manifest, cand: Manifest, cand_slides: list[dict], table_ro
     for s in cand_slides:
         prev = base_by_sid.get(s["slide_id"]) if same_file else base_slides_by_pos.get(s["index"])
         slides.append(SlideSpec(slide_id=s["slide_id"], include_if=prev.include_if if prev else None, repeat=prev.repeat if prev else None,
-                                section=prev.section if prev else None))
+                                section=prev.section if prev else None, header_footer=prev.header_footer if prev else True))
     merged_manifest = cand.model_copy(update={
         "slots": out_slots, "slides": slides, "version": base.version + 1, "template": base.template,
         "locale": base.locale, "style_map": base.style_map, "fields": _carry_fields(base.fields, renamed),
+        "header_footer": base.header_footer,
     })
     return merged_manifest, {"matched": matched, "renamed": renamed, "new": new, "missing": missing}

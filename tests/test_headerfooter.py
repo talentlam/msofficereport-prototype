@@ -97,3 +97,49 @@ def test_page_numbers_follow_pagination_and_can_be_turned_off():
     assert nums[0] is None and nums[1:] == [f"{i} of {n}" for i in range(2, n + 1)]  # continuation slides included
     assert set_page_numbers(prs, "off") == 0
     assert scan(prs)["page_numbers"]["slides"] == []
+
+
+def test_one_header_footer_definition_with_opt_outs_and_drift_check():
+    """The deck's header & footer: defined once (manifest), written onto every slide that doesn't opt out, identical
+    everywhere; new slides get it; edits made outside the app are reported."""
+    from otpl.analyze import analyze
+
+    m = sample_manifest()
+    sc = scan(Presentation(io.BytesIO(build_template())))
+    foot = next(it for it in sc["items"] if "Quarterly investment report" in it["text"])
+    pages = next(it for it in sc["items"] if it["kind"] == "page_number")
+    cover, s7 = m.slides[0].slide_id, m.slides[6].slide_id
+    spec = {"footer": "{{portfolio.name}} · Quarterly investment report", "page_numbers": "page_n_of_m", "header": "Confidential"}
+    out = edit_and_analyze(build_template(), m, [{"op": "header_footer", "spec": spec, "include": {str(cover): False, str(s7): False},
+                                                  "adopt": {"footer": foot["places"], "page_number": pages["places"]}}])
+    man = out["manifest"]
+    assert man["header_footer"]["header"] == "Confidential" and out["header_footer"]["check"] == []
+    assert [s["header_footer"] for s in man["slides"]] == [False, True, True, True, True, True, False, True, True, True]
+    prs = Presentation(io.BytesIO(out["template"]))
+    boxes = [{sh.name: (sh.left, sh.top) for sh in s.shapes if sh.name in ("Footer", "Header", "Page number")} for s in prs.slides]
+    assert boxes[0] == {} and boxes[6] == {}
+    assert all(b == boxes[1] and len(b) == 3 for i, b in enumerate(boxes) if i not in (0, 6))  # same place on every slide
+    assert boxes[1]["Footer"] == (457200, 6400800)  # adopted from the deck's own footer box
+
+    # rendered: footer filled, page numbers counted after pagination, opted-out slides clean
+    deck, rep = render(out["template"], Manifest.model_validate(man), sample_payload())
+    assert rep.ok, [f.message for f in rep.findings if f.level == "error"]
+    rendered = Presentation(io.BytesIO(deck))
+    n = len(rendered.slides)
+    texts = [[sh.text_frame.text for sh in s.shapes if sh.has_text_frame] for s in rendered.slides]
+    assert not any(t.startswith("Page ") for t in texts[0])
+    assert f"Page 2 of {n}" in texts[1] and "Confidential" in texts[1]
+
+    # someone deletes a slide's footer in PowerPoint: the re-upload reports it
+    p2 = Presentation(io.BytesIO(out["template"]))
+    victim = next(sh for sh in p2.slides[3].shapes if sh.name == "Footer")
+    victim._element.getparent().remove(victim._element)
+    buf = io.BytesIO()
+    p2.save(buf)
+    again = analyze(buf.getvalue(), "x", Manifest.model_validate(man))
+    assert again["header_footer"]["check"] == [{"slide": 4, "slide_id": man["slides"][3]["slide_id"], "issues": ["no footer"]}]
+
+    # a new slide gets the header & footer automatically
+    out2 = edit_and_analyze(out["template"], Manifest.model_validate(man),
+                            [{"op": "add_component", "slide_id": man["slides"][2]["slide_id"], "component": "kpi_row", "slot_id": "kpis", "new_slide": True}])
+    assert out2["header_footer"]["check"] == [] and len(out2["manifest"]["slides"]) == 11
