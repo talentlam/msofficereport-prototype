@@ -382,3 +382,16 @@ label.flash input { animation: flash 2.4s ease-out 2; }
 .hf-slide input { display: none; }
 .hf-slide.on { background: #e6eefc; border-color: #b9cdf5; color: #1d4fb8; }
 .banner.warn { background: #fff7e0; border: 1px solid #f1d58a; color: #6b4e00; padding: 8px 10px; border-radius: var(--radius); }
+.source-pick { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 2px; }
+.source-opt { display: flex; gap: 8px; align-items: flex-start; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 12.5px; }
+.source-opt.on { border-color: var(--accent, #2563eb); background: color-mix(in srgb, var(--accent, #2563eb) 7%, #fff); }
+.popover .source-opt input, .source-opt input { width: auto; flex: none; margin: 2px 0 0; }
+.source-opt > span { flex: 1; min-width: 0; }
+.side-tabs { margin: 8px 0 2px; flex-wrap: wrap; }
+.side-tabs .tab { padding: 4px 8px; font-size: 12.5px; }
+.tab-hint { margin: 4px 0 6px; }
+.table-columns input.col-head { width: 100%; min-width: 80px; }
+.table-columns td { vertical-align: middle; }
+h4.slot-part { margin: 18px 0 4px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 14px; }
+.fixed-field input { background: color-mix(in srgb, var(--info) 6%, #fff); }
+.editor-side .side-section { overflow-x: auto; }

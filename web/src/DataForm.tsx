@@ -46,8 +46,10 @@ const FORMAT_HINT: Record<string, string> = {
 };
 
 // ------------------------------------------------------------------ the form
-export function DataForm({ manifest, setManifest, summary, payload, setPayload, highlight }: {
+export function DataForm({ manifest, setManifest, summary, payload, setPayload, highlight, rules, setFixed }: {
   manifest: Json; setManifest: (m: Json) => void; summary: Summary | null; payload: Json; setPayload: (p: Json) => void;
+  /** Each field's rule (from /api/datamap): fixed values and SQL fields are marked, so nobody types them by mistake. */
+  rules?: Record<string, Json>; setFixed?: (path: string, value: Json) => void;
   /** A field to scroll to and flash, e.g. a placeholder just added on the Template step. */
   highlight?: string | null;
 }) {
@@ -79,17 +81,22 @@ export function DataForm({ manifest, setManifest, summary, payload, setPayload, 
         <button className={tab === "values" ? "tab on" : "tab"} onClick={() => setTab("values")}>Values</button>
         <button className={tab === "shape" ? "tab on" : "tab"} onClick={() => setTab("shape")}>Data shape</button>
       </div>
+      {tab === "values" && rules && Object.keys(rules).length > 0 && (
+        <p className="small muted">Tags show where each value comes from in production: <RuleTag rule={{ kind: "value" }} /> is set once for every report (editing it here changes the rule);
+          {" "}<RuleTag rule={{ kind: "sql", field: "…" }} /> is filled by a query, so what you type is only for the preview; untagged fields are typed or uploaded per report.</p>
+      )}
       {tab === "shape" ? <DataShape manifest={manifest} setManifest={setManifest} summary={summary} payload={p} setPayload={setPayload} /> : (<>
         {Object.entries(scalars).map(([group, paths]) => (
           <fieldset key={group} className="group"><legend>{group}</legend>
             <div className="form-grid">{paths.map((path) => (
               <ScalarField key={path} hl={path === highlight} label={path.split(".").slice(1).join(".") || path} path={path} info={summary[path]}
-                fmt={manifest.token_formats?.[path]} value={getPath(p, path)} onChange={(v) => setPayload(setPath(p, path, v))} />
+                fmt={manifest.token_formats?.[path]} value={getPath(p, path)} onChange={(v) => setPayload(setPath(p, path, v))}
+                rule={rules?.[path]} setFixed={setFixed ? (v) => setFixed(path, v) : undefined} />
             ))}</div>
           </fieldset>
         ))}
         {slots.map(([path, info]) => (
-          <SlotField key={path} path={path} info={info} value={getPath(p, path)} onChange={(v) => setPayload(setPath(p, path, v))} />
+          <SlotField key={path} path={path} info={info} value={getPath(p, path)} onChange={(v) => setPayload(setPath(p, path, v))} rule={rules?.[path]} />
         ))}
         {Object.entries(lists).map(([list, def]) => (
           <ListField key={list} path={list} def={def} manifest={manifest} value={getPath(p, list)} onChange={(v) => setPayload(setPath(p, list, v))} />
@@ -99,20 +106,43 @@ export function DataForm({ manifest, setManifest, summary, payload, setPayload, 
   );
 }
 
-function ScalarField({ label, path, info, fmt, value, onChange, hl }: { label: string; path: string; info?: Json; fmt?: string; value: Json; onChange: (v: Json) => void; hl?: boolean }) {
+/** Where a field's value comes from, as a short tag next to its label. */
+export function RuleTag({ rule }: { rule?: Json }) {
+  if (!rule) return null;
+  if (rule.kind === "value") return <span title="Fixed in the template's rules: the same in every report. Nobody types it."><Badge tone="info">fixed</Badge></span>;
+  if (rule.kind === "sql") return <span title={`Looked up by SQL (${rule.field}) in production; what you type here is only for the preview.`}><Badge tone="neutral">from SQL</Badge></span>;
+  if (rule.kind === "template") return <span title="Built from other fields by a rule"><Badge tone="neutral">built</Badge></span>;
+  return null;
+}
+
+function ScalarField({ label, path, info, fmt, value, onChange, hl, rule, setFixed }: {
+  label: string; path: string; info?: Json; fmt?: string; value: Json; onChange: (v: Json) => void; hl?: boolean; rule?: Json; setFixed?: (v: Json) => void;
+}) {
   const kind = (fmt ?? "").split(":")[0];
   const ref = useRef<HTMLLabelElement>(null);
   useEffect(() => { if (hl) ref.current?.scrollIntoView({ behavior: "smooth", block: "center" }); }, [hl]);
+  const fixed = rule?.kind === "value" && rule.exact;
+  const [draft, setDraft] = useState<string | null>(null);
+  if (fixed) {
+    return (
+      <label title={path} ref={ref} className={`fixed-field ${hl ? "flash" : ""}`}>{label} <RuleTag rule={rule} />
+        <input value={draft ?? show(rule.value)} onChange={(e) => setDraft(e.target.value)} aria-label={`${label} (fixed value)`}
+          onBlur={() => { if (draft !== null && draft !== show(rule.value)) setFixed?.(parseValue(draft)); setDraft(null); }}
+          onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} readOnly={!setFixed} />
+        <span className="muted small">Same in every report. Changing it here changes the template's rule.</span>
+      </label>
+    );
+  }
   return (
-    <label title={path} ref={ref} className={hl ? "flash" : undefined}>{label}{info && !info.required && <> (<OptionalTag className="muted" />)</>}
+    <label title={path} ref={ref} className={hl ? "flash" : undefined}>{label}{info && !info.required && <> (<OptionalTag className="muted" />)</>} <RuleTag rule={rule} />
       <input value={show(value)} placeholder={FORMAT_HINT[kind] ?? ""} onChange={(e) => onChange(parseValue(e.target.value))} />
     </label>
   );
 }
 
-function SlotField({ path, info, value, onChange }: { path: string; info: Json; value: Json; onChange: (v: Json) => void }) {
+function SlotField({ path, info, value, onChange, rule }: { path: string; info: Json; value: Json; onChange: (v: Json) => void; rule?: Json }) {
   const head = (
-    <legend>{path} <Badge tone="neutral">{info.kind === "rich_text" ? "text" : info.kind}</Badge>{!info.required && <> <OptionalTag /></>}</legend>
+    <legend>{path} <Badge tone="neutral">{info.kind === "rich_text" ? "text" : info.kind}</Badge>{!info.required && <> <OptionalTag /></>} <RuleTag rule={rule} /></legend>
   );
   if (info.kind === "rich_text" || info.kind === "text") {
     return (

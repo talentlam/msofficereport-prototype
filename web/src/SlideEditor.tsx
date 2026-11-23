@@ -98,12 +98,20 @@ function ParaEdit({ p, labels, reset, onDirty, onKeyDown, onChip, style }: {
 type Sel = { key: string; start: number; end: number; rect: DOMRect };
 type Pop = { mode: "new" | "edit"; shape: Json; para: Json; start: number; end: number; rect: DOMRect; raw?: string; path?: string; filters?: string };
 
+const TABLE_TAB_HINT = {
+  columns: "What each column shows and how its numbers look. Click a header to rename it.",
+  rows: "Which example row each kind of data row copies, what happens with no data or too many rows, and merging.",
+  look: "Colour or bold cells when the data meets a condition, e.g. negative returns in red.",
+  data: "Where the rows come from (a query, a fixed value, or typed), and what it returns now.",
+  more: "The table's name in the data, transposed tables, and every cell's text.",
+} as const;
+
 export function SlideEditor({ slides, size, file, manifest, payload, bindings, dataWb, picked, setPicked, apply, history, close, slotPanel, values, setValues }: {
   slides: Json[]; size: [number, number]; file: Blob | null; manifest: Json; payload: Json; bindings: string; dataWb: File | null;
   picked: { slide: number; shape: number | null }; setPicked: (p: { slide: number; shape: number | null } | null) => void;
   apply: Apply; history: History; close: () => void;
   /** The settings editor for a component, shown beside the slide when one is selected. */
-  slotPanel?: (slotId: string) => React.ReactNode;
+  slotPanel?: (slotId: string, part?: "columns" | "rows" | "look" | "more") => React.ReactNode;
   /** Placeholders show sample values (true) or their names; shared with the slide view on the Template step. */
   values: boolean; setValues: (v: boolean) => void;
 }) {
@@ -117,6 +125,7 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
   const [labels, setLabels] = useState<Record<string, string>>({});
   const [sel, setSel] = useState<Sel | null>(null);
   const [pop, setPop] = useState<Pop | null>(null);
+  const [tableTab, setTableTab] = useState<"columns" | "rows" | "look" | "data" | "more">("columns");
   const [find, setFind] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
   const [reset, setReset] = useState(0);
@@ -337,6 +346,23 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
       <aside className="editor-side" aria-label="Selected shape">
         {shape ? (<>
           <ComponentBar key={`${slide.slide_id}:${shape.shape_id}`} shape={shape} slot={shape.slot_id ? slotById[shape.slot_id] : null} base={base!} apply={apply} payload={payload} />
+          {shape.slot_id && slotById[shape.slot_id]?.type === "table" && slotPanel ? (<>
+            <div className="tabs side-tabs" role="tablist" aria-label="Table settings">
+              {([["columns", "Columns"], ["rows", "Rows"], ["look", "Highlighting"], ["data", "Data"], ["more", "More"]] as const).map(([k, l]) => (
+                <button key={k} role="tab" aria-selected={tableTab === k} className={tableTab === k ? "tab on" : "tab"} onClick={() => setTableTab(k)}>{l}</button>
+              ))}
+            </div>
+            <p className="muted small tab-hint">{TABLE_TAB_HINT[tableTab]}</p>
+            {tableTab === "data" ? <ShapeData shape={shape} slot={slotById[shape.slot_id]} manifest={manifest} payload={payload} bindings={bindings} dataWb={dataWb} apply={apply} />
+              : <div className="side-section">{slotPanel(shape.slot_id, tableTab)}</div>}
+            {tableTab === "more" && (shape.paragraphs ?? []).some((p: Json) => p.text.trim()) && (
+              <div className="side-section">
+                <h3>Every cell's text</h3>
+                <p className="muted small">Headers and typed labels can be edited; <span className="tok tok-col">column</span> chips are filled from each row.</p>
+                <div className="side-paras">{paraEditors(true)}</div>
+              </div>
+            )}
+          </>) : (<>
           <ShapeData shape={shape} slot={shape.slot_id ? slotById[shape.slot_id] : null} manifest={manifest} payload={payload}
             bindings={bindings} dataWb={dataWb} apply={apply} />
           {shape.kind === "table" && (shape.paragraphs ?? []).some((p: Json) => p.text.trim()) && (
@@ -348,6 +374,7 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
           )}
           {shape.kind === "text" && <p className="muted small side-section">Editing the text on the slide. Select words to make a placeholder; click a chip to change one.</p>}
           {shape.slot_id && slotPanel && <div className="side-section"><h3>Component settings</h3>{slotPanel(shape.slot_id)}</div>}
+          </>)}
         </>) : (
           <div className="muted small">
             <p><b>Click text</b> on the slide to edit it where it is, or a <b>component</b> (coloured outline on hover) to see its settings here.</p>
@@ -391,7 +418,7 @@ function PlaceholderPopover({ pop, slide, slides, manifest, payload, bindings, d
   const [allFormats, setAllFormats] = useState(false);
   const [examples, setExamples] = useState<Record<string, string | null>>({});
   const [binding, setBinding] = useState<Json>(null);
-  const [source, setSource] = useState<"typed" | "sql">("typed");
+  const [source, setSource] = useState<"typed" | "value" | "sql">("typed");
   const [sql, setSql] = useState("");
   const [test, setTest] = useState<{ value?: unknown; error?: string } | null>(null);
   const [everywhere, setEverywhere] = useState(true);
@@ -427,6 +454,8 @@ function PlaceholderPopover({ pop, slide, slides, manifest, payload, bindings, d
       postJson("/api/bindings/field", { bindings, path: name }).then((r) => {
         setBinding(r.binding);
         if (r.binding?.exact && r.binding.query) { setSource("sql"); setSql(r.binding.query); }
+        else if (r.binding?.exact && "value" in r.binding) { setSource("value"); if (r.binding.value != null && typeof r.binding.value !== "object") setSeedText((t) => t ?? String(r.binding.value)); }
+        else setSource("typed");
       }).catch(() => setBinding(null));
     }, 250);
     return () => clearTimeout(t);
@@ -451,6 +480,10 @@ function PlaceholderPopover({ pop, slide, slides, manifest, payload, bindings, d
     if (source === "sql") {
       if (!sql.trim()) throw new Error("Write the SQL query, or choose “Typed in the data form”.");
       return (await postJson("/api/bindings/field", { bindings, path: target, set: { query: sql, shape: "value" } })).bindings;
+    }
+    if (source === "value") {
+      if (seed === undefined || seed === null || seed === "") throw new Error("Type the fixed value in “In every report”.");
+      return (await postJson("/api/bindings/field", { bindings, path: target, set: { value: seed } })).bindings;
     }
     if (binding?.exact) return (await postJson("/api/bindings/field", { bindings, path: target, remove: true })).bindings;
     return undefined;
@@ -553,11 +586,33 @@ function PlaceholderPopover({ pop, slide, slides, manifest, payload, bindings, d
         <label className="inline small"><input type="checkbox" checked={everywhere} onChange={(e) => setEverywhere(e.target.checked)} /> rename it in all {tokenUses} places</label>
       )}
 
+      <div className="small fmt-head">Where the value comes from</div>
+      <div className="source-pick" role="radiogroup" aria-label="Where the value comes from">
+        <label className={`source-opt ${source === "value" ? "on" : ""}`}><input type="radio" checked={source === "value"} onChange={() => setSource("value")} />
+          <span><b>Fixed value</b><span className="muted"> the same in every report (a firm name, a disclaimer date); change it once here</span></span></label>
+        <label className={`source-opt ${source === "typed" ? "on" : ""}`}><input type="radio" checked={source === "typed"} onChange={() => setSource("typed")} />
+          <span><b>Typed per report</b><span className="muted"> someone fills it in the data form or the upload{binding && !binding.exact ? " (or the existing SQL binding)" : ""}</span></span></label>
+        <label className={`source-opt ${source === "sql" ? "on" : ""}`}><input type="radio" checked={source === "sql"} onChange={() => setSource("sql")} />
+          <span><b>From a SQL query</b><span className="muted"> looked up from the data each run</span></span></label>
+      </div>
+      {binding && !binding.exact && source === "typed" && (
+        <div className="muted small">In production it already comes from the SQL binding <code>{binding.field}</code>: <code className="sql">{String(binding.query ?? "").split("\n")[0].slice(0, 90)}</code></div>
+      )}
+      {source === "sql" && (<>
+        <textarea rows={3} className="mono small" value={sql} onChange={(e) => setSql(e.target.value)} aria-label="SQL query"
+          placeholder={"SELECT client AS name FROM portfolios\nWHERE portfolio_id = :portfolio_id"} />
+        <div className="row small">
+          <button className="secondary" disabled={!sql.trim() || busy} onClick={runTest}>Test query</button>
+          {test?.value !== undefined && <span>returns <b>{String(test.value)}</b> <button className="link" onClick={() => setSeedText(String(test.value))}>use as value</button></span>}
+          <span className="muted">The first column of the first row is used. Each sheet of the data file is a table; <code>:params</code> come from the SQL bindings.</span>
+        </div>
+      </>)}
+      {test?.error && <div className="error-text small">{test.error}</div>}
       <div className="value-look">
         <div className="vl-box">
-          <span className="vl-cap">In the data <span className="muted">(one plain {kind === "date" ? "date" : kind === "number" ? "number" : "value"})</span></span>
+          <span className="vl-cap">{source === "value" ? "In every report" : "In the data"} <span className="muted">(one plain {kind === "date" ? "date" : kind === "number" ? "number" : "value"})</span></span>
           <input value={seedText ?? (seed === undefined || seed === null ? "" : String(seed))} onChange={(e) => setSeedText(e.target.value)} aria-label="Starting value" className="mono" />
-          <span className="muted vl-note">{isNew ? "starting value; the data replaces it every run" : "this run's value"}</span>
+          <span className="muted vl-note">{source === "value" ? "fixed: the same in every report, nobody types it" : source === "sql" ? "the query's answer replaces it every run" : isNew ? "starting value; the data form replaces it every run" : "this run's value"}</span>
         </div>
         <span className="vl-arrow" aria-hidden>→</span>
         <div className="vl-box vl-out">
@@ -579,22 +634,6 @@ function PlaceholderPopover({ pop, slide, slides, manifest, payload, bindings, d
         ))}
       </div>
 
-      <div className="small fmt-head">Where the value comes from</div>
-      <label className="inline small"><input type="radio" checked={source === "typed"} onChange={() => setSource("typed")} /> typed in the data form{binding && !binding.exact ? " (or the existing SQL binding)" : ""}</label>
-      <label className="inline small"><input type="radio" checked={source === "sql"} onChange={() => setSource("sql")} /> a SQL query</label>
-      {binding && !binding.exact && source === "typed" && (
-        <div className="muted small">In production it already comes from the SQL binding <code>{binding.field}</code>: <code className="sql">{String(binding.query ?? "").split("\n")[0].slice(0, 90)}</code></div>
-      )}
-      {source === "sql" && (<>
-        <textarea rows={3} className="mono small" value={sql} onChange={(e) => setSql(e.target.value)} aria-label="SQL query"
-          placeholder={"SELECT client AS name FROM portfolios\nWHERE portfolio_id = :portfolio_id"} />
-        <div className="row small">
-          <button className="secondary" disabled={!sql.trim() || busy} onClick={runTest}>Test query</button>
-          {test?.value !== undefined && <span>returns <b>{String(test.value)}</b> <button className="link" onClick={() => setSeedText(String(test.value))}>use as value</button></span>}
-          <span className="muted">The first column of the first row is used. Each sheet of the data file is a table; <code>:params</code> come from the SQL bindings.</span>
-        </div>
-      </>)}
-      {test?.error && <div className="error-text small">{test.error}</div>}
 
       {isNew && others.length > 0 && (
         <details className="small" open>
