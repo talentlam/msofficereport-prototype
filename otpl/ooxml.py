@@ -47,6 +47,23 @@ def slide_index(prs, slide) -> int:
     raise ValueError("slide not in presentation")
 
 
+def unlink_external_chart_data(chart_part) -> str | None:
+    """A chart linked to an outside workbook (Paste Special → Link, or "Edit Data" pointing at a file on someone's
+    drive) can't be refilled: its data relationship is external. Drop the link, so new data goes into a workbook
+    embedded in the deck. Returns the old link target, or None when the chart wasn't linked."""
+    el = chart_part._element.find(f"{C_NS}externalData")
+    if el is None:
+        return None
+    rid = el.get(qn("r:id"))
+    rel = chart_part.rels.get(rid) if rid else None
+    if rel is None or not rel.is_external:
+        return None
+    target = rel.target_ref
+    chart_part._element.remove(el)
+    chart_part.drop_rel(rid)
+    return target
+
+
 def _copy_chart_part(prs, src_part):
     package = prs.part.package
     pn = package.next_partname(ChartPart.partname_template)
@@ -54,7 +71,9 @@ def _copy_chart_part(prs, src_part):
     xd = new._element.find(f"{C_NS}externalData")
     if xd is not None:
         new._element.remove(xd)
-    wb = src_part.chart_workbook.xlsx_part
+    linked = src_part._element.find(f"{C_NS}externalData")
+    rel = src_part.rels.get(linked.get(qn("r:id"))) if linked is not None and linked.get(qn("r:id")) else None
+    wb = None if rel is not None and rel.is_external else src_part.chart_workbook.xlsx_part  # linked: nothing to copy
     if wb is not None:
         new.chart_workbook.update_from_xlsx_blob(wb.blob)
     return new
@@ -141,3 +160,23 @@ def add_slide_after(prs, after, layout=None):
             ph._element.getparent().remove(ph._element)
     move_slide(prs, dst, slide_index(prs, after) + 1)
     return dst
+
+
+def fix_duplicate_shape_ids(prs) -> int:
+    """Give every shape on a slide its own id. Decks edited heavily in PowerPoint (or pasted between decks) can carry
+    two shapes with the same id, which PowerPoint "repairs". The first keeps its id; later ones get unused ids.
+    Returns how many ids changed."""
+    changed = 0
+    for slide in prs.slides:
+        nv = list(slide.shapes._spTree.iter(qn("p:cNvPr")))
+        seen, used = set(), {int(e.get("id", "0")) for e in nv if (e.get("id") or "").isdigit()}
+        nxt = max(used or {1}) + 1
+        for e in nv:
+            i = e.get("id")
+            if i in seen:
+                e.set("id", str(nxt))
+                used.add(nxt)
+                nxt += 1
+                changed += 1
+            seen.add(e.get("id"))
+    return changed

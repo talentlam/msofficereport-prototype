@@ -459,6 +459,11 @@ def fill_chart(gframe, slot: ChartSlot, value: dict, styles: dict[str, StyleSpec
                 report.add("error", "series_length", f"series '{s.get('name')}' has {len(vals)} values for {len(cats)} categories", slot.id)
             cd.add_series(s.get("name", ""), vals)
     template_count = len(snapshot)
+    from .ooxml import unlink_external_chart_data
+
+    linked = unlink_external_chart_data(gframe.chart_part)
+    if linked:
+        report.add("info", "chart_unlinked", f"the chart was linked to an outside workbook ({linked}); its data is now embedded in the deck", slot.id)
     chart.replace_data(cd)
     sers = _sers(chart)
     if len(series) > template_count:

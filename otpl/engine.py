@@ -162,6 +162,10 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
     for problem in fill_master_tokens(prs, payload, manifest.locale, len(prs.slides)):
         report.add("warning", "master_text", problem)
 
+    from .ooxml import fix_duplicate_shape_ids
+
+    if fix_duplicate_shape_ids(prs):
+        report.add("info", "shape_ids", "some slides had two shapes with the same id (PowerPoint would 'repair' them): renumbered")
     renumber_slide_parts(prs)
     out = io.BytesIO()
     prs.save(out)

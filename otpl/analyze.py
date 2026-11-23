@@ -130,11 +130,29 @@ def analyze_table(gframe, slot_id: str, locator: Locator) -> tuple[TableSlot, li
     trs = list(tbl.tr_lst)
     notes: list[str] = []
     header_rows = 1 if len(trs) >= 2 else 0
-    hdr = trs[0].findall(qn("a:tc")) if header_rows else []
-    columns = []
-    for k, tc in enumerate(trs[0].findall(qn("a:tc"))):
-        name = slugify(_cell_text(tc)) if header_rows and _cell_text(tc).strip() else f"col{k + 1}"
-        columns.append(name)
+    # a header can span several rows (cells merged down with rowSpan, e.g. "Return" over "1 yr | 3 yr"): every row a
+    # header cell reaches down to is header too, so the data rows below keep their merges intact
+    r = 0
+    while r < header_rows < len(trs):
+        for tc in trs[r].findall(qn("a:tc")):
+            header_rows = max(header_rows, r + int(tc.get("rowSpan", "1")))
+        r += 1
+    header_rows = min(header_rows, max(len(trs) - 1, 0))
+    if header_rows > 1:
+        notes.append(f"the header is {header_rows} rows deep (merged cells)")
+    n_cols = len(trs[0].findall(qn("a:tc")))
+    labels: list[list[str]] = [[] for _ in range(n_cols)]
+    for tr in trs[:header_rows]:
+        k = 0
+        for tc in tr.findall(qn("a:tc")):
+            span = int(tc.get("gridSpan", "1"))
+            t = _cell_text(tc).strip()
+            if t and tc.get("hMerge") not in ("1", "true") and tc.get("vMerge") not in ("1", "true"):
+                for j in range(k, min(k + span, n_cols)):
+                    if t not in labels[j]:
+                        labels[j].append(t)
+            k += 1
+    columns = [slugify(" ".join(lb)) if lb else f"col{k + 1}" for k, lb in enumerate(labels)]
     # dot tokens override column names and hint at types
     column_formats: dict[str, str] = {}
     all_fields: list[str] = []
@@ -195,7 +213,6 @@ def analyze_table(gframe, slot_id: str, locator: Locator) -> tuple[TableSlot, li
             if rPr is None or rPr.get("sz") is None:
                 notes.append(f"prototype row '{rt}' has text without an explicit font size; overflow estimates may be off")
                 break
-    _ = hdr
     order = ["group0", "group1", "group2", "detail", "total"]
     ordered = OrderedDict(sorted(row_types.items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else 99))
     slot = TableSlot(id=slot_id, locator=locator, columns=columns, header_rows=header_rows, row_types=dict(ordered),
@@ -438,8 +455,9 @@ def carry_over(base: Manifest, cand: Manifest, cand_slides: list[dict], table_ro
             if isinstance(merged, TableSlot) and isinstance(cs, TableSlot):
                 n_rows = (table_rows or {}).get((cs.locator.slide_id, cs.locator.shape_id),
                                                 max(spec.proto_row for spec in cs.row_types.values()) + 1)
-                if any(spec.proto_row >= n_rows for spec in merged.row_types.values()):
-                    merged.row_types = cs.row_types  # prototype rows were removed: fall back to detection
+                merged.header_rows = cs.header_rows  # the header's depth is the file's structure (merged header rows)
+                if any(spec.proto_row >= n_rows or spec.proto_row < cs.header_rows for spec in merged.row_types.values()):
+                    merged.row_types = cs.row_types  # prototype rows were removed or are now header: fall back to detection
                 if len(cs.columns) != len(merged.columns):
                     merged.columns = cs.columns
                 merged.column_formats = {**merged.column_formats, **cs.column_formats}  # formats typed in the file win
