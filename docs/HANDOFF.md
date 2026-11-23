@@ -82,6 +82,14 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
 - Emptied paragraphs keep their size via text.keep_empty_paragraph_size (else LibreOffice/PowerPoint use 18pt and
   rows with blank cells grow taller than estimated).
 
+## Where a value comes from (UI)
+- Three sources everywhere: **fixed value** (bindings `value:`; same in every report), **typed per report** (no rule),
+  **SQL** (bindings `query:`). The placeholder popover offers all three; the Data form tags fields `fixed` / `from SQL`
+  (from `/api/datamap` rules) and editing a fixed field rewrites the binding, not just the payload.
+- Tables in the slide editor have tabs: Columns (header text, field, format), Rows (row kinds, empty/overflow/merge,
+  row looks), Highlighting (styles then rules), Data (the rule), More (name in the data, transposed, every cell's text).
+  `SlotEditor` takes `part` to render one tab; without it (the Component settings card) it shows all, grouped.
+
 ## Open items / next steps
 1. 30 MB uploads: a private Blob store is connected (OIDC; /api/health shows blob_mode "oidc") and the
    server side is verified live (/api/blob/cleanup lists the store). Still to test: a >4 MB browser upload

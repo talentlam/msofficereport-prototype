@@ -8,7 +8,7 @@ import { LivePreview } from "./LivePreview";
 import { ProductionRun } from "./ProductionRun";
 import { deletePath, getPath, setPath } from "./placeholders";
 import { type EditExtra, type EditOp, SlideEditor } from "./SlideEditor";
-import { DataMap } from "./DataMap";
+import { DataMap, useDataMap } from "./DataMap";
 import { SetupStep } from "./Setup";
 import { ICONS } from "./NavIcons";
 import { CatalogStep } from "./Catalog";
@@ -451,7 +451,7 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
               <SlideEditor slides={slides} size={analysis.slide_size} file={values ? (valuesCopy?.key === valuesKey ? valuesCopy!.file : valuesCopy?.file ?? previewFile) : previewFile} manifest={manifest} payload={payload} bindings={bindings} dataWb={dataWb}
                 picked={picked} setPicked={(p) => { pick(p); const sh = p && slides.find((x: Json) => x.slide_id === p.slide)?.shapes.find((x: Json) => x.shape_id === p.shape); if (sh?.slot_id) setSelected(sh.slot_id); }}
                 apply={editTemplate} history={history} close={() => setPicked(null)} values={values} setValues={setValues}
-                slotPanel={(id) => { const s = manifest.slots.find((x: Json) => x.id === id); return s ? <SlotEditor key={s.id} slot={s} update={(p) => updateSlot(s.id, p)} ctx={ctx} /> : null; }} />
+                slotPanel={(id, part) => { const s = manifest.slots.find((x: Json) => x.id === id); return s ? <SlotEditor key={`${s.id}:${part ?? ""}`} slot={s} update={(p) => updateSlot(s.id, p)} ctx={ctx} part={part} /> : null; }} />
             </div>) } : null} />}
         {analysis && !picked && <div className="row"><button className="secondary" onClick={() => pick({ slide: slides[0]?.slide_id, shape: null })}>✎ Edit text on the slides</button>
           <span className="muted small">Change wording, add placeholders, find values to templatize.</span></div>}
@@ -460,7 +460,8 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
 
       <div className="two-col">
         <section className="card">
-          <h2>Slot settings</h2>
+          <h2>Component settings</h2>
+          <p className="muted small">Tip: click a component on a slide (✎ Edit text on the slides) to change it right next to it.</p>
           <div className="chips">
             {manifest.slots.map((s: Json) => (
               <button key={s.id} className={`chip ${s.id === selected ? "on" : ""}`} style={{ borderColor: SLOT_COLORS[s.type] }} onClick={() => setSelected(s.id)}>{s.id}</button>
@@ -681,103 +682,161 @@ function RepeatColumnsEditor({ slot, update }: { slot: Json; update: (p: Json) =
   );
 }
 
-function SlotEditor({ slot, update, ctx }: { slot: Json; update: (p: Json) => void; ctx?: SlotCtx }) {
+export type SlotPart = "columns" | "rows" | "look" | "more";
+
+/** One row per table column: the header on the slide, the data field that fills it, the example cell, its format. */
+function TableColumns({ slot, update, ctx }: { slot: Json; update: (p: Json) => void; ctx: SlotCtx }) {
+  const where: [number, number][] = [[slot.locator.slide_id, slot.locator.shape_id]];
+  const shape = ctx.analysis?.slides?.find((s: Json) => s.slide_id === slot.locator.slide_id)?.shapes.find((x: Json) => x.shape_id === slot.locator.shape_id);
+  const paras: Json[] = shape?.paragraphs ?? [];
+  const headerRow = Math.min(...Object.values(slot.row_types ?? {}).map((r: Json) => r.proto_row), 99) > 0 ? 0 : -1;
+  const [drafts, setDrafts] = useState<Record<number, string>>({});
+  return (
+    <table className="grid compact table-columns">
+      <thead><tr><th>#</th><th>Header on the slide</th><th>Filled from</th><th>Shown as</th></tr></thead>
+      <tbody>{slot.columns.map((c: string, i: number) => {
+        const head = headerRow === 0 ? paras.find((p) => p.cell && p.cell[0] === 0 && p.cell[1] === i) : null;
+        const fs = formatsOf(ctx.analysis, `.${c}`, where);
+        const tokenised = fs.length > 0;
+        const cur = tokenised ? fs[0] : slot.column_formats?.[c] ?? "";
+        const cell = paras.find((p) => p.cell && p.cell[0] > 0 && p.cell[1] === i && p.text.trim())?.text ?? "";
+        return (
+          <tr key={c}>
+            <td className="muted small">{i + 1}</td>
+            <td>{head ? <input className="col-head" value={drafts[i] ?? head.text} aria-label={`Header of column ${i + 1}`}
+              onChange={(e) => setDrafts({ ...drafts, [i]: e.target.value })}
+              onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+              onBlur={() => {
+                const v = drafts[i];
+                if (v !== undefined && v !== head.text) ctx.editTemplate(`Renamed the ${c} column header`, [{ op: "replace_range", slide_id: slot.locator.slide_id, shape_id: slot.locator.shape_id, frame: head.frame, para: head.para, start: 0, end: head.text.length, text: v }]);
+                setDrafts(({ [i]: _, ...rest }) => rest);
+              }} /> : <span className="muted small">no header row</span>}</td>
+            <td><span className="tok tok-col" title={cell ? `Example cell: ${cell}` : undefined}>{c}</span></td>
+            <td><FormatSelect value={cur} locale={ctx.manifest.locale} label={`Format of ${c}`}
+              kindHint={fmtKind(cur) === "text" && /amount|value|price|weight|return|pct|total|count|qty|quantity|income|difference|excess/i.test(c) ? "number" : undefined}
+              onChange={(f) => tokenised
+                ? ctx.editTemplate(`Showed ${c} as ${f || "typed"}`, [{ op: "set_format", path: `.${c}`, format: f, shapes: where }])
+                : update({ column_formats: { ...(slot.column_formats ?? {}), [c]: f } })} /></td>
+          </tr>
+        );
+      })}</tbody>
+    </table>
+  );
+}
+
+function SlotEditor({ slot, update, ctx, part }: { slot: Json; update: (p: Json) => void; ctx?: SlotCtx; part?: SlotPart }) {
   const dev = ctx?.dev ?? true;
   const [id, setId] = useState(slot.id);
   const o = slot.options ?? {};
   const setOpt = (p: Json) => update({ options: { ...o, ...p } });
   const sentences = !dev && (slot.type === "table" || slot.type === "rich_text" || slot.type === "text");
+  const table = slot.type === "table";
+  const show = (k: SlotPart) => !part || part === k;
+  const heading = (t: string, hint?: string) => !part && table ? <h4 className="slot-part">{t}{hint && <span className="muted small"> {hint}</span>}</h4> : null;
+  const looks = ctx?.analysis?.slides?.find((s: Json) => s.slide_id === slot.locator.slide_id)?.shapes.find((x: Json) => x.shape_id === slot.locator.shape_id)?.row_looks ?? null;
   return (
     <div className="form">
-      {ctx?.setManifest && assistantAvailable() && <AssistBox manifest={ctx.manifest} slotId={slot.id} payload={ctx.payload ?? {}} assistant={assistantAvailable()}
+      {!part && ctx?.setManifest && assistantAvailable() && <AssistBox manifest={ctx.manifest} slotId={slot.id} payload={ctx.payload ?? {}} assistant={assistantAvailable()}
         applyManifest={(m) => ctx.setManifest!(m)} applyTemplate={(label, ops, m) => ctx.editTemplate(label, ops as EditOp[], m ? { manifest: m } : {})} />}
-      {sentences && (slot.type === "table" ? <TableSentences slot={slot} update={update} /> : <TextSentences slot={slot} update={update} />)}
-      <label>Slot id (the payload key)
-        <input value={id} onChange={(e) => setId(e.target.value)} onBlur={() => id && id !== slot.id && update({ id: id.trim() })} />
-      </label>
-      <div className="row">
-        <Badge tone="info">{slot.type}</Badge>
-        <span className="muted small">shape “{slot.locator.shape_name}”</span>
-        {!sentences && <label className="inline" title={OPTIONAL_HELP}><input type="checkbox" checked={!!slot.optional} onChange={(e) => update({ optional: e.target.checked })} /> <span className="help">optional</span></label>}
-      </div>
+      {!table && sentences && <TextSentences slot={slot} update={update} />}
+      {(!table || show("more")) && (<>
+        {heading("More", "names and rarely used options")}
+        <label>{table ? "Name in the data" : "Slot id (the payload key)"} <span className="muted small">(the key the data sends this {table ? "table" : "component"} under)</span>
+          <input value={id} onChange={(e) => setId(e.target.value)} onBlur={() => id && id !== slot.id && update({ id: id.trim() })} />
+        </label>
+        <div className="row">
+          <Badge tone="info">{slot.type}</Badge>
+          <span className="muted small">shape “{slot.locator.shape_name}”</span>
+          {!sentences && <label className="inline" title={OPTIONAL_HELP}><input type="checkbox" checked={!!slot.optional} onChange={(e) => update({ optional: e.target.checked })} /> <span className="help">optional</span></label>}
+        </div>
+      </>)}
       {(slot.type === "rich_text" || slot.type === "text") && !sentences && (<>
         <label>Kind<select value={slot.type} onChange={(e) => update({ type: e.target.value })}><option value="rich_text">rich text (Markdown-lite, links)</option><option value="text">plain text</option></select></label>
         <label>If the text doesn't fit<select value={o.overflow} onChange={(e) => setOpt({ overflow: e.target.value })}><option value="shrink">shrink the font</option><option value="truncate">truncate with …</option><option value="none">leave it</option></select></label>
         <label>Minimum font (pt)<input type="number" value={o.min_font_pt} onChange={(e) => setOpt({ min_font_pt: Number(e.target.value) })} /></label>
       </>)}
-      {slot.type === "table" && (<>
-        <label>Columns (payload field per table column, left to right)<input value={csv(slot.columns)} onChange={(e) => update({ columns: parseCsv(e.target.value) })} /></label>
-        {!sentences && (<>
-        <div>
-          <span className="label">Row types → prototype row in the template (0 = header)</span>
-          <table className="grid compact">
-            <tbody>
-              {Object.entries(slot.row_types).map(([name, spec]: [string, Json]) => (
-                <tr key={name}>
-                  <td><code>{name}</code></td>
-                  <td><input type="number" min={0} value={spec.proto_row} onChange={(e) => update({ row_types: { ...slot.row_types, [name]: { proto_row: Number(e.target.value) } } })} /></td>
-                  <td><button className="link" onClick={() => { const r = { ...slot.row_types }; delete r[name]; update({ row_types: r }); }}>remove</button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <AddRowType onAdd={(n) => update({ row_types: { ...slot.row_types, [n]: { proto_row: 1 } } })} />
-        </div>
-        <label>If rows don't fit<select value={o.overflow} onChange={(e) => setOpt({ overflow: e.target.value })}>
-          <option value="paginate">spill onto continuation slides</option><option value="shrink">shrink fonts, then spill</option>
-          <option value="truncate">truncate with “+ n more rows”</option><option value="error">fail the render</option><option value="none">ignore</option></select></label>
-        <div className="form-row">
-          <label>Keep with next row (never end a slide)<input value={csv(o.keep_with_next)} onChange={(e) => setOpt({ keep_with_next: parseCsv(e.target.value) })} /></label>
-          <label>Min rows on last slide<input type="number" value={o.min_rows_last_page} onChange={(e) => setOpt({ min_rows_last_page: Number(e.target.value) })} /></label>
-        </div>
-        <div className="form-row">
-          <label>Continuation slides: table top (in)<input type="number" step="0.1" placeholder="same as page 1" value={o.continuation_top_in ?? ""} onChange={(e) => setOpt({ continuation_top_in: e.target.value === "" ? null : Number(e.target.value) })} /></label>
-          <label>Lowest table edge (in)<input type="number" step="0.1" placeholder="slide height − 0.5" value={o.max_bottom_in ?? ""} onChange={(e) => setOpt({ max_bottom_in: e.target.value === "" ? null : Number(e.target.value) })} /></label>
-        </div>
-        <label>Title suffix on continuation slides<input value={o.continuation_title ?? ""} onChange={(e) => setOpt({ continuation_title: e.target.value || null })} /></label>
+      {table && (<>
+        {show("columns") && (<>
+          {heading("Columns", "left to right, as on the slide")}
+          {dev && <label>Columns (payload field per table column, left to right)<input value={csv(slot.columns)} onChange={(e) => update({ columns: parseCsv(e.target.value) })} /></label>}
+          {ctx && slot.repeat_columns && (<>
+            <span className="label">Row formats <span className="muted small">(each row type is a kind of statistic: pick how its numbers look)</span></span>
+            <RowFormats slot={slot} ctx={ctx} />
+          </>)}
+          {ctx && !slot.repeat_columns && (<>
+            {dev ? <ColumnFormats slot={slot} update={update} ctx={ctx} /> : <TableColumns slot={slot} update={update} ctx={ctx} />}
+            <p className="muted small">Each column is filled from the field of the same name in every data row. To add or remove a column, change the table in PowerPoint and upload it again; formats, styles and rules carry over.</p>
+            {Object.keys(slot.row_types ?? {}).length > 1 && (
+              <details className="small"><summary>A different format for some kinds of row (e.g. a subtotal)</summary><RowFormats slot={slot} ctx={ctx} /></details>
+            )}
+          </>)}
         </>)}
-        <RepeatColumnsEditor slot={slot} update={update} />
-        {ctx && slot.repeat_columns && (<>
-          <span className="label">Row formats <span className="muted small">(each row type is a kind of statistic: pick how its numbers look)</span></span>
-          <RowFormats slot={slot} ctx={ctx} />
-        </>)}
-        {ctx && !slot.repeat_columns && (<>
-          <span className="label">Number formats</span>
-          <ColumnFormats slot={slot} update={update} ctx={ctx} />
-          {Object.keys(slot.row_types ?? {}).length > 1 && (
-            <details className="small"><summary>Formats by row type (e.g. a subtotal shown differently)</summary><RowFormats slot={slot} ctx={ctx} /></details>
+        {show("rows") && (<>
+          {heading("Rows", "kinds of row, empty data, long tables, merging")}
+          {sentences && <TableSentences slot={slot} update={update} />}
+          {!sentences && (<>
+          <div>
+            <span className="label">Row types → prototype row in the template (0 = header)</span>
+            <table className="grid compact">
+              <tbody>
+                {Object.entries(slot.row_types).map(([name, spec]: [string, Json]) => (
+                  <tr key={name}>
+                    <td><code>{name}</code></td>
+                    <td><input type="number" min={0} value={spec.proto_row} onChange={(e) => update({ row_types: { ...slot.row_types, [name]: { proto_row: Number(e.target.value) } } })} /></td>
+                    <td><button className="link" onClick={() => { const r = { ...slot.row_types }; delete r[name]; update({ row_types: r }); }}>remove</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <AddRowType onAdd={(n) => update({ row_types: { ...slot.row_types, [n]: { proto_row: 1 } } })} />
+          </div>
+          <label>If rows don't fit<select value={o.overflow} onChange={(e) => setOpt({ overflow: e.target.value })}>
+            <option value="paginate">spill onto continuation slides</option><option value="shrink">shrink fonts, then spill</option>
+            <option value="truncate">truncate with “+ n more rows”</option><option value="error">fail the render</option><option value="none">ignore</option></select></label>
+          <div className="form-row">
+            <label>Keep with next row (never end a slide)<input value={csv(o.keep_with_next)} onChange={(e) => setOpt({ keep_with_next: parseCsv(e.target.value) })} /></label>
+            <label>Min rows on last slide<input type="number" value={o.min_rows_last_page} onChange={(e) => setOpt({ min_rows_last_page: Number(e.target.value) })} /></label>
+          </div>
+          <div className="form-row">
+            <label>Continuation slides: table top (in)<input type="number" step="0.1" placeholder="same as page 1" value={o.continuation_top_in ?? ""} onChange={(e) => setOpt({ continuation_top_in: e.target.value === "" ? null : Number(e.target.value) })} /></label>
+            <label>Lowest table edge (in)<input type="number" step="0.1" placeholder="slide height − 0.5" value={o.max_bottom_in ?? ""} onChange={(e) => setOpt({ max_bottom_in: e.target.value === "" ? null : Number(e.target.value) })} /></label>
+          </div>
+          <label>Title suffix on continuation slides<input value={o.continuation_title ?? ""} onChange={(e) => setOpt({ continuation_title: e.target.value || null })} /></label>
+          <div className="form-row">
+            <label>Merge repeated values in columns (in order, e.g. region, product)<input value={csv(slot.merge?.columns)} onChange={(e) => {
+              const cols = parseCsv(e.target.value);
+              update({ merge: cols.length ? { row_types: ["detail"], mode: "merge", ...(slot.merge ?? {}), columns: cols } : null });
+            }} /></label>
+            <label>Repeated values<select value={slot.merge?.mode ?? "merge"} disabled={!slot.merge} onChange={(e) => update({ merge: { ...slot.merge, mode: e.target.value } })}>
+              <option value="merge">merge cells</option><option value="blank">blank the repeats</option></select></label>
+          </div>
+          {slot.merge && (
+            <label>…but only within (a merge never crosses a change in these columns, e.g. region)<input value={csv(slot.merge?.within)}
+              placeholder="optional" onChange={(e) => update({ merge: { ...slot.merge, within: parseCsv(e.target.value) } })} /></label>
           )}
+          </>)}
+          <span className="label">How each kind of row looks</span>
+          <RowTypeStyles slot={slot} shared={ctx?.manifest?.style_map ?? {}} update={update} looks={looks} />
         </>)}
-        <span className="label">How each kind of row looks</span>
-        <RowTypeStyles slot={slot} shared={ctx?.manifest?.style_map ?? {}} update={update}
-          looks={ctx?.analysis?.slides?.find((s: Json) => s.slide_id === slot.locator.slide_id)?.shapes.find((x: Json) => x.shape_id === slot.locator.shape_id)?.row_looks ?? null} />
-        <span className="label">Styles <span className="muted small">(named looks that rows and rules use; the data says “highlight”, never a colour)</span></span>
-        {dev ? <>
-          <span className="muted small">Style map: semantic key → formatting; colours #RRGGBB or theme names like accent2</span>
-          <JsonEditor label="Style map" value={slot.style_map} onChange={(v) => update({ style_map: v })} rows={6} />
-        </> : <StyleMapEditor value={slot.style_map ?? {}} onChange={(v) => update({ style_map: v })} used={(slot.rules ?? []).map((r: Json) => r.style).filter(Boolean)} />}
-        <span className="label">Conditional formatting <span className="muted small">(re-checked against the data on every render: when a condition is true, a <b>style</b> from the list above is applied)</span></span>
-        {dev ? <>
-          <span className="muted small">Rules: <code>{`{"when": "revenue < 0", "cell": "revenue", "style": "negative"}`}</code>, aggregates (<code>revenue &gt;= @avg</code>), ranks (<code>{`"top": 1, "by": "revenue", "scope": "group", "group_by": "region"`}</code>) and colour scales (<code>{`"cell": "margin", "scale": {"stops": [[0, "#F8696B"], [0.4, "#63BE7B"]]}`}</code>)</span>
-          <JsonEditor label="Rules" value={slot.rules} onChange={(v) => update({ rules: v })} rows={5} />
-        </> : <RulesEditor rules={slot.rules ?? []} columns={slot.columns} styles={[...new Set([...Object.keys(slot.style_map ?? {}), ...Object.keys(ctx?.manifest?.style_map ?? {})])]}
-          specs={{ ...(ctx?.manifest?.style_map ?? {}), ...(slot.style_map ?? {}) }} onChange={(v) => update({ rules: v })} />}
-        {!sentences && (<>
-        <div className="form-row">
-          <label>Merge repeated values in columns (in order, e.g. region, product)<input value={csv(slot.merge?.columns)} onChange={(e) => {
-            const cols = parseCsv(e.target.value);
-            update({ merge: cols.length ? { row_types: ["detail"], mode: "merge", ...(slot.merge ?? {}), columns: cols } : null });
-          }} /></label>
-          <label>Repeated values<select value={slot.merge?.mode ?? "merge"} disabled={!slot.merge} onChange={(e) => update({ merge: { ...slot.merge, mode: e.target.value } })}>
-            <option value="merge">merge cells</option><option value="blank">blank the repeats</option></select></label>
-        </div>
-        {slot.merge && (
-          <label>…but only within (a merge never crosses a change in these columns, e.g. region)<input value={csv(slot.merge?.within)}
-            placeholder="optional" onChange={(e) => update({ merge: { ...slot.merge, within: parseCsv(e.target.value) } })} /></label>
-        )}
-        {slot.merge && <p className="small muted">Merges are worked out from the data on every render, so they follow any number of rows; a merged block that runs onto the next slide shows its label again at the top.</p>}
+        {show("look") && (<>
+          {heading("Highlighting", "styles, and rules that apply them to the data")}
+          <p className="muted small">Two steps: name a <b>style</b> (a look, e.g. “negative” = red text), then a <b>rule</b> says when to use it (e.g. when qtd_return &lt; 0). Rules are re-checked on every report.</p>
+          <span className="label">1 · Styles</span>
+          {dev ? <>
+            <span className="muted small">Style map: semantic key → formatting; colours #RRGGBB or theme names like accent2</span>
+            <JsonEditor label="Style map" value={slot.style_map} onChange={(v) => update({ style_map: v })} rows={6} />
+          </> : <StyleMapEditor value={slot.style_map ?? {}} onChange={(v) => update({ style_map: v })} used={(slot.rules ?? []).map((r: Json) => r.style).filter(Boolean)} />}
+          <span className="label">2 · When to use them</span>
+          {dev ? <>
+            <span className="muted small">Rules: <code>{`{"when": "revenue < 0", "cell": "revenue", "style": "negative"}`}</code>, aggregates (<code>revenue &gt;= @avg</code>), ranks (<code>{`"top": 1, "by": "revenue", "scope": "group", "group_by": "region"`}</code>) and colour scales.</span>
+            <JsonEditor label="Rules" value={slot.rules} onChange={(v) => update({ rules: v })} rows={5} />
+          </> : <RulesEditor rules={slot.rules ?? []} columns={slot.columns} styles={[...new Set([...Object.keys(slot.style_map ?? {}), ...Object.keys(ctx?.manifest?.style_map ?? {})])]}
+            specs={{ ...(ctx?.manifest?.style_map ?? {}), ...(slot.style_map ?? {}) }} onChange={(v) => update({ rules: v })} />}
         </>)}
-        <label className="inline"><input type="checkbox" checked={!!slot.allow_inline_style} onChange={(e) => update({ allow_inline_style: e.target.checked })} /> allow raw colours in data (escape hatch)</label>
+        {show("more") && (<>
+          <RepeatColumnsEditor slot={slot} update={update} />
+          <label className="inline"><input type="checkbox" checked={!!slot.allow_inline_style} onChange={(e) => update({ allow_inline_style: e.target.checked })} /> allow raw colours in data (escape hatch)</label>
+        </>)}
       </>)}
       {slot.type === "chart" && (<>
         <p className="small">Chart kind: <b>{slot.chart_kind}</b>. Data rewrites the native chart, so “Edit Data” still works in PowerPoint.</p>
@@ -791,8 +850,8 @@ function SlotEditor({ slot, update, ctx }: { slot: Json; update: (p: Json) => vo
       {slot.type === "image" && (
         <label>Fit<select value={slot.fit} onChange={(e) => update({ fit: e.target.value })}><option>contain</option><option>cover</option><option>stretch</option></select></label>
       )}
-      <label>Description (shown in the contract)<input value={slot.description ?? ""} onChange={(e) => update({ description: e.target.value })} /></label>
-      {ctx?.dev && <details><summary className="small">Component config (JSON)</summary><JsonEditor label="Component JSON" value={slot} onChange={(v) => update(v)} rows={14} /></details>}
+      {(!table || show("more")) && <label>Description (shown in the contract)<input value={slot.description ?? ""} onChange={(e) => update({ description: e.target.value })} /></label>}
+      {ctx?.dev && (!table || show("more")) && <details><summary className="small">Component config (JSON)</summary><JsonEditor label="Component JSON" value={slot} onChange={(v) => update(v)} rows={14} /></details>}
     </div>
   );
 }
@@ -814,6 +873,9 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
   const [errors, setErrors] = useState<Json[] | null>(null);
   const [log, setLog] = useState<Json[] | null>(null);
   const [params, setParams] = useState('{"portfolio_id": "GBP"}');
+  // each field's rule, so the form can mark fixed values and SQL fields
+  const { map: ruleMap } = useDataMap(manifest, bindings, payload, dataWb);
+  const formRules = useMemo(() => Object.fromEntries((ruleMap?.fields ?? []).filter((r: Json) => r.rule).map((r: Json) => [r.path, r.rule])), [ruleMap]);
 
   return (
     <div className={`data-layout ${mode === "map" ? "single" : ""}`}>
@@ -832,7 +894,11 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
           <button className="secondary" onClick={() => run("Generating sample", async () => { setPayload(await postJson("/api/sample-payload", { manifest })); })}>Reset to example values</button>
           {payload && <button className="secondary" onClick={() => download(new Blob([JSON.stringify(payload, null, 2)]), "payload.json")}>Download as JSON</button>}
         </div>
-        <DataForm manifest={manifest} setManifest={setManifest} summary={summary} payload={payload} setPayload={setPayload} highlight={focusField} />
+        <DataForm manifest={manifest} setManifest={setManifest} summary={summary} payload={payload} setPayload={setPayload} highlight={focusField}
+          rules={formRules} setFixed={(path, value) => run(`Changing ${path}`, async () => {
+            setBindings((await postJson("/api/bindings/field", { bindings, path, set: { value } })).bindings);
+            setPayload(setPath(payload ?? {}, path, value));
+          })} />
       </>)}
 
       {mode === "map" && (<>
