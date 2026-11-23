@@ -29,7 +29,7 @@ a { color: var(--info); }
 .links { display: flex; gap: 16px; align-items: center; }
 .layout { display: grid; grid-template-columns: 240px 1fr; gap: 20px; padding: 20px; max-width: 1500px; margin: 0 auto; }
 .steps { display: flex; flex-direction: column; gap: 6px; position: sticky; top: 72px; align-self: start; }
-.step { text-align: left; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; color: var(--ink); display: flex; flex-direction: column; gap: 2px; }
+.step { text-align: left; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 9px 10px; color: var(--ink); display: flex; flex-direction: row; align-items: center; gap: 10px; font-weight: 400; }
 .step small { color: var(--muted); font-weight: 400; }
 .step.active { border-color: var(--ink); box-shadow: inset 3px 0 0 var(--accent); }
 .step:disabled { opacity: .5; cursor: not-allowed; }
@@ -270,7 +270,6 @@ label.flash input { animation: flash 2.4s ease-out 2; }
 .cmd { position: relative; margin: 6px 0 10px; }
 .cmd pre { background: #0f1115; color: #e6e8eb; padding: 10px 12px; border-radius: var(--radius); overflow-x: auto; font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 0; }
 .cmd button { position: absolute; top: 6px; right: 8px; color: #9ecbff; }
-.step.setup { margin-top: 6px; border-style: dashed; }
 
 /* Field metadata */
 .field-sum { margin-top: 4px; max-width: 360px; }
@@ -317,4 +316,38 @@ label.flash input { animation: flash 2.4s ease-out 2; }
 .catalog-row:hover td { background: #f6f8fb; }
 .impact-tree { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 8px; }
 .impact-template .grid { margin-top: 4px; }
-.step.setup + .step.setup { margin-top: 0; }
+
+/* Left navigation: wide or narrow (icons + step numbers) */
+.layout { transition: grid-template-columns .15s ease; }
+.layout.nav-narrow { grid-template-columns: 58px minmax(0, 1fr); max-width: 1880px; }
+.step-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.step-text > span { font-weight: 600; }
+.step-icon { position: relative; flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 8px; background: #f1f3f6; color: #2b3138; }
+.step.active .step-icon { background: #e6eefc; color: var(--accent); }
+.step:disabled .step-icon { opacity: .55; }
+.step-n { position: absolute; top: -5px; left: -5px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--ink); color: #fff;
+  font-size: 10.5px; font-weight: 700; line-height: 17px; text-align: center; box-shadow: 0 0 0 2px #fff; }
+.step.active .step-n { background: var(--accent); }
+.step.tool .step-icon { background: transparent; border: 1px dashed #cfd4db; }
+.nav-sep { display: flex; align-items: center; gap: 8px; margin: 8px 2px 2px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+.nav-sep::before, .nav-sep::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.nav-sep:empty::after { display: none; }
+.nav-toggle { display: flex; align-items: center; gap: 6px; align-self: flex-start; background: transparent; color: var(--muted); border: 1px solid transparent; padding: 4px 6px; font-size: 12px; font-weight: 400; }
+.nav-toggle:hover { color: var(--ink); border-color: var(--line); background: #fff; }
+.steps.narrow { align-items: center; }
+.steps.narrow .nav-toggle { align-self: center; }
+.steps.narrow .step { padding: 6px; justify-content: center; width: 50px; }
+.steps.narrow .nav-sep { width: 34px; margin: 6px 0 2px; }
+.side-actions.narrow { align-items: center; gap: 6px; margin-top: 10px; }
+.icon-btn { width: 40px; height: 36px; padding: 0; display: grid; place-items: center; border-radius: var(--radius); background: #fff; color: var(--ink); border: 1px solid var(--line); cursor: pointer; }
+.icon-btn:hover:not(:disabled) { border-color: var(--ink); }
+.icon-btn.on { background: #e6eefc; color: var(--accent); border-color: #b9cdf5; }
+.icon-btn.file { position: relative; overflow: hidden; }
+.icon-btn.file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+@media (max-width: 1100px) {
+  .layout.nav-narrow { grid-template-columns: 1fr; }
+  .steps.narrow { flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .steps.narrow .nav-sep { width: 1px; height: 30px; margin: 0 4px; }
+  .steps.narrow .nav-sep::before { width: 1px; height: 100%; }
+  .side-actions.narrow { flex-direction: row; margin: 0 0 0 auto; }
+}
