@@ -395,3 +395,16 @@ label.flash input { animation: flash 2.4s ease-out 2; }
 h4.slot-part { margin: 18px 0 4px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 14px; }
 .fixed-field input { background: color-mix(in srgb, var(--info) 6%, #fff); }
 .editor-side .side-section { overflow-x: auto; }
+.contract-change { position: fixed; right: 16px; bottom: 16px; z-index: 50; width: min(380px, calc(100vw - 32px)); background: var(--card); border: 1px solid #c4d8fb; border-left: 4px solid var(--info); border-radius: var(--radius); padding: 10px 12px; box-shadow: 0 6px 24px rgba(0,0,0,.12); }
+.contract-change.breaking { border-color: #f1d58a; border-left-color: var(--warn); }
+.contract-change .row { justify-content: space-between; gap: 8px; }
+.contract-change ul { margin: 6px 0; padding-left: 18px; }
+.contract-explain { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 8px; }
+.contract-explain > div { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 10px; }
+.contract-explain > div.mid { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, #fff); }
+.contract-explain > span { color: var(--muted); }
+.contract-flow { display: flex; flex-direction: column; gap: 6px; }
+.cf-box { border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 8px; }
+.cf-box.contract { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 5%, #fff); }
+.cf-cap { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); display: block; margin-bottom: 2px; }
+.cf-arrow { text-align: center; color: var(--muted); font-size: 12px; }

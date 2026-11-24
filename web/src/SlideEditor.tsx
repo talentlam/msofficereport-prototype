@@ -11,6 +11,7 @@ import {
 } from "./placeholders";
 import { useSlideImages } from "./slideRender";
 import { formatIn, Output, RuleCell, RuleEditor, useDataMap } from "./DataMap";
+import { TYPE_LABEL, useFieldInfo } from "./FieldInfo";
 
 export type EditOp = Json;
 export type EditExtra = { seed?: Record<string, unknown>; move?: { from: string; to: string; copy?: boolean }; bindings?: string; focus?: string; manifest?: Record<string, unknown> };
@@ -102,7 +103,7 @@ const TABLE_TAB_HINT = {
   columns: "What each column shows and how its numbers look. Click a header to rename it.",
   rows: "Which example row each kind of data row copies, what happens with no data or too many rows, and merging.",
   look: "Colour or bold cells when the data meets a condition, e.g. negative returns in red.",
-  data: "Where the rows come from (a query, a fixed value, or typed), and what it returns now.",
+  data: "What this table needs from the data contract, and the rule on the data side that fills it (a SQL query, a fixed value, or a parameter).",
   more: "The table's name in the data, transposed tables, and every cell's text.",
 } as const;
 
@@ -478,7 +479,7 @@ function PlaceholderPopover({ pop, slide, slides, manifest, payload, bindings, d
 
   async function newBindings(target: string): Promise<string | undefined> {
     if (source === "sql") {
-      if (!sql.trim()) throw new Error("Write the SQL query, or choose “Typed in the data form”.");
+      if (!sql.trim()) throw new Error("Write the SQL query, or choose “Parameter”.");
       return (await postJson("/api/bindings/field", { bindings, path: target, set: { query: sql, shape: "value" } })).bindings;
     }
     if (source === "value") {
@@ -591,7 +592,7 @@ function PlaceholderPopover({ pop, slide, slides, manifest, payload, bindings, d
         <label className={`source-opt ${source === "value" ? "on" : ""}`}><input type="radio" checked={source === "value"} onChange={() => setSource("value")} />
           <span><b>Fixed value</b><span className="muted"> the same in every report (a firm name, a disclaimer date); change it once here</span></span></label>
         <label className={`source-opt ${source === "typed" ? "on" : ""}`}><input type="radio" checked={source === "typed"} onChange={() => setSource("typed")} />
-          <span><b>Typed per report</b><span className="muted"> someone fills it in the data form or the upload{binding && !binding.exact ? " (or the existing SQL binding)" : ""}</span></span></label>
+          <span><b>Parameter</b><span className="muted"> supplied each time the report runs (by the scheduler, an upload or the data form){binding && !binding.exact ? "; or the existing SQL binding" : ""}</span></span></label>
         <label className={`source-opt ${source === "sql" ? "on" : ""}`}><input type="radio" checked={source === "sql"} onChange={() => setSource("sql")} />
           <span><b>From a SQL query</b><span className="muted"> looked up from the data each run</span></span></label>
       </div>
@@ -612,13 +613,13 @@ function PlaceholderPopover({ pop, slide, slides, manifest, payload, bindings, d
         <div className="vl-box">
           <span className="vl-cap">{source === "value" ? "In every report" : "In the data"} <span className="muted">(one plain {kind === "date" ? "date" : kind === "number" ? "number" : "value"})</span></span>
           <input value={seedText ?? (seed === undefined || seed === null ? "" : String(seed))} onChange={(e) => setSeedText(e.target.value)} aria-label="Starting value" className="mono" />
-          <span className="muted vl-note">{source === "value" ? "fixed: the same in every report, nobody types it" : source === "sql" ? "the query's answer replaces it every run" : isNew ? "starting value; the data form replaces it every run" : "this run's value"}</span>
+          <span className="muted vl-note">{source === "value" ? "fixed: the same in every report, nobody types it" : source === "sql" ? "the query's answer replaces it every run" : isNew ? "sample value; each run supplies its own" : "this run's value"}</span>
         </div>
         <span className="vl-arrow" aria-hidden>→</span>
         <div className="vl-box vl-out">
           <span className="vl-cap">Shown here as</span>
           <span className="vl-shown">{examples[fmt] ?? "…"}</span>
-          <span className="muted vl-note">{FORMATS.find((f) => f.value === fmt)?.label ?? (fmt || "as typed")}</span>
+          <span className="muted vl-note">{FORMATS.find((f) => f.value === fmt)?.label ?? (fmt || "unchanged")}</span>
         </div>
       </div>
       <p className="muted small vl-help">The format only changes how the value looks <b>here</b>. The same {kind === "date" ? "date" : "value"} can be shown differently elsewhere
@@ -739,12 +740,13 @@ function ComponentBar({ shape, slot, base, apply, payload }: { shape: Json; slot
 
 // ------------------------------------------------------------------ where the selected shape's data comes from
 /** The template says WHAT a component needs (columns, formats, styles); a rule says WHERE the values come from
- *  (a SQL query, a fixed value, or typed in the data form). This shows the rule next to the shape, the same rule
- *  as on the Data step's "Rules → data" tab, with its output for the test inputs. */
+ *  (a SQL query, a fixed value, or a parameter). This shows the rule next to the shape, the same rule
+ *  as on the Data step's "Rules → data" tab, with its output for the test parameters. */
 function ShapeData({ shape, slot, manifest, payload, bindings, dataWb, apply }: {
   shape: Json; slot: Json | null; manifest: Json; payload: Json; bindings: string; dataWb: File | null; apply: Apply;
 }) {
   const { map, busy, err } = useDataMap(manifest, bindings, payload, dataWb);
+  const fields = useFieldInfo(manifest, payload, bindings);
   const [editing, setEditing] = useState<string | null>(null);
   const [looks, setLooks] = useState<Record<string, string | null>>({});
   const paths: string[] = slot ? [slot.id] : [...new Set((shape.paragraphs ?? []).flatMap((p: Json) =>
@@ -763,33 +765,52 @@ function ShapeData({ shape, slot, manifest, payload, bindings, dataWb, apply }: 
   return (
     <div className="side-section shape-data">
       <h3>Data {slot ? "for this " + ({ table: "table", chart: "chart", rich_text: "text box", text: "text box", image: "picture", toc: "contents" } as Record<string, string>)[slot.type] : "in this text"}</h3>
-      <p className="muted small">The template decides <b>what</b> is needed{slot?.type === "table" ? " (the columns, their formats and styles)" : ""}. A <b>rule</b> decides <b>where</b> it comes from: a SQL query, a fixed value, or typed in the data form. It's the same rule as on <b>2 · Data → Rules → data</b>; change it in either place.</p>
+      <p className="muted small">The slide reads only from the <b>data contract</b>: the agreed name, kind{slot?.type === "table" ? " and columns" : ""} of the data. On the data side, a <b>rule</b> fills the contract: a SQL query, a fixed value, or a <b>parameter</b> supplied each run. The SQL is shown here for convenience; it's the same rule as on <b>2 · Data → Rules → data</b>, and swapping it (for an upload, another query) doesn't touch the slide as long as it still fills the contract.</p>
       {slot?.type === "toc" && <p className="small">Filled by the engine from the slides' sections and page numbers; no data needed.</p>}
       {busy && !map && <p className="muted small">Running the rules…</p>}
       {err && <p className="error-text small">{err}</p>}
       {rows.map((r) => {
         const cols: string[] = slot?.type === "table" ? slot.columns : [];
         const got: string[] = r.output?.columns ?? [];
+        const fi = fields?.fields?.[r.path] ?? {};
+        const extra = got.filter((c) => c !== "row_type" && !cols.includes(c));
         return (
-          <div key={r.path} className="data-row">
-            <div className="small"><code>{r.path}</code> {r.required ? null : <>(<OptionalTag className="muted" />)</>}</div>
-            <RuleCell row={r} edit={() => setEditing(editing === r.path ? null : r.path)} bindings={bindings} onSaved={save(r.path)} />
-            {editing === r.path && <RuleEditor row={r} bindings={bindings} columns={cols} cancel={() => setEditing(null)} onSaved={save(r.path)} />}
-            <div className="small"><span className="muted">Returns now: </span><Output row={r} shown={looks[r.path]} /></div>
-            {cols.length > 0 && r.output && (
-              <ul className="col-map small">
-                {cols.map((c) => <li key={c} className={got.includes(c) ? "ok" : "miss"}>
-                  <span className="tok tok-col">{c}</span> {got.includes(c) ? <>← <code>{c}</code> from the {r.rule ? "query" : "data"}</> : <>not in the {r.rule ? "query's columns" : "data"}: this column stays empty</>}
-                </li>)}
-                {got.filter((c) => c !== "row_type" && !cols.includes(c)).length > 0 && (
-                  <li className="muted">also returned, not shown: {got.filter((c) => c !== "row_type" && !cols.includes(c)).join(", ")}</li>
-                )}
-              </ul>
-            )}
-            {r.rule && map?.payload && (
-              <button className="link small" onClick={() => apply(`Used the ${r.path} rule's output as sample data`, [], { seed: { [r.path]: getPath(map.payload, r.path) } })}>
-                use this output in the sample data</button>
-            )}
+          <div key={r.path} className="data-row contract-flow">
+            <div className="cf-box"><span className="cf-cap">On the slide</span>
+              <span className="small">{slot ? <>this {({ table: "table", chart: "chart", image: "picture" } as Record<string, string>)[slot.type] ?? "text box"}{cols.length ? <>, {cols.length} columns</> : null}</>
+                : <>the placeholder <span className="tok tok-val">{r.path}</span> in this text</>}</span></div>
+            <div className="cf-arrow">reads ↑</div>
+            <div className="cf-box contract"><span className="cf-cap">Data contract</span>
+              <div className="small"><code>{r.path}</code> {fi.type && <Badge tone="neutral">{TYPE_LABEL[fi.type] ?? fi.type}</Badge>} {r.required ? <span className="muted">required</span> : <>(<OptionalTag className="muted" />)</>}</div>
+              {fi.description && <div className="muted small">{fi.description}</div>}
+              {cols.length > 0 && (
+                <ul className="col-map small">
+                  {cols.map((c) => { const t = fields?.fields?.[`${r.path}[].${c}`]?.type; return (
+                    <li key={c}><span className="tok tok-col">{c}</span> {t && <span className="muted">{TYPE_LABEL[t] ?? t}</span>}</li>
+                  ); })}
+                </ul>
+              )}
+              <div className="muted small">The same for every data source. Change the {slot ? "component" : "placeholder"} and this changes with it.</div>
+            </div>
+            <div className="cf-arrow">filled by ↑</div>
+            <div className="cf-box"><span className="cf-cap">Data side</span>
+              <RuleCell row={r} edit={() => setEditing(editing === r.path ? null : r.path)} bindings={bindings} onSaved={save(r.path)} />
+              {editing === r.path && <RuleEditor row={r} bindings={bindings} columns={cols} cancel={() => setEditing(null)} onSaved={save(r.path)} />}
+              <div className="small"><span className="muted">Returns now: </span><Output row={r} shown={looks[r.path]} /></div>
+              {cols.length > 0 && r.output && (
+                <ul className="col-map small">
+                  {cols.map((c) => <li key={c} className={got.includes(c) ? "ok" : "miss"}>
+                    {got.includes(c) ? <>contract <span className="tok tok-col">{c}</span> ← {r.rule ? <>query column <code>{c}</code></> : "the data"}</>
+                      : <>contract <span className="tok tok-col">{c}</span>: {r.rule ? "the query doesn't return it" : "not in the data"}, so this column arrives empty</>}
+                  </li>)}
+                  {extra.length > 0 && <li className="muted">also returned, not in the contract (ignored): {extra.join(", ")}</li>}
+                </ul>
+              )}
+              {r.rule && map?.payload && (
+                <button className="link small" onClick={() => apply(`Used the ${r.path} rule's output as sample data`, [], { seed: { [r.path]: getPath(map.payload, r.path) } })}>
+                  use this output in the sample data</button>
+              )}
+            </div>
           </div>
         );
       })}

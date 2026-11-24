@@ -13,6 +13,7 @@ import { SetupStep } from "./Setup";
 import { ICONS } from "./NavIcons";
 import { CatalogStep } from "./Catalog";
 import { HeaderFooter } from "./HeaderFooter";
+import { ContractChange } from "./ContractChange";
 import { TYPE_LABEL } from "./FieldInfo";
 import { ChartFormatSelect, FormatSelect, RowTypeStyles, RulesEditor, SeriesStylesEditor, setThemeColors, StyleMapEditor } from "./StyleEditors";
 import { fmtKind, TOKEN } from "./placeholders";
@@ -70,6 +71,7 @@ export default function App() {
   const [analysis, setAnalysis] = useState<Json>(null);
   useEffect(() => { setThemeColors(analysis?.theme_colors); }, [analysis]);
   const [manifest, setManifest] = useState<Json>(null);
+  const [contractTick, setContractTick] = useState(0); // bumped to open the Data contract view
   const [payload, setPayload] = useState<Json>(null);
   const [bindings, setBindings] = useState("");
   const [dataWb, setDataWb] = useState<File | null>(null);
@@ -270,6 +272,8 @@ export default function App() {
         <main>
           {busy && <div className="banner info">{busy}…</div>}
           {error && <div className="banner bad"><pre>{error}</pre><button className="link" onClick={() => setError(null)}>dismiss</button></div>}
+          {manifest && <ContractChange manifest={manifest} resetKey={template?.name ?? ""} open={() => { setStep("data"); setContractTick((n) => n + 1); }}
+            bindings={bindings} setBindings={setBindings} payload={payload} setPayload={setPayload} />}
           {notice && !error && <div className="banner good">{notice}{noticeAction && <> <button className="link" onClick={noticeAction.go}>{noticeAction.label}</button></>}</div>}
 
           {!manifest && step === "template" && (
@@ -287,7 +291,7 @@ export default function App() {
           )}
           {manifest && step === "data" && (
             <DataStep focusField={focusField} manifest={manifest} setManifest={setManifest} template={template} payload={payload} setPayload={setPayload} bindings={bindings} setBindings={setBindings}
-              dataWb={dataWb} setDataWb={setDataWb} run={run} analysis={analysis} dev={dev} />
+              dataWb={dataWb} setDataWb={setDataWb} run={run} analysis={analysis} dev={dev} contractTick={contractTick} />
           )}
           {manifest && payload && step === "render" && template && (
             <RenderStep template={template} manifest={manifest} payload={payload} health={health} run={run}
@@ -512,7 +516,7 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
                     <td><span className="tok tok-val">{t}</span></td>
                     <td className="small muted">{fs.length} place{fs.length === 1 ? "" : "s"}</td>
                     <td><FormatSelect value={same ? fs[0] ?? "" : "__mixed"} kindHint={fmtKind(fs[0] ?? "")} locale={manifest.locale} label={`Format of ${t}`}
-                      onChange={(f) => f !== "__mixed" && editTemplate(`Showed ${t} as ${f || "typed"}`, [{ op: "set_format", path: t, format: f }])} />
+                      onChange={(f) => f !== "__mixed" && editTemplate(`Showed ${t} as ${f || "unchanged"}`, [{ op: "set_format", path: t, format: f }])} />
                       {!same && <div className="muted small">shown {new Set(fs).size} ways; choosing one applies it everywhere</div>}
                       {dev && <div className="mono small muted">{[...new Set(fs)].map((f) => `{{${t}${f ? `|${f}` : ""}}}`).join("  ")}</div>}</td>
                   </tr>
@@ -605,7 +609,7 @@ function ColumnFormats({ slot, update, ctx }: { slot: Json; update: (p: Json) =>
             <td><FormatSelect value={cur} locale={ctx.manifest.locale} label={`Format of ${c}`}
               kindHint={fmtKind(cur) === "text" && /amount|value|price|weight|return|pct|total|count|qty|quantity|income|difference|excess/i.test(c) ? "number" : undefined}
               onChange={(f) => tokenised
-                ? ctx.editTemplate(`Showed ${c} as ${f || "typed"}`, [{ op: "set_format", path: `.${c}`, format: f, shapes: where }])
+                ? ctx.editTemplate(`Showed ${c} as ${f || "unchanged"}`, [{ op: "set_format", path: `.${c}`, format: f, shapes: where }])
                 : update({ column_formats: { ...(slot.column_formats ?? {}), [c]: f } })} />
               {ctx.dev && <span className="mono small muted"> {tokenised ? `{{.${c}${cur ? `|${cur}` : ""}}}` : `column_formats.${c} = "${cur}"`}</span>}</td>
           </tr>
@@ -643,7 +647,7 @@ function RowFormats({ slot, ctx }: { slot: Json; ctx: SlotCtx }) {
               <div key={k} className="row">
                 {tokens.length > 1 && <span className="tok tok-col">{path.slice(1)}</span>}
                 <FormatSelect value={cur} locale={ctx.manifest.locale} label={`Format of ${rt} row`} kindHint={fmtKind(cur) === "text" ? "number" : undefined}
-                  onChange={(f) => ctx.editTemplate(`Showed ${rt} rows as ${f || "typed"}`, [{
+                  onChange={(f) => ctx.editTemplate(`Showed ${rt} rows as ${f || "unchanged"}`, [{
                     op: "replace_range", ...base, frame: p.frame, para: p.para, start: m.index!, end: m.index! + m[0].length,
                     text: `{{${path}${f ? `|${f}` : ""}${dflt}}}`,
                   }])} />
@@ -715,7 +719,7 @@ function TableColumns({ slot, update, ctx }: { slot: Json; update: (p: Json) => 
             <td><FormatSelect value={cur} locale={ctx.manifest.locale} label={`Format of ${c}`}
               kindHint={fmtKind(cur) === "text" && /amount|value|price|weight|return|pct|total|count|qty|quantity|income|difference|excess/i.test(c) ? "number" : undefined}
               onChange={(f) => tokenised
-                ? ctx.editTemplate(`Showed ${c} as ${f || "typed"}`, [{ op: "set_format", path: `.${c}`, format: f, shapes: where }])
+                ? ctx.editTemplate(`Showed ${c} as ${f || "unchanged"}`, [{ op: "set_format", path: `.${c}`, format: f, shapes: where }])
                 : update({ column_formats: { ...(slot.column_formats ?? {}), [c]: f } })} /></td>
           </tr>
         );
@@ -857,8 +861,9 @@ function SlotEditor({ slot, update, ctx, part }: { slot: Json; update: (p: Json)
 }
 
 // ====================================================================== 2. Data
-function DataStep({ focusField, manifest, setManifest, template, payload, setPayload, bindings, setBindings, dataWb, setDataWb, run, analysis, dev }: Json) {
+function DataStep({ focusField, manifest, setManifest, template, payload, setPayload, bindings, setBindings, dataWb, setDataWb, run, analysis, dev, contractTick }: Json) {
   const [mode, setMode] = useState<"form" | "map" | "json" | "excel" | "pull">("form");
+  useEffect(() => { if (contractTick) setMode("form"); }, [contractTick]);
   const [summary, setSummary] = useState<Json>(null);
   // The form is generated from the contract; refresh it whenever the manifest changes.
   useEffect(() => {
@@ -894,7 +899,7 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
           <button className="secondary" onClick={() => run("Generating sample", async () => { setPayload(await postJson("/api/sample-payload", { manifest })); })}>Reset to example values</button>
           {payload && <button className="secondary" onClick={() => download(new Blob([JSON.stringify(payload, null, 2)]), "payload.json")}>Download as JSON</button>}
         </div>
-        <DataForm manifest={manifest} setManifest={setManifest} summary={summary} payload={payload} setPayload={setPayload} highlight={focusField}
+        <DataForm manifest={manifest} setManifest={setManifest} summary={summary} payload={payload} setPayload={setPayload} highlight={focusField} contractTick={contractTick}
           rules={formRules} setFixed={(path, value) => run(`Changing ${path}`, async () => {
             setBindings((await postJson("/api/bindings/field", { bindings, path, set: { value } })).bindings);
             setPayload(setPath(payload ?? {}, path, value));
@@ -902,7 +907,7 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
       </>)}
 
       {mode === "map" && (<>
-        <p className="muted small">How the deck's data is produced: each field's <b>rule</b> (a SQL query, a fixed value, or typed in the form), run with <b>test inputs</b>, gives the <b>output data</b>. Change a rule with <b>change</b>; the output updates.</p>
+        <p className="muted small">The data side of the <b>data contract</b>: each contract field's <b>rule</b> (a SQL query, a fixed value, or a parameter supplied each run), tried with <b>test parameters</b>, gives the <b>output data</b>. Change a rule with <b>change</b>; the output updates.</p>
         <DataMap manifest={manifest} setManifest={setManifest} analysis={analysis} template={template} payload={payload} setPayload={setPayload}
           bindings={bindings} setBindings={setBindings} dataWb={dataWb} setDataWb={setDataWb} dev={dev} />
       </>)}
@@ -934,7 +939,7 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
         <div className="row">
           <FilePick label={dataWb ? `Data workbook: ${dataWb.name}` : "Upload data workbook (.xlsx)"} accept=".xlsx" onFile={setDataWb} />
           <a className="button secondary" href="/api/sample/data.xlsx">Download sample data</a>
-          <label className="inline">Params <input className="mono" style={{ width: 320 }} value={params} onChange={(e) => setParams(e.target.value)} /></label>
+          <label className="inline">Test parameters <input className="mono" style={{ width: 320 }} value={params} onChange={(e) => setParams(e.target.value)} /></label>
           <button className="link" onClick={() => setParams('{"portfolio_id": "GBP"}')}>Balanced (GBP)</button>
           <button className="link" onClick={() => setParams('{"portfolio_id": "GGP"}')}>Growth (GGP)</button>
         </div>

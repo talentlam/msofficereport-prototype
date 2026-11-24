@@ -72,7 +72,7 @@ def field_uses(m: Manifest, analysis: dict | None, path: str) -> list[dict]:
                 if fmts:
                     shown.append({"slide": s["index"] + 1, "component": sh["name"].removeprefix("slot:"), "how": "placeholder",
                                   "level": "breaking" if path in req_tokens else "shown",
-                                  "detail": ", ".join(sorted({f"shown as {f}" if f else "shown as typed" for f in fmts}))})
+                                  "detail": ", ".join(sorted({f"shown as {f}" if f else "shown unchanged" for f in fmts}))})
         if not shown and path in m.tokens:  # no slide analysis at hand: still say it's used
             shown.append({"slide": None, "component": "text", "how": "placeholder", "level": "breaking" if path in req_tokens else "shown", "detail": ""})
         out.extend(shown)
