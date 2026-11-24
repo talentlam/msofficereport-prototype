@@ -83,7 +83,7 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
   rows with blank cells grow taller than estimated).
 
 ## Where a value comes from (UI)
-- Three sources everywhere: **fixed value** (bindings `value:`; same in every report), **typed per report** (no rule),
+- Three sources everywhere: **fixed value** (bindings `value:`; same in every report), **parameter** (no rule; supplied each run by the scheduler, an upload or the data form),
   **SQL** (bindings `query:`). The placeholder popover offers all three; the Data form tags fields `fixed` / `from SQL`
   (from `/api/datamap` rules) and editing a fixed field rewrites the binding, not just the payload.
 - Tables in the slide editor have tabs: Columns (header text, field, format), Rows (row kinds, empty/overflow/merge,

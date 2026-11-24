@@ -90,7 +90,7 @@ export function RuleCell({ row, edit, bindings, onSaved }: { row: Json; edit: ()
   const back = !(r?.kind === "sql" && r.exact) ? remembered.get(row.path) : null;
   return (
     <div className="small rule-cell">
-      {!r && <><Badge tone="neutral">typed</Badge> <span className="muted">in the data form</span></>}
+      {!r && <><Badge tone="neutral">parameter</Badge> <span className="muted">supplied each run</span></>}
       {r?.kind === "value" && <><Badge tone="warn">fixed</Badge> <code>{JSON.stringify(r.value).slice(0, 60)}</code></>}
       {r?.kind === "template" && <><Badge tone="info">template</Badge> <code>{r.template}</code></>}
       {r?.kind === "sql" && <>
@@ -151,7 +151,7 @@ export function RuleEditor({ row, bindings, onSaved, cancel, columns = [] }: {
     <div className="rule-editor">
       <div className="row small">
         <b>Where does <code>{row.path}</code> come from?</b>
-        <label className="inline"><input type="radio" checked={kind === "typed"} onChange={() => setKind("typed")} /> typed in the data form{r && !r.exact ? ` (or the ${r.field} query)` : ""}</label>
+        <label className="inline"><input type="radio" checked={kind === "typed"} onChange={() => setKind("typed")} /> a parameter, supplied each time the report runs{r && !r.exact ? ` (or the ${r.field} query)` : ""}</label>
         <label className="inline"><input type="radio" checked={kind === "value"} onChange={() => setKind("value")} /> a fixed value</label>
         <label className="inline"><input type="radio" checked={kind === "sql"} onChange={() => setKind("sql")} /> a SQL query</label>
       </div>
@@ -161,7 +161,7 @@ export function RuleEditor({ row, bindings, onSaved, cancel, columns = [] }: {
           placeholder={shape === "value" ? "SELECT name FROM clients WHERE portfolio_id = :portfolio_id" : "SELECT … FROM … WHERE portfolio_id = :portfolio_id"} />
         {!sql.trim() && <button className="link small" onClick={() => setSql(suggestQuery(row, columns))}>start from a suggested query</button>}
         <p className="muted small">{shape === "value" ? "The first column of the first row is used." : shape === "table" ? "One row per table row; column names match the table's columns (add row_type for group, subtotal and total rows)." : "First column = categories, other columns = series."}{" "}
-          Each sheet of the data file is a table; <code>:portfolio_id</code> and other <code>:params</code> are the test inputs above.</p>
+          Each sheet of the data file is a table; <code>:portfolio_id</code> and other <code>:params</code> are the test parameters above.</p>
       </>)}
       {err && <div className="error-text small">{err}</div>}
       <div className="row"><button onClick={save}>Save rule</button><button className="link" onClick={cancel}>cancel</button></div>
@@ -237,14 +237,14 @@ export function DataMap({ manifest, setManifest, analysis, template, payload, se
         <div className="stage">
           <div className="stage-n">1</div>
           <div><b>Rules</b> <span className="muted small">where each value comes from</span>
-            <div className="small">{c.sql ?? 0} from SQL · {c.value ?? 0} fixed · {c.typed ?? 0} typed in the form{c.template ? ` · ${c.template} built from a pattern` : ""}</div>
+            <div className="small">{c.sql ?? 0} from SQL · {c.value ?? 0} fixed · {c.typed ?? 0} parameters{c.template ? ` · ${c.template} built from a pattern` : ""}</div>
             <div className="muted small">Saved with the template (the SQL bindings). {dev ? "Edit them as YAML on the SQL bindings tab." : ""}</div>
           </div>
         </div>
         <div className="arrow">+</div>
         <div className="stage">
           <div className="stage-n">2</div>
-          <div><b>Test inputs</b> <span className="muted small">only for trying the rules here</span>
+          <div><b>Test parameters</b> <span className="muted small">only for trying the rules here; the scheduler sets them per report</span>
             {testParams.map((p: Json) => (
               <label key={p.name} className="inline small">{p.name}
                 {p.values?.length ? (
@@ -281,7 +281,7 @@ export function DataMap({ manifest, setManifest, analysis, template, payload, se
         {busy && <span className="muted">{busy}…</span>}
         {err && <span className="error-text">{err}</span>}
         <div className="segmented" role="group" aria-label="Show">
-          {([["all", `All (${rows.length})`], ["sql", "SQL"], ["value", "Fixed"], ["typed", "Typed"], ["problems", `Problems (${problems.length})`]] as const).map(([k, l]) => (
+          {([["all", `All (${rows.length})`], ["sql", "SQL"], ["value", "Fixed"], ["typed", "Parameters"], ["problems", `Problems (${problems.length})`]] as const).map(([k, l]) => (
             <button key={k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>{l}</button>))}
         </div>
       </div>

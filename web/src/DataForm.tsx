@@ -83,7 +83,7 @@ export function DataForm({ manifest, setManifest, summary, payload, setPayload, 
       </div>
       {tab === "values" && rules && Object.keys(rules).length > 0 && (
         <p className="small muted">Tags show where each value comes from in production: <RuleTag rule={{ kind: "value" }} /> is set once for every report (editing it here changes the rule);
-          {" "}<RuleTag rule={{ kind: "sql", field: "…" }} /> is filled by a query, so what you type is only for the preview; untagged fields are typed or uploaded per report.</p>
+          {" "}<RuleTag rule={{ kind: "sql", field: "…" }} /> is filled by a query, so what you type is only for the preview; untagged fields are <b>parameters</b>, supplied each time the report runs (by the scheduler, an upload, or typed here).</p>
       )}
       {tab === "shape" ? <DataShape manifest={manifest} setManifest={setManifest} summary={summary} payload={p} setPayload={setPayload} /> : (<>
         {Object.entries(scalars).map(([group, paths]) => (

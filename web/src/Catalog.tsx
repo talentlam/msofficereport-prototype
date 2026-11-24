@@ -62,7 +62,7 @@ export function CatalogStep({ manifest, analysis, bindings, name, setManifest, r
         <p className="small muted">Templates covered: {(cat?.templates ?? []).map((t: Json) => `${t.name} v${t.version} (${t.status})`).join(" · ") || "none yet"}.</p>
         {cat?.unmapped?.length > 0 && (
           <p className="small"><b>{cat.unmapped.length} field{cat.unmapped.length === 1 ? "" : "s"}</b> have no data model column yet
-            ({cat.unmapped.slice(0, 6).join(", ")}{cat.unmapped.length > 6 ? "…" : ""}): they're typed, uploaded or come from a fixed value. Record where they come from under
+            ({cat.unmapped.slice(0, 6).join(", ")}{cat.unmapped.length > 6 ? "…" : ""}): they're parameters (supplied each run) or fixed values. Record where they come from under
             <b> 2 · Data → Rules → data → about… → Comes from</b>, so the catalog can trace them.</p>
         )}
         {Object.keys(pending).length > 0 && manifest && (

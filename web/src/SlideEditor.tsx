@@ -102,7 +102,7 @@ const TABLE_TAB_HINT = {
   columns: "What each column shows and how its numbers look. Click a header to rename it.",
   rows: "Which example row each kind of data row copies, what happens with no data or too many rows, and merging.",
   look: "Colour or bold cells when the data meets a condition, e.g. negative returns in red.",
-  data: "Where the rows come from (a query, a fixed value, or typed), and what it returns now.",
+  data: "Where the rows come from (a SQL query, a fixed value, or a parameter), and what it returns now.",
   more: "The table's name in the data, transposed tables, and every cell's text.",
 } as const;
 
@@ -478,7 +478,7 @@ function PlaceholderPopover({ pop, slide, slides, manifest, payload, bindings, d
 
   async function newBindings(target: string): Promise<string | undefined> {
     if (source === "sql") {
-      if (!sql.trim()) throw new Error("Write the SQL query, or choose “Typed in the data form”.");
+      if (!sql.trim()) throw new Error("Write the SQL query, or choose “Parameter”.");
       return (await postJson("/api/bindings/field", { bindings, path: target, set: { query: sql, shape: "value" } })).bindings;
     }
     if (source === "value") {
@@ -591,7 +591,7 @@ function PlaceholderPopover({ pop, slide, slides, manifest, payload, bindings, d
         <label className={`source-opt ${source === "value" ? "on" : ""}`}><input type="radio" checked={source === "value"} onChange={() => setSource("value")} />
           <span><b>Fixed value</b><span className="muted"> the same in every report (a firm name, a disclaimer date); change it once here</span></span></label>
         <label className={`source-opt ${source === "typed" ? "on" : ""}`}><input type="radio" checked={source === "typed"} onChange={() => setSource("typed")} />
-          <span><b>Typed per report</b><span className="muted"> someone fills it in the data form or the upload{binding && !binding.exact ? " (or the existing SQL binding)" : ""}</span></span></label>
+          <span><b>Parameter</b><span className="muted"> supplied each time the report runs (by the scheduler, an upload or the data form){binding && !binding.exact ? "; or the existing SQL binding" : ""}</span></span></label>
         <label className={`source-opt ${source === "sql" ? "on" : ""}`}><input type="radio" checked={source === "sql"} onChange={() => setSource("sql")} />
           <span><b>From a SQL query</b><span className="muted"> looked up from the data each run</span></span></label>
       </div>
@@ -612,13 +612,13 @@ function PlaceholderPopover({ pop, slide, slides, manifest, payload, bindings, d
         <div className="vl-box">
           <span className="vl-cap">{source === "value" ? "In every report" : "In the data"} <span className="muted">(one plain {kind === "date" ? "date" : kind === "number" ? "number" : "value"})</span></span>
           <input value={seedText ?? (seed === undefined || seed === null ? "" : String(seed))} onChange={(e) => setSeedText(e.target.value)} aria-label="Starting value" className="mono" />
-          <span className="muted vl-note">{source === "value" ? "fixed: the same in every report, nobody types it" : source === "sql" ? "the query's answer replaces it every run" : isNew ? "starting value; the data form replaces it every run" : "this run's value"}</span>
+          <span className="muted vl-note">{source === "value" ? "fixed: the same in every report, nobody types it" : source === "sql" ? "the query's answer replaces it every run" : isNew ? "sample value; each run supplies its own" : "this run's value"}</span>
         </div>
         <span className="vl-arrow" aria-hidden>→</span>
         <div className="vl-box vl-out">
           <span className="vl-cap">Shown here as</span>
           <span className="vl-shown">{examples[fmt] ?? "…"}</span>
-          <span className="muted vl-note">{FORMATS.find((f) => f.value === fmt)?.label ?? (fmt || "as typed")}</span>
+          <span className="muted vl-note">{FORMATS.find((f) => f.value === fmt)?.label ?? (fmt || "unchanged")}</span>
         </div>
       </div>
       <p className="muted small vl-help">The format only changes how the value looks <b>here</b>. The same {kind === "date" ? "date" : "value"} can be shown differently elsewhere
@@ -739,8 +739,8 @@ function ComponentBar({ shape, slot, base, apply, payload }: { shape: Json; slot
 
 // ------------------------------------------------------------------ where the selected shape's data comes from
 /** The template says WHAT a component needs (columns, formats, styles); a rule says WHERE the values come from
- *  (a SQL query, a fixed value, or typed in the data form). This shows the rule next to the shape, the same rule
- *  as on the Data step's "Rules → data" tab, with its output for the test inputs. */
+ *  (a SQL query, a fixed value, or a parameter). This shows the rule next to the shape, the same rule
+ *  as on the Data step's "Rules → data" tab, with its output for the test parameters. */
 function ShapeData({ shape, slot, manifest, payload, bindings, dataWb, apply }: {
   shape: Json; slot: Json | null; manifest: Json; payload: Json; bindings: string; dataWb: File | null; apply: Apply;
 }) {
@@ -763,7 +763,7 @@ function ShapeData({ shape, slot, manifest, payload, bindings, dataWb, apply }: 
   return (
     <div className="side-section shape-data">
       <h3>Data {slot ? "for this " + ({ table: "table", chart: "chart", rich_text: "text box", text: "text box", image: "picture", toc: "contents" } as Record<string, string>)[slot.type] : "in this text"}</h3>
-      <p className="muted small">The template decides <b>what</b> is needed{slot?.type === "table" ? " (the columns, their formats and styles)" : ""}. A <b>rule</b> decides <b>where</b> it comes from: a SQL query, a fixed value, or typed in the data form. It's the same rule as on <b>2 · Data → Rules → data</b>; change it in either place.</p>
+      <p className="muted small">The template decides <b>what</b> is needed{slot?.type === "table" ? " (the columns, their formats and styles)" : ""}. A <b>rule</b> decides <b>where</b> it comes from: a SQL query, a fixed value, or a <b>parameter</b> supplied each run. It's the same rule as on <b>2 · Data → Rules → data</b>; change it in either place.</p>
       {slot?.type === "toc" && <p className="small">Filled by the engine from the slides' sections and page numbers; no data needed.</p>}
       {busy && !map && <p className="muted small">Running the rules…</p>}
       {err && <p className="error-text small">{err}</p>}

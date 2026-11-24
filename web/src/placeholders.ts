@@ -7,7 +7,7 @@ export const NAME_RE = /^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*$/;
 
 export type Fmt = { value: string; label: string; kind: "text" | "number" | "date" };
 export const FORMATS: Fmt[] = [
-  { value: "", label: "as typed", kind: "text" },
+  { value: "", label: "unchanged", kind: "text" },
   { value: "upper", label: "UPPER CASE", kind: "text" },
   { value: "title", label: "Title Case", kind: "text" },
   { value: "number", label: "number", kind: "number" },
