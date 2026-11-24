@@ -320,6 +320,21 @@ def diff_contracts(base: Manifest, cand: Manifest, renames: dict[str, str] | Non
     return {"level": level, "changes": changes}
 
 
+def guess_renames(base: Manifest, cand: Manifest) -> dict[str, str]:
+    """Pair a field that disappeared with one that appeared when the pairing is unambiguous (same kind, and for
+    tables the same columns): an in-app rename shows as a rename, not a removal plus an addition."""
+    a, b = contract_summary(base), contract_summary(cand)
+    gone = [p for p in a if p not in b]
+    new = [p for p in b if p not in a]
+    out: dict[str, str] = {}
+    for p in gone:
+        same = [q for q in new if b[q]["kind"] == a[p]["kind"] and b[q].get("columns") == a[p].get("columns") and q not in out.values()]
+        rivals = [g for g in gone if a[g]["kind"] == a[p]["kind"] and a[g].get("columns") == a[p].get("columns")]
+        if len(same) == 1 and len(rivals) == 1:
+            out[p] = same[0]
+    return out
+
+
 def migrate_payload(payload: dict, renames: dict[str, str]) -> dict:
     out = dict(payload)
     for old, new in renames.items():

@@ -541,6 +541,22 @@ class ManifestBody(BaseModel):
     manifest: dict
 
 
+class ContractDiffBody(BaseModel):
+    base: dict
+    manifest: dict
+
+
+@app.post("/api/contract/diff")
+def contract_diff_ep(body: ContractDiffBody):
+    """How an edit changed the data contract: {level, changes: [{path, change, level, detail}], renames}.
+    Renames are guessed when unambiguous, so renaming a component reads as one change."""
+    from .contract import diff_contracts, guess_renames
+
+    base, cand = _manifest(body.base), _manifest(body.manifest)
+    renames = guess_renames(base, cand)
+    return {**diff_contracts(base, cand, renames), "renames": renames}
+
+
 @app.post("/api/contract")
 def contract_ep(body: ManifestBody):
     """JSON Schema for the payload this manifest expects, plus a flat summary."""

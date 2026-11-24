@@ -13,6 +13,7 @@ import { SetupStep } from "./Setup";
 import { ICONS } from "./NavIcons";
 import { CatalogStep } from "./Catalog";
 import { HeaderFooter } from "./HeaderFooter";
+import { ContractChange } from "./ContractChange";
 import { TYPE_LABEL } from "./FieldInfo";
 import { ChartFormatSelect, FormatSelect, RowTypeStyles, RulesEditor, SeriesStylesEditor, setThemeColors, StyleMapEditor } from "./StyleEditors";
 import { fmtKind, TOKEN } from "./placeholders";
@@ -70,6 +71,7 @@ export default function App() {
   const [analysis, setAnalysis] = useState<Json>(null);
   useEffect(() => { setThemeColors(analysis?.theme_colors); }, [analysis]);
   const [manifest, setManifest] = useState<Json>(null);
+  const [contractTick, setContractTick] = useState(0); // bumped to open the Data contract view
   const [payload, setPayload] = useState<Json>(null);
   const [bindings, setBindings] = useState("");
   const [dataWb, setDataWb] = useState<File | null>(null);
@@ -270,6 +272,8 @@ export default function App() {
         <main>
           {busy && <div className="banner info">{busy}…</div>}
           {error && <div className="banner bad"><pre>{error}</pre><button className="link" onClick={() => setError(null)}>dismiss</button></div>}
+          {manifest && <ContractChange manifest={manifest} resetKey={template?.name ?? ""} open={() => { setStep("data"); setContractTick((n) => n + 1); }}
+            bindings={bindings} setBindings={setBindings} payload={payload} setPayload={setPayload} />}
           {notice && !error && <div className="banner good">{notice}{noticeAction && <> <button className="link" onClick={noticeAction.go}>{noticeAction.label}</button></>}</div>}
 
           {!manifest && step === "template" && (
@@ -287,7 +291,7 @@ export default function App() {
           )}
           {manifest && step === "data" && (
             <DataStep focusField={focusField} manifest={manifest} setManifest={setManifest} template={template} payload={payload} setPayload={setPayload} bindings={bindings} setBindings={setBindings}
-              dataWb={dataWb} setDataWb={setDataWb} run={run} analysis={analysis} dev={dev} />
+              dataWb={dataWb} setDataWb={setDataWb} run={run} analysis={analysis} dev={dev} contractTick={contractTick} />
           )}
           {manifest && payload && step === "render" && template && (
             <RenderStep template={template} manifest={manifest} payload={payload} health={health} run={run}
@@ -857,8 +861,9 @@ function SlotEditor({ slot, update, ctx, part }: { slot: Json; update: (p: Json)
 }
 
 // ====================================================================== 2. Data
-function DataStep({ focusField, manifest, setManifest, template, payload, setPayload, bindings, setBindings, dataWb, setDataWb, run, analysis, dev }: Json) {
+function DataStep({ focusField, manifest, setManifest, template, payload, setPayload, bindings, setBindings, dataWb, setDataWb, run, analysis, dev, contractTick }: Json) {
   const [mode, setMode] = useState<"form" | "map" | "json" | "excel" | "pull">("form");
+  useEffect(() => { if (contractTick) setMode("form"); }, [contractTick]);
   const [summary, setSummary] = useState<Json>(null);
   // The form is generated from the contract; refresh it whenever the manifest changes.
   useEffect(() => {
@@ -894,7 +899,7 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
           <button className="secondary" onClick={() => run("Generating sample", async () => { setPayload(await postJson("/api/sample-payload", { manifest })); })}>Reset to example values</button>
           {payload && <button className="secondary" onClick={() => download(new Blob([JSON.stringify(payload, null, 2)]), "payload.json")}>Download as JSON</button>}
         </div>
-        <DataForm manifest={manifest} setManifest={setManifest} summary={summary} payload={payload} setPayload={setPayload} highlight={focusField}
+        <DataForm manifest={manifest} setManifest={setManifest} summary={summary} payload={payload} setPayload={setPayload} highlight={focusField} contractTick={contractTick}
           rules={formRules} setFixed={(path, value) => run(`Changing ${path}`, async () => {
             setBindings((await postJson("/api/bindings/field", { bindings, path, set: { value } })).bindings);
             setPayload(setPath(payload ?? {}, path, value));
@@ -902,7 +907,7 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
       </>)}
 
       {mode === "map" && (<>
-        <p className="muted small">How the deck's data is produced: each field's <b>rule</b> (a SQL query, a fixed value, or a parameter supplied each run), tried with <b>test parameters</b>, gives the <b>output data</b>. Change a rule with <b>change</b>; the output updates.</p>
+        <p className="muted small">The data side of the <b>data contract</b>: each contract field's <b>rule</b> (a SQL query, a fixed value, or a parameter supplied each run), tried with <b>test parameters</b>, gives the <b>output data</b>. Change a rule with <b>change</b>; the output updates.</p>
         <DataMap manifest={manifest} setManifest={setManifest} analysis={analysis} template={template} payload={payload} setPayload={setPayload}
           bindings={bindings} setBindings={setBindings} dataWb={dataWb} setDataWb={setDataWb} dev={dev} />
       </>)}

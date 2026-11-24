@@ -46,14 +46,15 @@ const FORMAT_HINT: Record<string, string> = {
 };
 
 // ------------------------------------------------------------------ the form
-export function DataForm({ manifest, setManifest, summary, payload, setPayload, highlight, rules, setFixed }: {
+export function DataForm({ manifest, setManifest, summary, payload, setPayload, highlight, rules, setFixed, contractTick }: {
   manifest: Json; setManifest: (m: Json) => void; summary: Summary | null; payload: Json; setPayload: (p: Json) => void;
   /** Each field's rule (from /api/datamap): fixed values and SQL fields are marked, so nobody types them by mistake. */
-  rules?: Record<string, Json>; setFixed?: (path: string, value: Json) => void;
+  rules?: Record<string, Json>; setFixed?: (path: string, value: Json) => void; contractTick?: number;
   /** A field to scroll to and flash, e.g. a placeholder just added on the Template step. */
   highlight?: string | null;
 }) {
-  const [tab, setTab] = useState<"values" | "shape">("values");
+  const [tab, setTab] = useState<"values" | "shape">(contractTick ? "shape" : "values");
+  useEffect(() => { if (contractTick) setTab("shape"); }, [contractTick]);
   if (!summary) return <p className="muted">Loading the data contract…</p>;
   const p = payload ?? {};
   const repeats: Record<string, string> = {}; // list path -> slide id
@@ -79,13 +80,13 @@ export function DataForm({ manifest, setManifest, summary, payload, setPayload, 
     <div className="data-form">
       <div className="tabs">
         <button className={tab === "values" ? "tab on" : "tab"} onClick={() => setTab("values")}>Values</button>
-        <button className={tab === "shape" ? "tab on" : "tab"} onClick={() => setTab("shape")}>Data shape</button>
+        <button className={tab === "shape" ? "tab on" : "tab"} onClick={() => setTab("shape")}>Data contract</button>
       </div>
       {tab === "values" && rules && Object.keys(rules).length > 0 && (
         <p className="small muted">Tags show where each value comes from in production: <RuleTag rule={{ kind: "value" }} /> is set once for every report (editing it here changes the rule);
           {" "}<RuleTag rule={{ kind: "sql", field: "…" }} /> is filled by a query, so what you type is only for the preview; untagged fields are <b>parameters</b>, supplied each time the report runs (by the scheduler, an upload, or typed here).</p>
       )}
-      {tab === "shape" ? <DataShape manifest={manifest} setManifest={setManifest} summary={summary} payload={p} setPayload={setPayload} /> : (<>
+      {tab === "shape" ? <DataShape manifest={manifest} setManifest={setManifest} summary={summary} payload={p} setPayload={setPayload} rules={rules} /> : (<>
         {Object.entries(scalars).map(([group, paths]) => (
           <fieldset key={group} className="group"><legend>{group}</legend>
             <div className="form-grid">{paths.map((path) => (
@@ -431,8 +432,8 @@ function ListField({ path, def, manifest, value, onChange }: {
 }
 
 // ------------------------------------------------------------------ data dictionary
-function DataShape({ manifest, setManifest, summary, payload, setPayload }: {
-  manifest: Json; setManifest: (m: Json) => void; summary: Summary; payload: Json; setPayload: (p: Json) => void;
+function DataShape({ manifest, setManifest, summary, payload, setPayload, rules }: {
+  manifest: Json; setManifest: (m: Json) => void; summary: Summary; payload: Json; setPayload: (p: Json) => void; rules?: Record<string, Json>;
 }) {
   const [renaming, setRenaming] = useState<{ id: string; to: string } | null>(null);
   const slotById = useMemo(() => Object.fromEntries((manifest.slots ?? []).map((s: Json) => [s.id, s])), [manifest]);
@@ -466,10 +467,18 @@ function DataShape({ manifest, setManifest, summary, payload, setPayload }: {
 
   return (
     <>
+      <div className="contract-explain small">
+        <div><b>Template</b><span className="muted">slides, components, placeholders</span></div>
+        <span aria-hidden>reads →</span>
+        <div className="mid"><b>Data contract</b><span className="muted">this list: names, kinds, columns</span></div>
+        <span aria-hidden>← fills</span>
+        <div><b>Data</b><span className="muted">SQL rules, uploads, the scheduler, parameters</span></div>
+      </div>
+      <p className="small">The contract is the agreement in the middle. The template never talks to the database, and the data side never needs the slides: each only has to match this list. Edit a component and its row here changes; rename or make something optional here and the template follows.</p>
       <p className="small">What the template expects. Rename a component or make it optional here: the preview and the contract update immediately, and your current data follows the rename. <b>Adding or removing fields, or table columns, happens in PowerPoint:</b> type <code>{"{{client.name}}"}</code> where a value goes, or add a column with <code>{"{{.field}}"}</code> in its data row, then upload the deck again (your settings carry over).</p>
       {err && <div className="banner bad small">{err}</div>}
       <table className="grid small">
-        <thead><tr><th>Field</th><th>Kind</th><th>Required</th><th>Details</th><th>Where</th><th></th></tr></thead>
+        <thead><tr><th>Field</th><th>Kind</th><th>Required</th><th>Details</th><th>Shown on</th><th>Filled by</th><th></th></tr></thead>
         <tbody>{Object.entries(summary).filter(([, info]) => info.kind !== "list").map(([path, info]) => {
           const id = path.includes("[].") ? path.split("[].")[1] : path;
           const slot = slotById[id];
@@ -485,6 +494,7 @@ function DataShape({ manifest, setManifest, summary, payload, setPayload }: {
                 : info.kind === "chart" ? <>categories + series{info.series_styles?.length ? ` (styles: ${info.series_styles.join(", ")})` : ""}</>
                 : info.kind === "scalar" && manifest.token_formats?.[path] ? <>shown as <code>{manifest.token_formats[path]}</code></> : ""}</td>
               <td>{slot ? `slide ${slideNo[slot.locator.slide_id] ?? "?"}` : path.startsWith("item.") ? "each repeated slide" : "text in the slides"}</td>
+              <td>{rules?.[path] ? <RuleTag rule={rules[path]} /> : <Badge tone="neutral">parameter</Badge>}</td>
               <td>{slot && !renaming && <button className="link" onClick={() => setRenaming({ id, to: id })}>rename</button>}</td>
             </tr>
           );

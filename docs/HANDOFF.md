@@ -90,6 +90,14 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
   row looks), Highlighting (styles then rules), Data (the rule), More (name in the data, transposed, every cell's text).
   `SlotEditor` takes `part` to render one tab; without it (the Component settings card) it shows all, grouped.
 
+## The data contract in the UI
+- Template reads the contract; the data side (SQL rules, uploads, scheduler, parameters) fills it. The component
+  Data panel shows that chain (On the slide → Data contract → Data side); the SQL is shown for convenience only.
+- `ContractChange` (web) diffs the contract after every manifest edit (`POST /api/contract/diff`, renames guessed by
+  `contract.guess_renames`) and lists changes in plain words with "existing data still works" / "the data must
+  change". A rename from any screen carries its binding and sample data along. The Data form's "Data contract" tab
+  shows each field's source ("Filled by").
+
 ## Open items / next steps
 1. 30 MB uploads: a private Blob store is connected (OIDC; /api/health shows blob_mode "oidc") and the
    server side is verified live (/api/blob/cleanup lists the store). Still to test: a >4 MB browser upload
