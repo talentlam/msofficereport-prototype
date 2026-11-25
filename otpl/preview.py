@@ -59,13 +59,32 @@ def _gotenberg_pdf(pptx: bytes, timeout: int = 50) -> bytes:  # under the functi
 
 def to_pdf(pptx: bytes) -> bytes:
     """The deck as PDF, laid out by LibreOffice. Raises RuntimeError when no renderer is configured."""
+    return to_pdf_report(pptx)[0]
+
+
+def to_pdf_report(pptx: bytes) -> tuple[bytes, dict]:
+    """The deck as PDF plus what the preview did to match PowerPoint: {"filled": [...], "risks": [...]}.
+
+    PowerPoint's automatic chart choices (theme colours, markers, axis ranges) are written into the copy that goes to
+    LibreOffice (renderprep.prepare); `risks` lists slides that may still look different. Raises RuntimeError when
+    no renderer is configured."""
+    from .renderprep import prepare, risks
+
+    try:
+        laid_out, filled = prepare(pptx)
+    except Exception as exc:  # noqa: BLE001 - never block a preview on this
+        laid_out, filled = pptx, [{"slide": 0, "chart": "", "what": f"charts left as they are ({type(exc).__name__})"}]
+    try:
+        warn = risks(pptx)
+    except Exception:  # noqa: BLE001
+        warn = []
     which = renderer()
     if which == "gotenberg":
-        return _gotenberg_pdf(pptx)
+        return _gotenberg_pdf(laid_out), {"filled": filled, "risks": warn}
     if which == "libreoffice":
-        pdf = _local_pdf(pptx)
+        pdf = _local_pdf(laid_out, prepare=False)
         if pdf:
-            return pdf
+            return pdf, {"filled": filled, "risks": warn}
     raise RuntimeError("no high-fidelity renderer here: set OTPL_GOTENBERG_URL or install LibreOffice")
 
 

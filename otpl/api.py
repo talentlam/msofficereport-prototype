@@ -305,20 +305,21 @@ async def datamap_ep(manifest: str = Form(...), bindings: str = Form(""), params
 async def preview_pdf_ep(file: UploadFile | None = File(None), file_blob: str = Form("")):
     """A .pptx laid out by LibreOffice (locally, or the Gotenberg service in OTPL_GOTENBERG_URL), as a PDF for the
     browser to draw with pdf.js. 503 when no renderer is configured: the UI then draws the .pptx itself."""
-    from .preview import renderer, to_pdf
+    from .preview import renderer, to_pdf_report
 
     if renderer() is None:
         raise HTTPException(503, "no high-fidelity renderer configured (OTPL_GOTENBERG_URL) and no local LibreOffice")
     data = await _read(file, "deck", blob_ref=file_blob)
     try:
-        pdf = to_pdf(data)
+        pdf, fidelity = to_pdf_report(data)
     except Exception as exc:  # noqa: BLE001 - renderer down or the file can't be laid out
         raise HTTPException(502, f"the renderer failed: {type(exc).__name__}: {exc}") from exc
     if HOSTED and len(pdf) > MAX_INLINE_OUTPUT:
         if not blobstore.enabled():
             raise HTTPException(413, "the preview PDF is too big to return inline here")
-        return {"download": "/api/blob/download?pathname=" + await blobstore.store_output("preview", pdf, "pdf"), "renderer": renderer()}
-    return {"pdf_b64": base64.b64encode(pdf).decode(), "renderer": renderer()}
+        return {"download": "/api/blob/download?pathname=" + await blobstore.store_output("preview", pdf, "pdf"), "renderer": renderer(),
+                "fidelity": fidelity}
+    return {"pdf_b64": base64.b64encode(pdf).decode(), "renderer": renderer(), "fidelity": fidelity}
 
 
 @app.get("/api/preview/check", dependencies=[Depends(require_key)])

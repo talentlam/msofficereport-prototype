@@ -98,7 +98,7 @@ export async function renderSlides(file: Blob, size: [number, number], width = 9
 
 // ------------------------------------------------------------------ high fidelity: LibreOffice on the server -> PDF -> pdf.js
 let pdfjs: Promise<typeof import("pdfjs-dist")> | null = null;
-function loadPdfJs() {
+export function loadPdfJs() {
   pdfjs ??= (async () => {
     const lib = await import("pdfjs-dist");
     const worker = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
@@ -112,6 +112,8 @@ function loadPdfJs() {
 export async function renderSlidesHiFi(file: Blob, size: [number, number], width = 960): Promise<string[]> {
   const r = await postForm("/api/preview/pdf", { file: file instanceof File ? file : new File([file], "deck.pptx", { type: file.type }) });
   const bytes = r.pdf_b64 ? Uint8Array.from(atob(r.pdf_b64), (c) => c.charCodeAt(0)) : new Uint8Array(await (await getBlob(r.download)).arrayBuffer());
+  if (r.fidelity) fidelityOf.set(file, r.fidelity);
+  pdfOf.set(file, bytes.slice());
   const lib = await loadPdfJs();
   const doc = await lib.getDocument({ data: bytes }).promise;
   const out: string[] = [];
@@ -128,6 +130,14 @@ export async function renderSlidesHiFi(file: Blob, size: [number, number], width
   await doc.destroy();
   return out;
 }
+
+/** What the server did so the preview looks like PowerPoint (`filled`), and slides that may still differ (`risks`). */
+export type Fidelity = { filled: { slide: number; chart: string; what: string }[]; risks: { slide: number; what: string }[] };
+const fidelityOf = new WeakMap<Blob, Fidelity>();
+const pdfOf = new WeakMap<Blob, Uint8Array>();
+export function previewFidelity(file: Blob | null | undefined): Fidelity | null { return file ? fidelityOf.get(file) ?? null : null; }
+/** The laid-out PDF behind a file's preview (for comparing with PowerPoint's own export). */
+export function previewPdf(file: Blob | null | undefined): Uint8Array | null { return file ? pdfOf.get(file) ?? null : null; }
 
 export type RenderedBy = "libreoffice" | "gotenberg" | "browser";
 const renderedBy = new WeakMap<Blob, RenderedBy>();

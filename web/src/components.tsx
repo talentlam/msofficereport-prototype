@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Json } from "./api";
-import { howRendered, useSlideImages } from "./slideRender";
+import { howRendered, previewFidelity, previewPdf, useSlideImages } from "./slideRender";
+import { BAR, compareWithPowerPoint, type SlideMatch } from "./fidelity";
 import { serverRenderer } from "./api";
 
 export const SLOT_COLORS: Record<string, string> = {
@@ -114,6 +115,8 @@ export function SlideView({
   const [grid, setGrid] = useState<Size>(() => stored("otpl.slideSize", compact ? "s" : "m", ["s", "m", "l"] as const));
   const [boxes, setBoxes] = useState(true);
   const [open, setOpen] = useState<number | null>(null); // position in `slides` shown full screen
+  // Scores against PowerPoint's own PDF export of this file (Compare with PowerPoint), by slide number.
+  const [measured, setMeasured] = useState<{ file: Blob; rows: SlideMatch[] } | { file: Blob; busy: true } | { file: Blob; error: string } | null>(null);
   // Render about twice the on-screen size so slides stay sharp in the large view and on high-DPI screens.
   const rendered = useSlideImages(file && mode === "rendered" ? file : null, size, compact ? 1600 : 1920);
   const images = mode === "rendered" ? rendered.images : null;
@@ -134,10 +137,33 @@ export function SlideView({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, slides.length]);
 
+  const fid = rendered.status === "ready" ? previewFidelity(file) : null;
+  const scores = measured && measured.file === file && "rows" in measured ? measured.rows : null;
+  const slideNotes = (n: number) => ({
+    filled: (fid?.filled ?? []).filter((f) => f.slide === n),
+    risks: (fid?.risks ?? []).filter((f) => f.slide === n),
+    score: scores?.find((r) => r.slide === n) ?? null,
+  });
+  const compare = async (ref: File) => {
+    const pdf = previewPdf(file);
+    if (!file || !pdf) return;
+    setMeasured({ file, busy: true });
+    try { setMeasured({ file, rows: await compareWithPowerPoint(ref, pdf) }); }
+    catch (e) { setMeasured({ file, error: String((e as Error)?.message ?? e) }); }
+  };
   const caption = (s: Json) => {
     const spec = slideSpec[s.slide_id];
+    const n = slideNotes(s.index + 1);
     return (<>
       <span>Slide {s.index + 1}</span>
+      {n.score && <span className="help" title={n.score.note ?? (n.score.ok
+        ? "Measured against PowerPoint's own PDF export: the preview matches."
+        : `Measured against PowerPoint's own PDF export: below ${Math.round(BAR * 100)}%, so this slide's preview doesn't look like PowerPoint. The downloaded .pptx is not affected.`)}>
+        <Badge tone={n.score.ok ? "good" : "bad"}>{Math.round(n.score.match * 100)}% like PowerPoint</Badge></span>}
+      {n.risks.length > 0 && <span className="help" title={"This preview may not look like PowerPoint here:\n• " + n.risks.map((r) => r.what).join("\n• ") + "\nThe downloaded .pptx is not affected."}>
+        <Badge tone="warn">preview may differ</Badge></span>}
+      {n.filled.length > 0 && !n.risks.length && !n.score && <span className="help" title={"Left on automatic in the file, so the preview fills in what PowerPoint would draw:\n• " + n.filled.map((f) => f.what).join("\n• ")}>
+        <Badge tone="neutral">PowerPoint defaults</Badge></span>}
       {spec?.section && <Badge tone="neutral">{spec.section}</Badge>}
       {spec?.repeat && <Badge tone="info">repeat: {spec.repeat}</Badge>}
       {spec?.include_if && <Badge tone="info">if: {spec.include_if}</Badge>}
@@ -166,8 +192,18 @@ export function SlideView({
         {rendered.status === "rendering" && (serverRenderer() ? "Laying out the slides with LibreOffice…" : "Rendering slides in your browser…")}
         {rendered.status === "ready" && (howRendered(file) === "browser"
           ? "Click a slide to see it full size. Drawn in your browser (approximate); connect a LibreOffice renderer for an exact layout."
-          : "Click a slide to see it full size. Laid out by LibreOffice: very close to PowerPoint.")}
+          : <>Click a slide to see it full size. Laid out by LibreOffice with PowerPoint's chart defaults filled in.
+            {fid && fid.risks.length > 0 && <> {new Set(fid.risks.map((r) => r.slide)).size} slide(s) marked <em>preview may differ</em>.</>}</>)}
         {rendered.status === "failed" && <>Could not render in the browser ({rendered.error}); showing the wireframe.</>}
+      </span>}
+      {file && mode === "rendered" && rendered.status === "ready" && previewPdf(file) && <span className="row small">
+        <span className="help" title="Export the same .pptx from PowerPoint (File › Export › PDF) and pick it here: each slide of the preview is scored against it, and slides below 95% are marked.">
+          <FilePick label="Compare with PowerPoint PDF…" accept="application/pdf,.pdf" onFile={compare} /></span>
+        {measured?.file === file && "busy" in measured && <span className="muted">Comparing…</span>}
+        {measured?.file === file && "error" in measured && <span className="error-text">Could not compare: {measured.error}</span>}
+        {scores && <span className={scores.every((r) => r.ok) ? "muted" : "error-text"}>
+          {scores.filter((r) => r.ok).length} of {scores.length} slides look like PowerPoint (≥{Math.round(BAR * 100)}%)
+          {scores.some((r) => !r.ok) && <>; below: {scores.filter((r) => !r.ok).map((r) => r.slide).join(", ")}</>}</span>}
       </span>}
     </div>
     <div className={`slides size-${grid}`}>
