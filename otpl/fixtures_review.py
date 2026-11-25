@@ -193,7 +193,7 @@ def sample_manifest(template: bytes | None = None, variant: str = "v1"):
     template = template or build_template(variant)
     d = analyze(template, "monthly-client-review")["manifest"]
     d["slides"][2]["repeat"] = "regions"
-    d["slides"][3]["include_if"] = "incidents.rows"
+    d["slides"][3]["include_if"] = "incidents"
     d["style_map"] = {"negative": {"font_color": "#C00000"}, "highlight": {"fill": "#E8A33D", "bold": True}}
     for slot in d["slots"]:
         if slot["id"] == "sales_table":

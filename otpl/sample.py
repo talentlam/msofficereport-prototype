@@ -515,7 +515,7 @@ def sample_manifest(template: bytes | None = None, variant: str = "v1"):
                 "Fund comparison", "Market commentary", "Important information"]
     for spec, section in zip(d["slides"], sections):
         spec["section"] = section
-    d["slides"][3]["include_if"] = "transactions.rows"  # no trades this quarter: the slide and its contents entry disappear
+    d["slides"][3]["include_if"] = "transactions"  # no trades this quarter: the slide and its contents entry disappear
     d["style_map"] = {"negative": {"font_color": "#C0182C"}, "positive": {"font_color": "#0A7A55"},
                       "income": {"font_color": "#0A7A55"}, "emphasis": {"bold": True}}
     for slot in d["slots"]:

@@ -79,3 +79,20 @@ def test_to_internal_leaves_values_and_groups_alone():
     i = to_internal(M, p)
     assert i["client"] == p["client"] and i["period"] == p["period"]
     assert isinstance(i["holdings"], dict) and "rows" in i["holdings"]
+
+
+def test_include_if_checks_the_data_as_sent():
+    """'Only when there's data in transactions': an empty table (an empty list) drops the slide, whatever the path style."""
+    from otpl.models import Manifest
+
+    p = demo_payload()
+    for path in ("transactions", "transactions.rows"):  # the flat path, and the older nested one
+        d = M.model_dump()
+        for s in d["slides"]:
+            if s.get("include_if"):
+                s["include_if"] = path
+        m = Manifest.model_validate(d)
+        _, full = render(T, m, p, qa=False)
+        _, empty = render(T, m, {**p, "transactions": []}, qa=False)
+        assert empty.slides_out < full.slides_out and not any(f.code == "slide_dropped" for f in full.findings), path
+        assert any(f.code == "slide_dropped" for f in empty.findings)

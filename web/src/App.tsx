@@ -541,7 +541,7 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
             </label>
           </div>
           <h3>Slide structure</h3>
-          {!dev ? <SlideSentences slides={manifest.slides} update={updateSlide} /> : (
+          {!dev ? <SlideSentences slides={manifest.slides} update={updateSlide} slots={manifest.slots} /> : (
           <table className="grid">
             <thead><tr><th>Slide</th><th title="Listed in a table of contents, with its page numbers worked out after pagination">Section (contents)</th><th>Repeat for each item in…</th><th>Include only if…</th></tr></thead>
             <tbody>
@@ -550,7 +550,7 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
                   <td>{i + 1}</td>
                   <td><input placeholder="e.g. Performance" value={s.section ?? ""} onChange={(e) => updateSlide(s.slide_id, { section: e.target.value || null })} /></td>
                   <td><input placeholder="e.g. regions" value={s.repeat ?? ""} onChange={(e) => updateSlide(s.slide_id, { repeat: e.target.value || null })} /></td>
-                  <td><input placeholder="e.g. incidents.rows" value={s.include_if ?? ""} onChange={(e) => updateSlide(s.slide_id, { include_if: e.target.value || null })} /></td>
+                  <td><input placeholder="e.g. transactions" value={s.include_if ?? ""} onChange={(e) => updateSlide(s.slide_id, { include_if: e.target.value || null })} /></td>
                 </tr>
               ))}
             </tbody>
