@@ -12,7 +12,7 @@ export function Logo({ size = 26 }: { size?: number }) {
       <rect x="1.5" y="1.5" width="29" height="29" rx="3" fill="none" stroke="currentColor" strokeWidth="2.5" />
       <rect x="8" y="17" width="4" height="8" fill="currentColor" />
       <rect x="14" y="12" width="4" height="13" fill="currentColor" />
-      <rect x="20" y="8" width="4" height="17" fill="var(--accent)" />
+      <rect x="20" y="8" width="4" height="17" fill="var(--header-accent, var(--accent))" />
     </svg>
   );
 }

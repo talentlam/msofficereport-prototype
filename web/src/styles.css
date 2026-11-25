@@ -3,9 +3,9 @@
      Rebrand by changing this block; components only use these variables. */
   --primary: #0b0c0e;        /* buttons, active states */
   --primary-ink: #ffffff;
-  --header-bg: #0b0c0e;      /* top bar */
+  --header-bg: #0f3d8c;      /* top bar */
   --header-ink: #ffffff;
-  --header-muted: #a3a8b0;
+  --header-muted: #c3d3ef;
   --accent: #1f6feb;         /* highlights, focus, the active step */
   --ink: #111316; --muted: #5d636c; --line: #e2e4e8; --bg: #f3f4f6; --card: #fff;
   --good: #0a7a55; --warn: #a15c00; --bad: #c0182c; --info: #1f6feb;
@@ -21,10 +21,10 @@ code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .small { font-size: 12.5px; } .muted { color: var(--muted); }
 h1 { font-size: 26px; margin: 0 0 8px; } h2 { font-size: 17px; margin: 0; } h3 { font-size: 14px; margin: 18px 0 8px; }
 a { color: var(--info); }
-.top { display: flex; justify-content: space-between; align-items: center; padding: 10px 24px; background: var(--header-bg); color: var(--header-ink); position: sticky; top: 0; z-index: 5; }
+.top { --header-accent: #8ab8ff; display: flex; justify-content: space-between; align-items: center; padding: 10px 24px; background: var(--header-bg); color: var(--header-ink); position: sticky; top: 0; z-index: 5; }
 .top a { color: var(--header-ink); text-decoration: none; opacity: .85; } .top a:hover { opacity: 1; text-decoration: underline; }
 .brand strong { font-weight: 650; letter-spacing: .01em; }
-.brand-tag { color: var(--header-muted); margin-left: 10px; padding-left: 10px; border-left: 1px solid #3a3f46; font-size: 13px; }
+.brand-tag { color: var(--header-muted); margin-left: 10px; padding-left: 10px; border-left: 1px solid rgba(255,255,255,.3); font-size: 13px; }
 .brand { display: flex; gap: 10px; align-items: center; }
 .links { display: flex; gap: 16px; align-items: center; }
 .layout { display: grid; grid-template-columns: 240px 1fr; gap: 20px; padding: 20px; max-width: 1500px; margin: 0 auto; }
