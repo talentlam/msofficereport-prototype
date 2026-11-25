@@ -21,8 +21,8 @@ HOW_TO_SEND = {
     "date": "an ISO date string: \"2026-09-30\"",
     "boolean": "true or false",
     "rich_text": "a string with light Markdown (**bold**, *italic*, [links](https://…), \"- \" bullets), or a list of runs",
-    "table": "an object with \"rows\": a list of {\"row_type\", \"cells\": {column: value}} (see the JSON shape)",
-    "chart": "an object with \"categories\" (labels) and \"series\": [{\"name\", \"values\"}] (see the JSON shape)",
+    "table": "a table: a list of rows, each row an object whose keys are the columns (what SELECT returns; a spreadsheet's rows); row_type optional",
+    "chart": "a table: one row per category with one column per series (or category, series, value); scatter: series, x, y[, size]; waterfall: label, value, kind",
     "image": "a data: URI or base64 PNG/JPEG, or {\"data_uri\", \"fit\"}",
     "list": "a list with one object per repeated slide",
 }
@@ -80,11 +80,34 @@ def _trim(v: Any, rows: int = 2) -> Any:
     if isinstance(v, dict) and isinstance(v.get("series"), list):
         cats = (v.get("categories") or [])[:4]
         return {**v, "categories": cats, "series": [{**s, "values": (s.get("values") or [])[:4]} if isinstance(s, dict) else s for s in v["series"][:2]]}
-    if isinstance(v, list):
-        return [_trim(x) for x in v[:1]]
+    if isinstance(v, list):  # a table (rows) or a repeated list: the first few
+        return [_trim(x) for x in v[:rows if v and isinstance(v[0], dict) and all(not isinstance(x, (dict, list)) for x in v[0].values()) else 1]]
     if isinstance(v, str) and len(v) > 160:
         return v[:160] + "…"
     return v
+
+
+def _names(xs: list, n: int = 3) -> str:
+    xs = [str(x) for x in xs if x is not None]
+    return ", ".join(xs) if len(xs) <= n + 1 else ", ".join(xs[:n]) + f", … ({len(xs)} in all)"
+
+
+def chart_description(slot, human: str) -> str:
+    """What the chart needs, in words, from its own data: '4 categories (Category 1, …) x 3 series (Series 1, …)'."""
+    sm = slot.sample or {}
+    if slot.chart_kind == "waterfall":
+        rows = sm.get("rows") or []
+        return f"{human if 'waterfall' in human.lower() else human + ' waterfall'}: one row per bar ({_names([r.get('label') for r in rows])}) with label, value and kind (start / change / total)"
+    if slot.chart_kind in ("xy", "bubble"):
+        ser = sm.get("series") or []
+        what = "x, y and size" if slot.chart_kind == "bubble" else "x and y"
+        kind = "bubble" if slot.chart_kind == "bubble" else "scatter"
+        return f"{human if kind in human.lower() else human + ' ' + kind} chart: {len(ser)} series ({_names([x.get('name') for x in ser])}), one point per row with {what}"
+    cats, ser = sm.get("categories") or [], sm.get("series") or []
+    if not cats and not ser:
+        return f"{human} chart: categories along the axis and one series per line/bar group"
+    return (f"{human} chart: {len(cats)} categories ({_names(cats)}) x {len(ser)} series ({_names([x.get('name') for x in ser])}); "
+            "one number per category and series")
 
 
 def _slot_description(slot, human: str) -> str:
@@ -102,7 +125,7 @@ def _slot_description(slot, human: str) -> str:
             s += f"; one column per entry in \"columns\" ({', '.join(rc.fields) or 'name'})"
         return s
     if isinstance(slot, ChartSlot):
-        return f"{human} chart: categories along the axis and one series per line/bar group"
+        return chart_description(slot, human)
     if isinstance(slot, ImageSlot):
         return f"{human} picture"
     if isinstance(slot, TextSlot):
@@ -134,10 +157,14 @@ def suggest(m: Manifest, payload: dict | None = None) -> dict[str, dict]:
         human = humanize(slot.id)
         t = {"table": "table", "chart": "chart", "image": "image", "rich_text": "rich_text", "text": "text"}.get(slot.type, "text")
         real = payload.get(slot.id) if isinstance(payload, dict) and slot.locator.slide_id not in repeats else None
+        from .flat import chart_to_flat, table_to_flat, table_to_internal
+
+        flat = (table_to_flat if isinstance(slot, TableSlot) else chart_to_flat if isinstance(slot, ChartSlot) else (lambda _s, x: x))
         out[key] = {"description": slot.description or _slot_description(slot, human), "type": t,
-                    "example": _trim(copy.deepcopy(real) if real is not None else _sample_slot(slot))}
+                    "example": _trim(flat(slot, copy.deepcopy(real) if real is not None else _sample_slot(slot)))}
         if isinstance(slot, TableSlot):
-            rows = (real or {}).get("rows") if isinstance(real, dict) else None
+            real_t = table_to_internal(slot, real) if isinstance(real, list) else real
+            rows = (real_t or {}).get("rows") if isinstance(real_t, dict) else None
             for c in [*slot.columns, *slot.fields]:
                 fmt = slot.column_formats.get(c)
                 ex = next((r.get("cells", r).get(c) for r in rows or [] if isinstance(r, dict) and isinstance(r.get("cells", r), dict)

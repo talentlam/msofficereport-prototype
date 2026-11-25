@@ -88,7 +88,9 @@ def _context(manifest: dict, slot_id: str | None, payload: dict | None) -> str:
     sample = {}
     for s in focus:
         v = (payload or {}).get(s["id"])
-        if isinstance(v, dict) and isinstance(v.get("rows"), list):
+        if isinstance(v, list):  # the flat contract: rows
+            sample[s["id"]] = {"rows": v[:4], "row_count": len(v)}
+        elif isinstance(v, dict) and isinstance(v.get("rows"), list):
             sample[s["id"]] = {"rows": v["rows"][:4], "row_count": len(v["rows"])}
     out = "Template settings:\n" + json.dumps(brief, indent=1, default=str)
     if sample:

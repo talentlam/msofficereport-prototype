@@ -35,6 +35,9 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
     if validate:
         for err in validate_payload(manifest, payload):
             report.add("error", "contract", f"{err['path']}: {err['message']}")
+    from .flat import to_internal
+
+    payload = to_internal(manifest, payload)  # the flat contract (rows and columns) -> the shapes the renderer draws from
     prs = Presentation(io.BytesIO(template))
     resolver = FontResolver(prs)
     report.slides_in = len(prs.slides)

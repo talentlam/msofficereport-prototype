@@ -27,49 +27,37 @@ def _slot_schema(slot, m: Manifest) -> dict:
     if isinstance(slot, TextSlot):
         return {"type": ["string", "number"]} if slot.type == "text" else RICH_TEXT
     if isinstance(slot, TableSlot):
+        # a table: a list of rows, each row's keys are the columns (what SELECT ... returns; a spreadsheet's rows)
         style_keys = sorted({*slot.style_map, *m.style_map})
-        cell_props = {c: dict(SCALAR) for c in [*slot.columns, *slot.fields]}
+        cols = {c: dict(SCALAR) for c in [*slot.columns, *slot.fields]}
         rc = slot.repeat_columns
-        extra: dict = {}
-        if rc is not None:
-            # the repeated column's fields may hold one value per column
-            for c in {slot.columns[rc.proto_col]} if rc.proto_col < len(slot.columns) else set():
-                cell_props[c] = {"anyOf": [SCALAR, {"type": "array", "items": SCALAR}]}
-            extra = {"columns": {"type": "array", "description": "one entry per repeated column (e.g. per fund)", "items": {
-                "type": "object", "properties": {f: SCALAR for f in rc.fields}}}}
-        return {
-            "type": "object", "required": ["rows", *(["columns"] if rc else [])], "additionalProperties": False,
-            "properties": {**extra, "rows": {"type": "array", "items": {
-                "type": "object", "required": ["cells"], "additionalProperties": False,
-                "properties": {
-                    "row_type": {"enum": list(slot.row_types)},
-                    "cells": {"type": "object", "properties": cell_props, "additionalProperties": False},
-                    "style": {"anyOf": [{"enum": style_keys}, {"type": "object", "additionalProperties": {"enum": style_keys}}]} if style_keys else {"type": ["string", "object"]},
-                    "raw_style": {"type": "object"},
-                }}}},
-        }
+        if rc is not None:  # transposed: one row per cell -- labels, the column's fields (e.g. fund) and its value
+            cols.update({f: dict(SCALAR) for f in (rc.fields or ["name"])})
+        props = {"row_type": {"enum": list(slot.row_types), "description": "which kind of row (detail, subtotal, total, ...); default the first"},
+                 **cols}
+        if rc is None:
+            props["style"] = ({"anyOf": [{"enum": style_keys}, {"type": "object", "additionalProperties": {"enum": style_keys}}]} if style_keys
+                              else {"type": ["string", "object"]})
+            props["raw_style"] = {"type": "object"}
+        return {"type": "array", "items": {"type": "object", "additionalProperties": False, "properties": props}}
     if isinstance(slot, ChartSlot):
         if slot.chart_kind == "waterfall":
-            row = {"type": "object", "required": ["label", "value"], "additionalProperties": False, "properties": {
+            return {"type": "array", "items": {"type": "object", "required": ["label", "value"], "additionalProperties": False, "properties": {
                 "label": {"type": ["string", "number"]}, "value": {"type": ["number", "null"]},
-                "kind": {"enum": ["start", "change", "total"], "description": "start: the opening bar; change: a rise or fall; total: a (sub)total bar"}}}
-            return {"type": "object", "required": ["rows"], "additionalProperties": False, "properties": {"rows": {"type": "array", "items": row}}}
+                "kind": {"enum": ["start", "change", "total"], "description": "start: the opening bar; change: a rise (+) or fall (-); total: a (sub)total bar"}}}}
         if slot.chart_kind in ("xy", "bubble"):
-            width = 3 if slot.chart_kind == "bubble" else 2  # bubble points are [x, y, size]
-            ser = {"type": "object", "required": ["name", "points"], "properties": {
-                "name": {"type": "string"}, "points": {"type": "array", "items": {"type": "array", "minItems": width, "maxItems": width, "items": {"type": ["number", "null"]}}},
-                "style": {"enum": list(slot.series_styles)} if slot.series_styles else {"type": "string"}}}
-            return {"type": "object", "required": ["series"], "properties": {"series": {"type": "array", "items": ser}}}
-        ser = {"type": "object", "required": ["name", "values"], "additionalProperties": False, "properties": {
-            "name": {"type": "string"}, "values": {"type": "array", "items": {"type": ["number", "null"]}},
-            "style": {"enum": list(slot.series_styles)} if slot.series_styles else {"type": "string"}}}
-        return {"type": "object", "required": ["categories", "series"], "additionalProperties": False, "properties": {
-            "categories": {"type": "array", "items": {"type": ["string", "number"]}},
-            "series": {"type": "array", "minItems": 1, "items": ser},
-            "number_format": {"type": "string"},
-            "highlight": {"type": "array", "items": {"type": "object", "required": ["category"], "properties": {
-                "category": {"type": ["string", "number"]}, "style": {"type": "string"}, "series": {"type": "integer"}}}},
-        }}
+            props = {"series": {"type": ["string", "number"]}, "x": {"type": ["number", "null"]}, "y": {"type": ["number", "null"]}}
+            if slot.chart_kind == "bubble":
+                props["size"] = {"type": ["number", "null"]}
+            return {"type": "array", "items": {"type": "object", "required": ["x", "y"], "additionalProperties": False, "properties": props}}
+        names = [str(x.get("name")) for x in ((slot.sample or {}).get("series") or [])]
+        props = {"category": {"type": ["string", "number"], "description": "the axis label of this row"},
+                 **{n: {"type": ["number", "null"], "description": f"series '{n}'"} for n in names},
+                 "highlight": {"type": "string", "description": "a style name to highlight this category's point (optional)"},
+                 "series": {"type": ["string", "number"], "description": "long form only: the series of this row"},
+                 "value": {"type": ["number", "null"], "description": "long form only: the value of this row"}}
+        return {"type": "array", "description": "one row per category with one column per series (or long form: category, series, value)",
+                "items": {"type": "object", "properties": props, "additionalProperties": {"type": ["number", "null"]}}}
     if isinstance(slot, ImageSlot):
         return {"anyOf": [{"type": "string"}, {"type": "object", "properties": {
             "data_uri": {"type": "string"}, "base64": {"type": "string"}, "fit": {"enum": ["contain", "cover", "stretch"]}}}]}
@@ -143,11 +131,8 @@ def _annotate(root: dict, m: Manifest) -> None:
                 cur = cur.get("items", {})
             if part in (cur.get("properties") or {}):
                 cur = cur["properties"][part]
-            elif "rows" in (cur.get("properties") or {}):  # a table column: rows[].cells.<column>
-                cells = cur["properties"]["rows"]["items"]["properties"]["cells"]["properties"]
-                if part not in cells:
-                    return None
-                cur = cells[part]
+            elif cur.get("type") == "array" and part in ((cur.get("items") or {}).get("properties") or {}):  # a table column
+                cur = cur["items"]["properties"][part]
             else:
                 return None
         return cur
@@ -170,6 +155,10 @@ def _annotate(root: dict, m: Manifest) -> None:
 
 
 def validate_payload(m: Manifest, payload: Any) -> list[dict]:
+    """Check a payload against the (flat) contract. An older nested payload is read as its flat equivalent first."""
+    from .flat import to_flat
+
+    payload = to_flat(m, payload)
     v = Draft202012Validator(contract_schema(m))
     out = []
     for e in sorted(v.iter_errors(payload), key=lambda e: list(e.absolute_path)):
@@ -258,7 +247,9 @@ def sample_payload(m: Manifest) -> dict:
             if slot.locator.slide_id == sid and not isinstance(slot, TocSlot):
                 item[slot.id] = _sample_slot(slot)
         put(out, rpath, [item, item])
-    return out
+    from .flat import to_flat
+
+    return to_flat(m, out)  # the contract is flat: single values, or tables as lists of rows
 
 
 # ------------------------------------------------------------------ contract diff

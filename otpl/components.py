@@ -226,13 +226,15 @@ def catalog() -> list[dict]:
 
 def sample_value(c: dict, slot_id: str) -> Any:
     """Example data for the component under `slot_id` (what's seeded into the data form)."""
+    from .flat import chart_flat, rows_flat
+
     kind = c["kind"]
-    if kind == "table":
-        return copy.deepcopy(c["sample"])
+    if kind == "table":  # the flat contract: rows whose keys are the columns
+        return rows_flat(copy.deepcopy(c["sample"]))
     if kind == "chart":
         if c["chart"] == "xy":
-            return {"series": [{"name": n, "points": [list(p) for p in pts]} for n, pts in c["series"]]}
-        return {"categories": list(c["categories"]), "series": [{"name": n, "values": list(v)} for n, v in c["series"]]}
+            return chart_flat({"series": [{"name": n, "points": [list(p) for p in pts]} for n, pts in c["series"]]})
+        return chart_flat({"categories": list(c["categories"]), "series": [{"name": n, "values": list(v)} for n, v in c["series"]]})
     if kind == "kpi":
         return {f: v for f, _, v in c["fields"]}
     if kind == "kpi_row":

@@ -429,3 +429,7 @@ h4.slot-part { margin: 18px 0 4px; padding-top: 10px; border-top: 1px solid var(
 .slide-inline .slide-editor > .card-head > .row, .slide-inline .slide-editor > .editor-bar { margin-top: 0; margin-bottom: 4px; }
 .slide-inline .slide-editor .editor-bar .row { margin: 0; }
 .layout.editing { max-width: 1880px; }
+.chart-contract { margin: 6px 0; display: flex; flex-direction: column; gap: 4px; }
+.chart-contract table { width: auto; max-width: 100%; }
+.chart-contract td, .chart-contract th { font-size: 12px; padding: 2px 8px; }
+.chart-contract pre.code { max-height: 200px; font-size: 11px; }

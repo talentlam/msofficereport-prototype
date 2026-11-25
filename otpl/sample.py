@@ -498,7 +498,10 @@ def fund_comparison(funds: list[dict]) -> dict:
 
 
 def sample_payload(transactions: int | None = None, portfolio_id: str = "GBP") -> dict[str, Any]:
-    return payload_from_data(portfolio_data(portfolio_id, transactions))
+    """The sample's data in the flat contract: single values, and every table and chart as a list of rows."""
+    from .flat import auto_flat
+
+    return auto_flat(payload_from_data(portfolio_data(portfolio_id, transactions)))
 
 
 def sample_manifest(template: bytes | None = None, variant: str = "v1"):

@@ -98,7 +98,9 @@ def test_contract_and_sample_payload_for_a_repeated_column():
 
     m = Manifest.model_validate(analyze(T)["manifest"])
     sp = sample_payload(m)
-    assert len(sp["fund_stats"]["columns"]) == 3 and isinstance(sp["fund_stats"]["rows"][0]["cells"]["value"], list)
+    rows = sp["fund_stats"]  # long form: one row per statistic and fund
+    field = (next(s for s in m.slots if s.id == "fund_stats").repeat_columns.fields or ["name"])[0]
+    assert len({r[field] for r in rows}) == 3 and all(not isinstance(v, list) for r in rows for v in r.values())
     assert validate_payload(m, sp) == [] and validate_payload(m, _payload(5)) == []
     data, rep = render(T, m, sp)
     assert rep.ok
@@ -113,10 +115,14 @@ def test_matrix_shape_from_long_sql_rows():
           ('Fund B', 'Duration (yrs)', 4.5, 'number', 3)
         ) t(fund, statistic, value, kind, sort) ORDER BY sort, fund"""}}}
     payload, _ = resolve_bindings(spec, None)
-    v = payload["fund_stats"]
+    rows = payload["fund_stats"]  # the query's own rows: one per statistic and fund
+    assert rows[-1] == {"row_type": "number", "statistic": "Duration (yrs)", "fund": "Fund B", "value": 4.5}
+    m = Manifest.model_validate(analyze(T)["manifest"])
+    from otpl.flat import table_to_internal
+
+    v = table_to_internal(next(s for s in m.slots if s.id == "fund_stats"), rows)
     assert v["columns"] == [{"fund": "Fund A"}, {"fund": "Fund B"}]
     assert v["rows"][2] == {"row_type": "number", "cells": {"statistic": "Duration (yrs)", "value": [None, 4.5]}}
-    m = Manifest.model_validate(analyze(T)["manifest"])
     data, rep = render(T, m, payload)
     assert rep.ok
     assert _tables(data)[0][1][3] == ["Duration (yrs)", "", "4.5"]
@@ -138,11 +144,11 @@ def test_sample_sql_matches_the_sample_data():
         sql, _ = resolve_bindings(SAMPLE_BINDINGS, sample_data_workbook(), {"portfolio_id": pid})
         py = sample_payload(portfolio_id=pid)
         assert sql["fund_groups"] == py["fund_groups"] and sql["fund_comparison"] == py["fund_comparison"]
-    rows = sql["fund_groups"]["rows"]
+    rows = sql["fund_groups"]  # flat rows: the columns at the top level
     kinds = [r["row_type"] for r in rows]
     assert kinds[0] == "group0" and kinds[-1] == "total" and kinds.count("subtotal") == kinds.count("group0")
-    fi = next(r for r in rows if r["cells"].get("fund") == "Total fixed income")["cells"]
-    members = [r["cells"] for r in rows if r["row_type"] == "detail"][3:5]  # GGP has two fixed income funds
+    fi = next(r for r in rows if r.get("fund") == "Total fixed income")
+    members = [r for r in rows if r["row_type"] == "detail"][3:5]  # GGP has two fixed income funds
     assert fi["market_value"] == sum(m["market_value"] for m in members)  # summed
     weighted = sum(m["duration"] * m["market_value"] for m in members) / sum(m["market_value"] for m in members)
     assert abs(fi["duration"] - weighted) < 0.01  # market-value-weighted average, not a plain average

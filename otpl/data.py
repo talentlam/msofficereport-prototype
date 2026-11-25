@@ -129,7 +129,9 @@ def payload_from_excel(xlsx: bytes, manifest: Manifest) -> dict:
                     item[slot.id] = {"rows": [{"cells": {c: r[c] for c in slot.columns if r.get(c) is not None},
                                                **({"row_type": r["row_type"]} if r.get("row_type") else {})} for r in rows]}
         _put(out, rpath, items)
-    return out
+    from .flat import to_flat
+
+    return to_flat(manifest, out)  # the flat contract: tables and charts as rows
 
 
 def excel_payload_template(manifest: Manifest) -> bytes:
@@ -137,7 +139,9 @@ def excel_payload_template(manifest: Manifest) -> bytes:
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
 
-    sample = sample_payload(manifest)
+    from .flat import to_internal
+
+    sample = to_internal(manifest, sample_payload(manifest))  # the sheets below lay out each table and chart
     wb = Workbook()
     ws = wb.active
     ws.title = "fields"
@@ -336,16 +340,19 @@ def _resolve(path: str, b: dict, params: dict, srcs: dict, log: list, item: dict
                 for sub, sb in b["each"].items():
                     it[sub] = _resolve(f"{path}[].{sub}", sb, p2, srcs, log, it)
         return rows
+    # tables and charts come out flat (the data contract): one object per row, its keys the columns
+    from .flat import chart_flat, rows_flat
+
     if shape == "table":
-        return {"rows": _shape_table(rows, b.get("map") or {})}
+        return rows_flat({"rows": _shape_table(rows, b.get("map") or {})})
     if shape == "chart":
-        return _shape_chart(rows, b)
+        return chart_flat(_shape_chart(rows, b))
     if shape == "points":
-        return _shape_points(rows, b.get("map") or {})
+        return chart_flat(_shape_points(rows, b.get("map") or {}))
     if shape == "steps":
-        return {"rows": _shape_steps(rows, b.get("map") or {})}
+        return _shape_steps(rows, b.get("map") or {})
     if shape == "matrix":
-        return _shape_matrix(rows, b.get("map") or {})
+        return rows_flat(_shape_matrix(rows, b.get("map") or {}))
     raise ValueError(f"{path}: unknown shape '{shape}'")
 
 

@@ -54,7 +54,7 @@ def test_api_end_to_end():
     assert raw.headers["X-Render-Ok"] == "true" and raw.content[:2] == b"PK"
     res = client.post("/api/resolve", files={"data": ("d.xlsx", base64.b64decode(s["files"]["data"]))},
                       data={"bindings": s["bindings"], "params": json.dumps({"portfolio_id": "GGP"}), "manifest": json.dumps(s["manifest"])}).json()
-    assert res["errors"] == [] and len(res["payload"]["transactions"]["rows"]) == 32  # 31 trades + net cash flow
+    assert res["errors"] == [] and len(res["payload"]["transactions"]) == 32  # 31 trades + net cash flow
     r = client.post("/api/render", files={"template": ("t.pptx", t1)},
                     data={"manifest": json.dumps(s["manifest"]), "payload": json.dumps(res["payload"])}).json()
     assert r["report"]["ok"], r["report"]["findings"]

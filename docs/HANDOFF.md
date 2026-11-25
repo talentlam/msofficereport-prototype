@@ -136,6 +136,16 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
   size, unless the user has scrolled away. The left nav scrolls itself, and shrinks to icons while editing on
   screens under 1500px. Checked with a 10-scenario x 7-viewport Playwright pass (all green).
 
+## The flat data contract
+- Every field is a single value or a table: a list of rows whose keys are the columns (what `SELECT a, b, c` returns,
+  what a spreadsheet pastes as). Tables `[{row_type?, col...}]`; transposed tables one row per cell
+  `[{row_type?, statistic, fund, value}]`; category charts `[{category, <series>: n, highlight?}]` (or long
+  `category, series, value`); scatter/bubble `[{series, x, y, size?}]`; waterfall `[{label, value, kind}]`.
+- `otpl/flat.py` converts both ways. The engine and the values preview call `to_internal` at the door; validation
+  reads older nested payloads as their flat equivalent (`to_flat`), so saved library versions keep working. Sample
+  payloads, Excel import, SQL rule results and the data form all produce the flat contract; the form's grids convert
+  at the edge (`web/src/flat.ts`). The sample deck renders byte-identically from either form.
+
 ## Open items / next steps
 1. 30 MB uploads: a private Blob store is connected (OIDC; /api/health shows blob_mode "oidc") and the
    server side is verified live (/api/blob/cleanup lists the store). Still to test: a >4 MB browser upload

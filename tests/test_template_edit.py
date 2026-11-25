@@ -196,7 +196,7 @@ def test_display_copy_fills_components_with_values():
     returns = next(sh for sh in prs.slides.get(261).shapes if sh.name == "slot:returns")
     texts = [c.text for r in returns.table.rows for c in r.cells]
     assert not any("{{" in t or "‹" in t for t in texts) and len(returns.table.rows) == len(_shape(T, 261, returns.shape_id).table.rows)
-    first = pl["returns"]["rows"][0]
+    first = pl["returns"][0]  # flat rows
     assert (first.get("cells") or first)["period"] in texts
     commentary = next(sh for s in prs.slides for sh in s.shapes if sh.name == "slot:market_commentary")
     assert "Global equities" in commentary.text_frame.text
