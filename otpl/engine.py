@@ -35,8 +35,9 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
     if validate:
         for err in validate_payload(manifest, payload):
             report.add("error", "contract", f"{err['path']}: {err['message']}")
-    from .flat import to_internal
+    from .flat import to_flat, to_internal
 
+    flat_payload = to_flat(manifest, payload)  # conditions read the data as rows: an empty table is an empty list
     payload = to_internal(manifest, payload)  # the flat contract (rows and columns) -> the shapes the renderer draws from
     prs = Presentation(io.BytesIO(template))
     resolver = FontResolver(prs)
@@ -56,7 +57,11 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
         spec = spec_by_id.get(slide.slide_id)
         sid = slide.slide_id
         if spec and spec.include_if:
-            v = T.lookup(payload, spec.include_if, None)
+            # checked on the data as sent: an empty table is an empty list (an older "x.rows" path still works)
+            path = spec.include_if
+            v = T.lookup(flat_payload, path, None)
+            if v is None and path.endswith(".rows"):
+                v = T.lookup(flat_payload, path[: -len(".rows")], None)
             if not v:
                 report.add("info", "slide_dropped", f"slide dropped: '{spec.include_if}' is empty", slide=sid)
                 delete_slide(prs, slide)

@@ -94,7 +94,9 @@ export function TextSentences({ slot, update }: { slot: Json; update: (p: Json) 
 }
 
 // ------------------------------------------------------------------ B. slides
-export function SlideSentences({ slides, update }: { slides: Json[]; update: (slideId: number, p: Json) => void }) {
+export function SlideSentences({ slides, update, slots = [] }: { slides: Json[]; update: (slideId: number, p: Json) => void; slots?: Json[] }) {
+  // "appears only when there's data in ...": start from a table or chart on that slide (a list in the data)
+  const firstData = (slideId: number) => slots.find((x) => x.locator?.slide_id === slideId && (x.type === "table" || x.type === "chart"))?.id ?? "";
   return (
     <div className="sentences">
       {slides.map((s: Json, i: number) => (
@@ -104,7 +106,7 @@ export function SlideSentences({ slides, update }: { slides: Json[]; update: (sl
             options={[["not", "isn't listed in the contents"], ["listed", "is listed in the contents as"]]} />
           {s.section != null && <> “<Text label={`Slide ${i + 1} section`} value={s.section} width={170} onChange={(v) => update(s.slide_id, { section: v || null })} />”</>}
           , appears{" "}
-          <Pick label={`Slide ${i + 1} appears`} value={s.include_if ? "if" : "always"} onChange={(v) => update(s.slide_id, { include_if: v === "if" ? "transactions.rows" : null })}
+          <Pick label={`Slide ${i + 1} appears`} value={s.include_if ? "if" : "always"} onChange={(v) => update(s.slide_id, { include_if: v === "if" ? (firstData(s.slide_id) || "a_table") : null })}
             options={[["always", "always"], ["if", "only when there's data in"]]} />
           {s.include_if != null && <> <Text label={`Slide ${i + 1} include if`} value={s.include_if} width={150} onChange={(v) => update(s.slide_id, { include_if: v || null })} /></>}
           {" "}and is{" "}
