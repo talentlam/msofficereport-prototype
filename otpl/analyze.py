@@ -18,6 +18,16 @@ from .ooxml import iter_shapes
 from .render import XY_TYPES
 from .template_edit import paragraphs
 
+def _auto_field(sh) -> bool:
+    """Slide number, date and footer placeholders: PowerPoint fills them itself, so they aren't hard-coded data."""
+    from pptx.enum.shapes import PP_PLACEHOLDER
+
+    if sh.is_placeholder and sh.placeholder_format.type in (PP_PLACEHOLDER.SLIDE_NUMBER, PP_PLACEHOLDER.DATE, PP_PLACEHOLDER.FOOTER):
+        return True
+    return sh.has_text_frame and any(f.get("type", "").startswith(("slidenum", "datetime"))
+                                     for f in sh.text_frame._txBody.iter("{http://schemas.openxmlformats.org/drawingml/2006/main}fld"))
+
+
 _DATAISH = re.compile(r"(\d[\d,.]*\s*%?|\$\s?\d|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\bq[1-4]\b|\b20\d\d\b)", re.I)
 
 
@@ -358,7 +368,8 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
             elif kind == "text" and explicit:
                 sid = unique(slugify(base_name))
                 slots.append(TextSlot(id=sid, locator=loc, type="rich_text"))
-            elif kind == "text" and not T.find_tokens(sh.text_frame.text) and _DATAISH.search(sh.text_frame.text or "") and not info["title"]:
+            elif kind == "text" and not T.find_tokens(sh.text_frame.text) and _DATAISH.search(sh.text_frame.text or "") and not info["title"] \
+                    and not _auto_field(sh):
                 candidates.append({"slide": idx + 1, "shape_id": sh.shape_id, "name": sh.name, "kind": "text",
                                    "reason": "text looks like data (numbers/dates) but has no tokens", "confidence": 0.6})
             elif kind == "picture":
