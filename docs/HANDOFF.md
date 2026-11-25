@@ -98,6 +98,18 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
   change". A rename from any screen carries its binding and sample data along. The Data form's "Data contract" tab
   shows each field's source ("Filled by").
 
+## Charts
+- `otpl/chartdata.py` reads any chart's data from the XML (`read_chart`) and writes bubble, stock and
+  pie-of-pie / bar-of-pie charts (`write_chart`: series caches + embedded workbook); python-pptx's `replace_data`
+  still writes the common plots. The analyzer stores each chart's own data in `ChartSlot.sample`, so previews and
+  sample payloads look exactly like the design (axes, bar widths, radar shape).
+- `tests/test_chart_fidelity.py` over the generated gallery in `tests/chart_gallery.py` (13 families): decomposition,
+  data + workbook agreement for same/more/fewer data, no new Open XML errors, and a pixel round trip (LibreOffice,
+  zero tolerance, >= 99.5% of the chart area; all are 100%). Run it for every build.
+- Known renderer limits (LibreOffice/Gotenberg, not the .pptx): a 100%-stacked line with decimal values can lose
+  parts of the top (100%) line to floating-point clipping; LibreOffice < 24.8 draws pie-of-pie as a plain pie
+  (Gotenberg 8 ships 26.x and draws it). Stock charts take 3 or 4 series (schema).
+
 ## Open items / next steps
 1. 30 MB uploads: a private Blob store is connected (OIDC; /api/health shows blob_mode "oidc") and the
    server side is verified live (/api/blob/cleanup lists the store). Still to test: a >4 MB browser upload

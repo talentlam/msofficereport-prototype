@@ -327,11 +327,11 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
                 warnings += [{"level": "info", "code": "table_note", "message": f"{sid}: {n}", "slot": sid} for n in notes]
             elif kind == "chart":
                 sid = unique(slugify(base_name) if (explicit or not _is_default_name(base_name)) else f"chart_s{idx + 1}")
-                ch = sh.chart
-                plots = [p.tag.split("}")[1] for p in ch._chartSpace.findall(".//{http://schemas.openxmlformats.org/drawingml/2006/chart}plotArea/*") if p.tag.endswith("Chart")]
-                series = [s.name for p in ch.plots for s in p.series]
-                cats = list(ch.plots[0].categories) if ch.plots and ch.chart_type not in XY_TYPES else []
-                slots.append(ChartSlot(id=sid, locator=loc, chart_kind="xy" if ch.chart_type in XY_TYPES else "category",
+                from .chartdata import read_chart
+
+                rc = read_chart(sh.chart_part._element)  # straight from the XML: every chart type, no python-pptx plot lookup
+                plots, series, cats = rc["plots"], rc["series"], rc["categories"]
+                slots.append(ChartSlot(id=sid, locator=loc, chart_kind=rc["kind"], sample=rc["data"],
                                        series_styles={slugify(n): k for k, n in enumerate(series)} if len(series) > 1 else {}))
                 info["chart"] = {"plots": plots, "series": series, "categories": [str(c) for c in cats]}
                 if len(plots) > 1:

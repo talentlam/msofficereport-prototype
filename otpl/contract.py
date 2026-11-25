@@ -49,9 +49,10 @@ def _slot_schema(slot, m: Manifest) -> dict:
                 }}}},
         }
     if isinstance(slot, ChartSlot):
-        if slot.chart_kind == "xy":
+        if slot.chart_kind in ("xy", "bubble"):
+            width = 3 if slot.chart_kind == "bubble" else 2  # bubble points are [x, y, size]
             ser = {"type": "object", "required": ["name", "points"], "properties": {
-                "name": {"type": "string"}, "points": {"type": "array", "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}},
+                "name": {"type": "string"}, "points": {"type": "array", "items": {"type": "array", "minItems": width, "maxItems": width, "items": {"type": ["number", "null"]}}},
                 "style": {"enum": list(slot.series_styles)} if slot.series_styles else {"type": "string"}}}
             return {"type": "object", "required": ["series"], "properties": {"series": {"type": "array", "items": ser}}}
         ser = {"type": "object", "required": ["name", "values"], "additionalProperties": False, "properties": {
@@ -205,6 +206,15 @@ def _sample_slot(slot) -> Any:
             return {"columns": [{f: f"{f.replace('_', ' ').title()} {i}" for f in (rc.fields or ["name"])} for i in (1, 2, 3)], "rows": rows}
         return {"rows": rows}
     if isinstance(slot, ChartSlot):
+        if slot.sample and slot.sample.get("series"):  # the template's own data: the preview looks like the design
+            out = copy.deepcopy(slot.sample)
+            keys = list(slot.series_styles)
+            for k, ser in enumerate(out["series"]):
+                if k < len(keys):
+                    ser["style"] = keys[k]
+            return out
+        if slot.chart_kind == "bubble":
+            return {"series": [{"name": "Series 1", "points": [[1, 2, 3], [2, 3, 5], [3, 5, 4]]}]}
         if slot.chart_kind == "xy":
             return {"series": [{"name": "Series 1", "points": [[1, 2], [2, 3], [3, 5]]}]}
         names = list(slot.series_styles) or ["series_1"]

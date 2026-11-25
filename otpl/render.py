@@ -442,6 +442,23 @@ def fill_chart(gframe, slot: ChartSlot, value: dict, styles: dict[str, StyleSpec
     snapshot = []
     for ser in _sers(chart):
         snapshot.append((copy.deepcopy(ser.find(f"{C}spPr")), copy.deepcopy(ser.find(f"{C}marker"))))
+    from .chartdata import CUSTOM_PLOTS, kind_of, plot_kinds, write_chart
+
+    kinds = plot_kinds(chart._chartSpace)
+    if CUSTOM_PLOTS & set(kinds):  # bubble, stock, pie-of-pie: python-pptx can't rewrite these, so write the XML directly
+        from .ooxml import unlink_external_chart_data
+
+        linked = unlink_external_chart_data(gframe.chart_part)
+        if linked:
+            report.add("info", "chart_unlinked", f"the chart was linked to an outside workbook ({linked}); its data is now embedded in the deck", slot.id)
+        if "stockChart" in kinds and len(series) not in (3, 4):
+            report.add("error", "stock_series", f"a stock chart takes 3 series (high, low, close) or 4 (open, high, low, close); got {len(series)}", slot.id)
+            value = {**value, "series": series[:4]}
+            series = value["series"]
+        template_count = write_chart(gframe.chart_part, kind_of(kinds), value)
+        if len(series) > template_count:
+            report.add("warning", "extra_series", f"{len(series) - template_count} series beyond the template's {template_count}; they reuse the last series' look", slot.id)
+        return SlotReport(slot=slot.id, type="chart", details={"series": len(series), "categories": len(value.get("categories", []))})
     is_xy = slot.chart_kind == "xy" or chart.chart_type in XY_TYPES
     if is_xy:
         cd = XyChartData()
