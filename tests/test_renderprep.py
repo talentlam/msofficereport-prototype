@@ -108,3 +108,24 @@ def test_fidelity_score_counts_drawn_pixels_only():
     c = Image.new("RGB", (200, 100), "white")
     ImageDraw.Draw(c).rectangle([21, 20, 61, 80], fill=(200, 30, 30))  # one pixel to the right: still the same
     assert score(a, c) == 1.0
+
+
+def test_slide_numbers_are_not_flagged_as_hard_coded_data():
+    from lxml import etree
+
+    from otpl.analyze import analyze
+
+    prs = Presentation()
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    num = s.shapes.add_textbox(Inches(9), Inches(7), Inches(1), Inches(0.4))
+    num.text_frame.text = ""
+    p = num.text_frame.paragraphs[0]._p
+    a = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    fld = etree.SubElement(p, f"{{{a}}}fld", id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}", type="slidenum")
+    etree.SubElement(fld, f"{{{a}}}t").text = "2"
+    box = s.shapes.add_textbox(Inches(1), Inches(5), Inches(4), Inches(1))
+    box.text_frame.text = "Funded at 107% in Q1 2026"
+    out = io.BytesIO()
+    prs.save(out)
+    flagged = [c["name"] for c in analyze(out.getvalue(), "t")["candidates"] if c["kind"] == "text"]
+    assert box.name in flagged and num.name not in flagged
