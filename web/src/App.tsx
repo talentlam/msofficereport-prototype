@@ -141,6 +141,8 @@ export default function App() {
       const carry = manifest ? { base_manifest: JSON.stringify(manifest), name: manifest.template } : {};
       const a = await postForm("/api/analyze", { template: f, ...carry });
       setTemplate(f); setAnalysis(a); setManifest(a.manifest);
+      // example data straight away: each chart's and table's own values from the deck, so every view has something real
+      const sample: Json = await postJson("/api/sample-payload", { manifest: a.manifest }).catch(() => null);
       const mp = a.mapping;
       if (mp && Object.keys(mp.renamed ?? {}).length) {
         const ren: Record<string, string> = mp.renamed;
@@ -154,6 +156,7 @@ export default function App() {
           return out;
         });
       }
+      if (mp && sample) setPayload((p: Json) => (p ? { ...sample, ...p } : sample)); // new components get example data; yours stays
       if (mp) {
         const renamed = Object.entries(mp.renamed ?? {}).map(([o, n]) => `${o} → ${n}`);
         setNotice(`Updated deck: kept the settings of ${mp.matched.length} component(s)` +
@@ -161,8 +164,8 @@ export default function App() {
           (mp.missing.length ? `; no longer in the deck: ${mp.missing.join(", ")}` : "") +
           ". Your data stays loaded. To start from scratch instead, reload the page.");
       } else {
-        setPayload(null);
-        setNotice(`Detected ${a.manifest.slots.length} slots and ${a.manifest.tokens.length} inline tokens. Review them below, then generate or load data.`);
+        setPayload(sample);
+        setNotice(`Detected ${a.manifest.slots.length} components and ${a.manifest.tokens.length} placeholders. The example data is the deck's own (each chart's and table's values), so previews look like the design; replace it on 2 · Data.`);
       }
     });
   }

@@ -758,6 +758,43 @@ function ComponentBar({ shape, slot, base, apply, payload }: { shape: Json; slot
 }
 
 
+// ------------------------------------------------------------------ a chart's part of the contract, as rows
+/** What a chart needs, shown the way a query returns it (one row per category / bar / point), from the chart's own
+ *  data, with the JSON it's packaged as. */
+function ChartContract({ slot }: { slot: Json }) {
+  const sm = slot.sample ?? {};
+  let head: string[] = [], rows: unknown[][] = [], total = 0, note = "";
+  if (slot.chart_kind === "waterfall") {
+    head = ["label", "value", "kind"]; const r: Json[] = sm.rows ?? [];
+    rows = r.map((x) => [x.label, x.value, x.kind]); total = r.length;
+    note = "One row per bar, in order. kind: start, change (+ rise / − fall) or total.";
+  } else if (slot.chart_kind === "xy" || slot.chart_kind === "bubble") {
+    const bubble = slot.chart_kind === "bubble";
+    head = ["series", "x", "y", ...(bubble ? ["size"] : [])];
+    rows = (sm.series ?? []).flatMap((x: Json) => (x.points ?? []).map((pt: unknown[]) => [x.name, ...pt.slice(0, bubble ? 3 : 2)]));
+    total = rows.length; note = "One row per point; the series column groups them.";
+  } else {
+    const ser: Json[] = sm.series ?? [];
+    head = ["category", ...ser.map((x) => String(x.name))];
+    rows = (sm.categories ?? []).map((c: unknown, i: number) => [c, ...ser.map((x) => x.values?.[i])]); total = rows.length;
+    note = `One row per category (the axis), one column per series. Or long form: category, series, value. Wire other column names under Data side → change.`;
+  }
+  if (!head.length) return null;
+  const show = rows.slice(0, 4);
+  return (
+    <div className="chart-contract small">
+      <div className="muted">As a query result <span className="muted">(the template's own data as the example)</span></div>
+      <table className="grid compact mono-cells">
+        <thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead>
+        <tbody>{show.map((r, i) => <tr key={i}>{r.map((v, k) => <td key={k}>{v === null || v === undefined ? "" : String(v)}</td>)}</tr>)}
+          {total > show.length && <tr><td colSpan={head.length} className="muted">… {total - show.length} more row(s)</td></tr>}</tbody>
+      </table>
+      <div className="muted">{note}</div>
+      <details><summary>As JSON</summary><pre className="code">{JSON.stringify(sm, null, 1).slice(0, 1200)}</pre></details>
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------ where the selected shape's data comes from
 /** The template says WHAT a component needs (columns, formats, styles); a rule says WHERE the values come from
  *  (a SQL query, a fixed value, or a parameter). This shows the rule next to the shape, the same rule
@@ -810,6 +847,7 @@ function ShapeData({ shape, slot, manifest, payload, bindings, dataWb, apply }: 
                   ); })}
                 </ul>
               )}
+              {slot?.type === "chart" && <ChartContract slot={slot} />}
               <div className="muted small">The same for every data source. Change the {slot ? "component" : "placeholder"} and this changes with it.</div>
             </div>
             <div className="cf-arrow">filled by ↑</div>

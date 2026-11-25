@@ -525,6 +525,16 @@ function ListField({ path, def, manifest, value, onChange }: {
   );
 }
 
+/** A chart's shape in the contract, from its own data: "rows: category | Series 1 | Series 2 (4 rows)". */
+function ChartShapeNote({ slot }: { slot?: Json }) {
+  const sm = slot?.sample ?? {};
+  const k = slot?.chart_kind;
+  if (k === "waterfall") return <>rows: <code>label | value | kind</code> ({(sm.rows ?? []).length} bars)</>;
+  if (k === "xy" || k === "bubble") return <>rows: <code>series | x | y{k === "bubble" ? " | size" : ""}</code> ({(sm.series ?? []).map((x: Json) => x.name).join(", ")})</>;
+  const ser = (sm.series ?? []).map((x: Json) => x.name);
+  return <>rows: <code>category | {ser.join(" | ") || "series…"}</code> ({(sm.categories ?? []).length} categories)</>;
+}
+
 // ------------------------------------------------------------------ data dictionary
 function DataShape({ manifest, setManifest, summary, payload, setPayload, rules }: {
   manifest: Json; setManifest: (m: Json) => void; summary: Summary; payload: Json; setPayload: (p: Json) => void; rules?: Record<string, Json>;
@@ -585,7 +595,7 @@ function DataShape({ manifest, setManifest, summary, payload, setPayload, rules 
               <td>{KIND[info.kind] ?? info.kind}</td>
               <td><label className="inline" title={OPTIONAL_HELP}><input type="checkbox" checked={!!info.required} onChange={() => toggleOptional(path, info)} /> <OptionalTag required={!!info.required} className="" /></label></td>
               <td>{info.kind === "table" ? <>columns: {info.columns.join(", ")}<br />row types: {info.row_types.join(", ")}</>
-                : info.kind === "chart" ? <>categories + series{info.series_styles?.length ? ` (styles: ${info.series_styles.join(", ")})` : ""}</>
+                : info.kind === "chart" ? <ChartShapeNote slot={slot} />
                 : info.kind === "scalar" && manifest.token_formats?.[path] ? <>shown as <code>{manifest.token_formats[path]}</code></> : ""}</td>
               <td>{slot ? `slide ${slideNo[slot.locator.slide_id] ?? "?"}` : path.startsWith("item.") ? "each repeated slide" : "text in the slides"}</td>
               <td>{rules?.[path] ? <RuleTag rule={rules[path]} /> : <Badge tone="neutral">parameter</Badge>}</td>

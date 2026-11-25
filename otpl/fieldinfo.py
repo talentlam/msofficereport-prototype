@@ -87,6 +87,29 @@ def _trim(v: Any, rows: int = 2) -> Any:
     return v
 
 
+def _names(xs: list, n: int = 3) -> str:
+    xs = [str(x) for x in xs if x is not None]
+    return ", ".join(xs) if len(xs) <= n + 1 else ", ".join(xs[:n]) + f", … ({len(xs)} in all)"
+
+
+def chart_description(slot, human: str) -> str:
+    """What the chart needs, in words, from its own data: '4 categories (Category 1, …) x 3 series (Series 1, …)'."""
+    sm = slot.sample or {}
+    if slot.chart_kind == "waterfall":
+        rows = sm.get("rows") or []
+        return f"{human if 'waterfall' in human.lower() else human + ' waterfall'}: one row per bar ({_names([r.get('label') for r in rows])}) with label, value and kind (start / change / total)"
+    if slot.chart_kind in ("xy", "bubble"):
+        ser = sm.get("series") or []
+        what = "x, y and size" if slot.chart_kind == "bubble" else "x and y"
+        kind = "bubble" if slot.chart_kind == "bubble" else "scatter"
+        return f"{human if kind in human.lower() else human + ' ' + kind} chart: {len(ser)} series ({_names([x.get('name') for x in ser])}), one point per row with {what}"
+    cats, ser = sm.get("categories") or [], sm.get("series") or []
+    if not cats and not ser:
+        return f"{human} chart: categories along the axis and one series per line/bar group"
+    return (f"{human} chart: {len(cats)} categories ({_names(cats)}) x {len(ser)} series ({_names([x.get('name') for x in ser])}); "
+            "one number per category and series")
+
+
 def _slot_description(slot, human: str) -> str:
     noun = {"table": "table", "chart": "chart", "image": "picture"}.get(slot.type, "")
     if noun and human.lower().endswith(noun):
@@ -102,7 +125,7 @@ def _slot_description(slot, human: str) -> str:
             s += f"; one column per entry in \"columns\" ({', '.join(rc.fields) or 'name'})"
         return s
     if isinstance(slot, ChartSlot):
-        return f"{human} chart: categories along the axis and one series per line/bar group"
+        return chart_description(slot, human)
     if isinstance(slot, ImageSlot):
         return f"{human} picture"
     if isinstance(slot, TextSlot):
