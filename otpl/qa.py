@@ -17,10 +17,16 @@ def soffice() -> str | None:
     return shutil.which("soffice") or shutil.which("libreoffice")
 
 
-def to_pdf(pptx: bytes, timeout: int = 120) -> bytes | None:
+def to_pdf(pptx: bytes, timeout: int = 120, prepare: bool = True) -> bytes | None:
+    """The deck as PDF from a local LibreOffice (None without one). `prepare`: write PowerPoint's automatic chart
+    choices into the copy first (renderprep), so the PDF looks like PowerPoint rather than LibreOffice's defaults."""
     exe = soffice()
     if not exe:
         return None
+    if prepare:
+        from .renderprep import prepare_bytes
+
+        pptx = prepare_bytes(pptx)
     with tempfile.TemporaryDirectory() as d:
         src = Path(d) / "deck.pptx"
         src.write_bytes(pptx)

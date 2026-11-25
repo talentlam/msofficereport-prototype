@@ -82,7 +82,26 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--no-visual", action="store_true")
     s.add_argument("-o", "--out", default="regression.html")
 
+    s = sub.add_parser("fidelity", help="score the preview against PowerPoint's own PDF export, slide by slide")
+    s.add_argument("deck", help="the .pptx")
+    s.add_argument("powerpoint_pdf", help="the same deck exported to PDF from PowerPoint (File > Export > PDF)")
+
     args = ap.parse_args(argv)
+
+    if args.cmd == "fidelity":
+        from .fidelity import BAR, compare
+        from .preview import to_pdf_report
+
+        pdf, notes = to_pdf_report(Path(args.deck).read_bytes())
+        rows = compare(Path(args.powerpoint_pdf).read_bytes(), pdf)
+        risky = {r["slide"]: r["what"] for r in notes["risks"]}
+        for r in rows:
+            flag = "ok  " if r["ok"] else "DIFF"
+            print(f"{flag} slide {r['slide']:>3}  {r['match']:.1%}  {r.get('note') or risky.get(r['slide'], '')}")
+        bad = [r for r in rows if not r["ok"]]
+        print(f"{len(rows) - len(bad)}/{len(rows)} slides at or above {BAR:.0%}")
+        return 1 if bad else 0
+
 
     if args.cmd == "sample":
         from .sample import sample_bundle

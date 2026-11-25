@@ -146,6 +146,30 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
   payloads, Excel import, SQL rule results and the data form all produce the flat contract; the form's grids convert
   at the edge (`web/src/flat.ts`). The sample deck renders byte-identically from either form.
 
+## Preview fidelity (PowerPoint vs LibreOffice)
+- A chart left on "automatic" is drawn with the defaults of whichever program opens it. LibreOffice's differ from
+  PowerPoint's: its own palette for automatic fills, its own marker shapes and its own axis scaling. Gotenberg
+  (LibreOffice 26.8) also cuts off the last point of a scatter whose x-axis is automatic. The earlier "100%" chart
+  fidelity was LibreOffice compared with LibreOffice, which can't catch this.
+- `otpl/renderprep.py` `prepare(pptx)` writes PowerPoint's choices into the copy that goes to LibreOffice, only for
+  previews and PDFs (`preview.to_pdf_report`, and `qa.to_pdf` with `prepare=True` by default). The delivered .pptx is
+  never changed. It fills in:
+  - series and point colours: the chart's colour-style part, else theme accents 1–6 and then their variants;
+  - markers: the chart's style part (usually a circle at size 5), else for legacy charts the rotation diamond,
+    square, triangle… at size 7;
+  - value-axis min/max/step using Excel's rules (`nice_scale`; a bound the chart already fixes is kept). Bubble,
+    100%-stacked and log axes are skipped.
+- `renderprep.risks(pptx)` lists slides that may still differ: chartEx charts, 3-D charts, of-pie, bubble, data
+  tables, trendlines, gradient fills, SmartArt, media and OLE objects. `/api/preview/pdf` returns both lists as
+  `fidelity: {filled, risks}`.
+- In the UI, slide captions show "preview may differ" (with the reasons) or "PowerPoint defaults" (what was filled in).
+- Measuring it: "Compare with PowerPoint PDF…" in the slide toolbar (`web/src/fidelity.ts`), or
+  `otpl fidelity deck.pptx powerpoint.pdf` (`otpl/fidelity.py`). Both score each slide by the share of drawn pixels
+  that agree, at 640 px wide, with a 1-pixel and 48-level tolerance. Background pixels don't count. Slides below 95%
+  are marked. The browser (pdf.js) and Python (pdfium) scores differ by about ±1 point.
+- Still to do: calibrate the rules against a PowerPoint PDF export of the chart deck. The marker sizes, the
+  radar-axis step and the colour variants for series 7+ are best guesses until then.
+
 ## Open items / next steps
 0. ON HOLD (Tal is fleshing out the contract first): repeated slides from keyed tables. Today a repeated slide's
    tables are nested in each item (`funds: [{fund_name, top_holdings: [...]}]`), the one non-flat part of the

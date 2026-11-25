@@ -25,12 +25,18 @@ def test_gotenberg_is_preferred_when_configured(monkeypatch):
     seen = {}
 
     def fake(pptx, timeout=90):
-        seen["n"] = len(pptx)
+        seen["deck"] = pptx
         return b"%PDF-1.7 fake"
     monkeypatch.setattr(preview, "_gotenberg_pdf", fake)
     assert preview.renderer() == "gotenberg" and preview.gotenberg_url() == "https://render.example.com"
     r = TestClient(app).post("/api/preview/pdf", files={"file": ("t.pptx", T)}).json()
-    assert base64.b64decode(r["pdf_b64"]).startswith(b"%PDF") and r["renderer"] == "gotenberg" and seen["n"] == len(T)
+    assert base64.b64decode(r["pdf_b64"]).startswith(b"%PDF") and r["renderer"] == "gotenberg"
+    # Gotenberg gets a copy with PowerPoint's automatic chart choices written out; the API says what was filled in
+    from pptx import Presentation
+    import io
+
+    assert len(Presentation(io.BytesIO(seen["deck"])).slides) == len(Presentation(io.BytesIO(T)).slides)
+    assert set(r["fidelity"]) == {"filled", "risks"}
 
 
 @pytest.mark.soffice
