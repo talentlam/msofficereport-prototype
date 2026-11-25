@@ -333,3 +333,88 @@ function RowSwatch({ look, text }: { look: Json; text: string }) {
     }}>{text} <span style={{ opacity: 0.85 }}>1,234.5</span></span>
   );
 }
+
+// ------------------------------------------------------------------ colours by name (deck-wide)
+/** Names the deck's charts use (categories and series, from each chart's own data), with the charts using each. */
+export function chartNames(manifest: Json, generic = false): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const s of manifest?.slots ?? []) {
+    if (s.type !== "chart" || !s.sample || s.chart_kind === "waterfall") continue;
+    const names = [...(s.sample.categories ?? []), ...(s.sample.series ?? []).map((x: Json) => x.name)];
+    for (const n of names) if (n != null && String(n).trim() && (generic || !/^(series|category) \d+$/i.test(String(n)))) (out[String(n).trim()] ??= []).includes(s.id) || out[String(n).trim()].push(s.id);
+  }
+  return out;
+}
+
+/** One list for the whole deck: a slice, bar or series called e.g. "Equity" takes this colour in every chart,
+ *  whatever the order of the data. Names match ignoring case. Names not listed get the next unused theme colour
+ *  (in a chart that uses the list) or keep the template's look. */
+export function NameColorsEditor({ manifest, setManifest }: { manifest: Json; setManifest: (m: Json) => void }) {
+  const colors: Record<string, string> = manifest.name_colors ?? {};
+  const used = chartNames(manifest);
+  const [name, setName] = useState("");
+  const set = (c: Record<string, string>) => setManifest({ ...manifest, name_colors: c });
+  const listed = new Set(Object.keys(colors).map((k) => k.toLowerCase()));
+  const suggestions = Object.keys(used).filter((n) => !listed.has(n.toLowerCase())).slice(0, 12);
+  const next = () => (["accent1", "accent2", "accent4", "accent5", "accent6", "accent3"].find((a) => !Object.values(colors).includes(a)) ?? "accent1");
+  const all = chartNames(manifest, true);
+  const usedIn = (n: string) => Object.entries(all).filter(([k]) => k.toLowerCase() === n.toLowerCase()).flatMap(([, v]) => v);
+  return (
+    <div className="name-colors small">
+      <p className="muted">One colour per name, for every chart in the deck: “Equity” stays the same colour whatever order the data comes in. Names match ignoring case, so <code>EQUITY</code> from Snowflake works.</p>
+      {Object.keys(colors).length > 0 && (
+        <table className="grid compact">
+          <thead><tr><th>Name</th><th>Colour</th><th>Used in</th><th /></tr></thead>
+          <tbody>{Object.entries(colors).map(([n, c]) => (
+            <tr key={n}><td>{n}</td>
+              <td><ColorField value={c} label={`Colour for ${n}`} noneLabel="(remove)" onChange={(v) => { const { [n]: _, ...rest } = colors; set(v ? { ...colors, [n]: v } : rest); }} /></td>
+              <td className="muted">{usedIn(n).join(", ") || "no chart yet"}</td>
+              <td><button className="link" onClick={() => { const { [n]: _, ...rest } = colors; set(rest); }} aria-label={`Remove ${n}`}>remove</button></td></tr>
+          ))}</tbody>
+        </table>
+      )}
+      <div className="row">
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="a name, e.g. Equity" aria-label="New name" list="chart-names"
+          onKeyDown={(e) => { if (e.key === "Enter" && name.trim()) { set({ ...colors, [name.trim()]: next() }); setName(""); } }} />
+        <datalist id="chart-names">{Object.keys(used).map((n) => <option key={n} value={n} />)}</datalist>
+        <button className="secondary" disabled={!name.trim()} onClick={() => { set({ ...colors, [name.trim()]: next() }); setName(""); }}>Add</button>
+      </div>
+      {suggestions.length > 0 && (
+        <div className="chips">From your charts: {suggestions.map((n) => (
+          <button key={n} className="chip" title={`used in ${used[n].join(", ")}`} onClick={() => set({ ...colors, [n]: next() })}>+ {n}</button>
+        ))}</div>
+      )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ chart highlight rules
+const RULE_WHEN: [string, string][] = [["negative", "is negative"], ["positive", "is positive"], ["max", "is the largest"], ["min", "is the smallest"],
+  ["top", "is in the top"], ["bottom", "is in the bottom"], ["above", "is above"], ["below", "is below"]];
+
+/** "Colour a bar / point when its value …": settings, checked against the data on every render. */
+export function ChartRulesEditor({ rules, series, onChange }: { rules: Json[]; series: string[]; onChange: (r: Json[]) => void }) {
+  const set = (i: number, p: Json) => onChange(rules.map((r, k) => (k === i ? { ...r, ...p } : r)));
+  return (
+    <div className="small chart-rules">
+      {rules.map((r, i) => (
+        <div key={i} className="row wrap rule-line">
+          <span>Colour a point of</span>
+          <select value={r.series ?? ""} aria-label={`Rule ${i + 1} series`} onChange={(e) => set(i, { series: e.target.value || null })}>
+            <option value="">every series</option>{series.map((s) => <option key={s} value={s}>{s}</option>)}</select>
+          <span>when it</span>
+          <select value={r.when} aria-label={`Rule ${i + 1} condition`} onChange={(e) => set(i, { when: e.target.value })}>
+            {RULE_WHEN.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+          {(r.when === "top" || r.when === "bottom") && <input type="number" min={1} style={{ width: 54 }} value={r.n ?? 1} aria-label={`Rule ${i + 1} how many`} onChange={(e) => set(i, { n: Math.max(1, Number(e.target.value)) })} />}
+          {(r.when === "above" || r.when === "below") && <input type="number" style={{ width: 80 }} value={r.value ?? 0} aria-label={`Rule ${i + 1} value`} onChange={(e) => set(i, { value: Number(e.target.value) })} />}
+          <ColorField value={r.color} label={`Rule ${i + 1} colour`} noneLabel="pick a colour" onChange={(v) => set(i, { color: v ?? "accent2" })} />
+          <button className="link" onClick={() => onChange(rules.filter((_, k) => k !== i))} aria-label={`Remove rule ${i + 1}`}>remove</button>
+        </div>
+      ))}
+      <div className="row">
+        <button className="link" onClick={() => onChange([...rules, { when: "negative", color: "#C00000" }])}>+ negative values in red</button>
+        <button className="link" onClick={() => onChange([...rules, { when: "max", color: "accent2" }])}>+ highlight the largest</button>
+      </div>
+    </div>
+  );
+}

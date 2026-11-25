@@ -81,6 +81,11 @@ def payload_from_excel(xlsx: bytes, manifest: Manifest) -> dict:
                     row["style"] = r["style"]
                 rows.append(row)
             out[slot.id] = {"rows": rows}
+        elif isinstance(slot, ChartSlot) and slot.chart_kind in ("xy", "bubble"):  # one row per point: series | x | y [| size]
+            it = ws.iter_rows(values_only=True)
+            header = [str(h or "").strip().lower() for h in next(it, [])]
+            rows = [dict(zip(header, (_clean(v) for v in r))) for r in it if any(v is not None for v in r)]
+            out[slot.id] = _shape_points(rows, {})
         elif isinstance(slot, ChartSlot) and slot.chart_kind == "waterfall":  # one row per bar: label | value | kind
             it = ws.iter_rows(values_only=True)
             header = [str(h or "").strip().lower() for h in next(it, [])]
@@ -164,6 +169,13 @@ def excel_payload_template(manifest: Manifest) -> bytes:
             t.append(["row_type", *slot.columns, "style"])
             for r in sample[slot.id]["rows"]:
                 t.append([r["row_type"], *[r["cells"].get(c) for c in slot.columns], None])
+        elif isinstance(slot, ChartSlot) and slot.chart_kind in ("xy", "bubble"):
+            t = wb.create_sheet(slot.id[:31])
+            bubble = slot.chart_kind == "bubble"
+            t.append(["series", "x", "y", *(["size"] if bubble else [])])
+            for ser in sample[slot.id]["series"]:
+                for p in ser["points"]:
+                    t.append([ser["name"], *p[: 3 if bubble else 2]])
         elif isinstance(slot, ChartSlot) and slot.chart_kind == "waterfall":
             t = wb.create_sheet(slot.id[:31])
             t.append(["label", "value", "kind"])
@@ -328,6 +340,8 @@ def _resolve(path: str, b: dict, params: dict, srcs: dict, log: list, item: dict
         return {"rows": _shape_table(rows, b.get("map") or {})}
     if shape == "chart":
         return _shape_chart(rows, b)
+    if shape == "points":
+        return _shape_points(rows, b.get("map") or {})
     if shape == "steps":
         return {"rows": _shape_steps(rows, b.get("map") or {})}
     if shape == "matrix":
@@ -397,6 +411,21 @@ def _shape_matrix(rows: list[dict], m: dict) -> dict:
     return {"columns": [{col_f: c} for c in cols], "rows": out_rows}
 
 
+def _shape_points(rows: list[dict], m: dict) -> dict:
+    """Scatter / bubble charts from one row per point: series, x, y[, size] (names matched whatever their case, or
+    wired with `map`: {series: FUND, x: RISK, y: RETURN, size: AUM}). No series column: one series."""
+    col = lambda f: m.get(f, f)  # noqa: E731
+    series: dict[str, list] = {}
+    for r in rows:
+        name = _col(r, col("series"))
+        pt = [_col(r, col("x")), _col(r, col("y"))]
+        size = _col(r, col("size"))
+        if size is not None or "size" in m:
+            pt.append(size)
+        series.setdefault(str(name) if name is not None else m.get("name", "Series 1"), []).append(pt)
+    return {"series": [{"name": n, "points": p} for n, p in series.items()]}
+
+
 def _shape_steps(rows: list[dict], m: dict) -> list[dict]:
     """Waterfall steps from one row per bar: label, value, kind. Column names match whatever their case (Snowflake
     returns unquoted names upper-case); `map` renames, e.g. {label: STEP_NAME, value: AMOUNT, kind: STEP_KIND}."""
@@ -411,10 +440,27 @@ def _shape_steps(rows: list[dict], m: dict) -> list[dict]:
     return out
 
 
+def _col(row: dict, name: str):
+    """A column by name, whatever its case (Snowflake returns unquoted names upper-case)."""
+    if name in row:
+        return row[name]
+    low = str(name).lower()
+    return next((v for k, v in row.items() if str(k).lower() == low), None)
+
+
 def _shape_chart(rows: list[dict], b: dict) -> dict:
+    """Category charts. Default is by position: first column = categories, each other column a series named after
+    it. `map` wires columns to the chart instead: {category: COL, series: {"Open": "OP", "Close": "CL"}} -- each
+    series of the chart (by its name in the template) <- a query column; the series come out in the map's order."""
     styles = b.get("series_styles") or {}
     if not rows:
         return {"categories": [], "series": []}
+    m = b.get("map") or {}
+    if m.get("series"):
+        cat = m.get("category") or next(iter(rows[0]))
+        return {"categories": [_col(r, cat) for r in rows],
+                "series": [{"name": name, "values": [_col(r, col) for r in rows], **({"style": styles[name]} if name in styles else {})}
+                           for name, col in m["series"].items()]}
     pv = b.get("pivot")
     if pv:
         cats: list = []

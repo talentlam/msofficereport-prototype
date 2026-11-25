@@ -170,12 +170,32 @@ class TableSlot(_SlotBase):
     options: TableOptions = Field(default_factory=TableOptions)
 
 
+class ChartAxis(_Model):
+    """The value axis: fixed range / step / number format; None leaves the template's (automatic) setting."""
+    min: Optional[float] = None
+    max: Optional[float] = None
+    major_unit: Optional[float] = None
+    number_format: Optional[str] = None
+
+
+class ChartRule(_Model):
+    """Colour the points of a chart that meet a condition, e.g. negative values red, the largest bar highlighted."""
+    when: Literal["negative", "positive", "max", "min", "top", "bottom", "above", "below"]
+    n: int = 1
+    value: Optional[float] = None
+    series: Optional[str] = None
+    color: str
+
+
 class ChartSlot(_SlotBase):
     type: Literal["chart"] = "chart"
     chart_kind: Literal["category", "xy", "bubble", "waterfall"] = "category"
     series_styles: dict[str, int] = Field(default_factory=dict, description="style key -> template series index whose formatting to reuse")
     number_format: Optional[str] = None
     sample: Optional[dict] = Field(None, description="the template chart's own data (payload shape): the example and preview data, so a preview looks like the design")
+    axis: Optional[ChartAxis] = None
+    label_format: Optional[str] = Field(None, description="number format of the data labels (Excel code, e.g. 0.0%)")
+    rules: list[ChartRule] = Field(default_factory=list)
 
 
 class TocSlot(_SlotBase):
@@ -241,6 +261,7 @@ class Manifest(_Model):
     slides: list[SlideSpec] = Field(default_factory=list)
     slots: list[Slot] = Field(default_factory=list)
     style_map: dict[str, StyleSpec] = Field(default_factory=dict, description="Global style keys, merged under each table's style_map")
+    name_colors: dict[str, str] = Field(default_factory=dict, description="Colours by name for every chart in the deck: a slice, bar or series called e.g. 'Equity' takes this colour wherever it appears (theme name like 'accent4', or '#RRGGBB'); names match ignoring case")
     static_shapes: list[Locator] = Field(default_factory=list, description="Shapes the author marked fixed: the analyzer makes no slot of them (kept across re-uploads by slide position and shape id)")
     header_footer: Optional[HeaderFooterSpec] = Field(None, description="The deck's header & footer, applied to every slide that doesn't opt out")
     fields: dict[str, FieldInfo] = Field(default_factory=dict, description="Per data field (contract path; table columns as `slot[].column`): description, type, example, notes. Missing entries are suggested")

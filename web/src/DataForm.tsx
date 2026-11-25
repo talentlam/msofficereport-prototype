@@ -156,6 +156,7 @@ function SlotField({ path, info, value, onChange, rule }: { path: string; info: 
   }
   if (info.kind === "table" && info.repeat_columns) return <fieldset className="group">{head}<MatrixGrid info={info} value={value} onChange={onChange} /></fieldset>;
   if (info.kind === "table") return <fieldset className="group">{head}<TableGrid info={info} value={value} onChange={onChange} /></fieldset>;
+  if (info.kind === "chart" && (info.chart_kind === "xy" || info.chart_kind === "bubble")) return <fieldset className="group">{head}<PointsGrid bubble={info.chart_kind === "bubble"} value={value} onChange={onChange} /></fieldset>;
   if (info.kind === "chart" && info.chart_kind === "waterfall") return <fieldset className="group">{head}<WaterfallGrid value={value} onChange={onChange} /></fieldset>;
   if (info.kind === "chart") return <fieldset className="group">{head}<ChartGrid info={info} value={value} onChange={onChange} /></fieldset>;
   if (info.kind === "image") {
@@ -336,6 +337,49 @@ function TableGrid({ info, value, onChange }: { info: Json; value: Json; onChang
 }
 
 // ------------------------------------------------------------------ charts
+/** Scatter / bubble: one row per point (series | x | y [| size]), the shape a query returns. */
+function PointsGrid({ bubble, value, onChange }: { bubble: boolean; value: Json; onChange: (v: Json) => void }) {
+  const flat: Json[] = (Array.isArray(value?.series) ? value.series : []).flatMap((s: Json) => (s.points ?? []).map((p: Json[]) => ({ series: s.name, x: p[0], y: p[1], size: p[2] })));
+  const [paste, setPaste] = useState<string | null>(null);
+  const set = (rows: Json[]) => {
+    const by: Record<string, Json[][]> = {};
+    for (const r of rows) (by[String(r.series ?? "Series 1")] ??= []).push(bubble ? [r.x, r.y, r.size ?? null] : [r.x, r.y]);
+    onChange({ series: Object.entries(by).map(([name, points]) => ({ name, points })) });
+  };
+  const cols = ["series", "x", "y", ...(bubble ? ["size"] : [])];
+  function applyPaste(text: string) {
+    const { header, rows: data } = parseTsv(text);
+    const at = cols.map((c) => header.findIndex((h) => norm(h) === c));
+    const hasHeader = at.some((i) => i >= 0);
+    const body = hasHeader ? data : [header, ...data];
+    set(body.map((r) => Object.fromEntries(cols.map((c, k) => [c, k === 0 ? r[hasHeader && at[k] >= 0 ? at[k] : k] : parseValue(r[hasHeader && at[k] >= 0 ? at[k] : k] ?? "")]))));
+    setPaste(null);
+  }
+  const edit = (i: number, c: string, v: string) => set(flat.map((r, k) => (k === i ? { ...r, [c]: c === "series" ? v : parseValue(v) } : r)));
+  return (
+    <>
+      <p className="muted small">One row per point, like the query result: the <b>series</b> it belongs to, <b>x</b>, <b>y</b>{bubble ? <> and the bubble's <b>size</b></> : null}.</p>
+      <table className="grid edit">
+        <thead><tr>{cols.map((c) => <th key={c}>{c}</th>)}<th /></tr></thead>
+        <tbody>{flat.map((r, i) => (
+          <tr key={i}>{cols.map((c) => <td key={c}><input value={show(r[c])} aria-label={`${c} ${i + 1}`} onChange={(e) => edit(i, c, e.target.value)} /></td>)}
+            <td><button className="link" onClick={() => set(flat.filter((_, k) => k !== i))} aria-label={`Remove point ${i + 1}`}>✕</button></td></tr>
+        ))}</tbody>
+      </table>
+      <div className="row small">
+        <button className="link" onClick={() => set([...flat, { series: flat[flat.length - 1]?.series ?? "Series 1", x: 0, y: 0, size: bubble ? 1 : undefined }])}>+ point</button>
+        <button className="link" onClick={() => setPaste(paste === null ? "" : null)}>Paste from Excel / Snowflake…</button>
+      </div>
+      {paste !== null && (
+        <div className="row small">
+          <textarea rows={4} value={paste} onChange={(e) => setPaste(e.target.value)} placeholder={cols.join("\t")} aria-label="Paste points" style={{ flex: 1 }} />
+          <button onClick={() => applyPaste(paste)}>Use these rows</button>
+        </div>
+      )}
+    </>
+  );
+}
+
 /** A waterfall: one row per bar, as a fact table holds it (label | value | kind). The chart stacks the bars from
  *  the running total; a total that doesn't add up is reported when the deck is made. */
 function WaterfallGrid({ value, onChange }: { value: Json; onChange: (v: Json) => void }) {

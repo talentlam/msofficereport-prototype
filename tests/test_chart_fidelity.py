@@ -213,3 +213,176 @@ def test_waterfall_steps_from_snowflake_style_rows():
     rows = [{"LABEL": "Opening value", "VALUE": 100, "KIND": "START"}, {"LABEL": "Fees", "VALUE": -1, "KIND": "CHANGE"}]
     assert _shape_steps(rows, {}) == [{"label": "Opening value", "value": 100, "kind": "start"}, {"label": "Fees", "value": -1, "kind": "change"}]
     assert _shape_steps([{"STEP": "Fees", "AMT": -1}], {"label": "STEP", "value": "AMT"}) == [{"label": "Fees", "value": -1}]
+
+
+# ------------------------------------------------------------------ data sources: wiring query columns to the chart
+def test_chart_columns_wired_by_name_whatever_their_case_or_order():
+    from otpl.data import _shape_chart
+
+    rows = [{"DAY": "D1", "CL": 11, "OP": 10, "HI": 12, "LO": 9}, {"DAY": "D2", "CL": 13, "OP": 12, "HI": 14, "LO": 11}]
+    m = {"category": "day", "series": {"Open": "op", "High": "hi", "Low": "lo", "Close": "cl"}}
+    assert _shape_chart(rows, {"map": m}) == {"categories": ["D1", "D2"], "series": [
+        {"name": "Open", "values": [10, 12]}, {"name": "High", "values": [12, 14]}, {"name": "Low", "values": [9, 11]}, {"name": "Close", "values": [11, 13]}]}
+    # no map: by position, as before
+    assert _shape_chart([{"a": "x", "b": 1, "c": 2}], {})["series"] == [{"name": "b", "values": [1]}, {"name": "c", "values": [2]}]
+
+
+def test_named_series_land_where_the_template_has_them(gallery):
+    """Sent in any order, a series named like a template series takes that series' place: its look and, in a combo, its plot."""
+    template, expected, m = gallery
+    combo = expected["combo_column_line"]
+    flipped = {**combo, "series": list(reversed(combo["series"]))}  # "Peer group" (the line) sent first
+    out, _ = render(template, m, {**expected, "combo_column_line": flipped}, qa=False, validate_ooxml=False)
+    cs = _charts(out)["combo_column_line"]
+    line = cs.find(".//c:lineChart", NS)
+    assert [s.findtext("c:tx//c:v", namespaces=NS) for s in line.findall("c:ser", NS)] == ["Peer group"]
+    assert _close(read_chart(cs)["data"], combo)
+
+
+def test_points_from_rows_and_from_excel(gallery):
+    from otpl.data import _shape_points, excel_payload_template, payload_from_excel
+
+    rows = [{"FUND": "A", "RISK": 1, "RET": 2, "AUM": 5}, {"FUND": "A", "RISK": 2, "RET": 3, "AUM": 6}, {"FUND": "B", "RISK": 1.5, "RET": 1, "AUM": 4}]
+    assert _shape_points(rows, {"series": "fund", "x": "risk", "y": "ret", "size": "aum"}) == {"series": [
+        {"name": "A", "points": [[1, 2, 5], [2, 3, 6]]}, {"name": "B", "points": [[1.5, 1, 4]]}]}
+    assert _shape_points([{"x": 1, "y": 2}], {}) == {"series": [{"name": "Series 1", "points": [[1, 2]]}]}
+    _, expected, m = gallery
+    back = payload_from_excel(excel_payload_template(m), m)
+    for name in ("scatter_lines", "bubble", "waterfall"):
+        assert _close(back[name], expected[name]), name
+
+
+# ------------------------------------------------------------------ colours by name
+def _fills(ser) -> dict[int, str]:
+    a = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    out = {}
+    for d in ser.findall("c:dPt", NS):
+        c = d.find(f"c:spPr/{a}solidFill/*", NS)
+        if c is not None:
+            out[int(d.find("c:idx", NS).get("val"))] = c.get("val")
+    return out
+
+
+def test_slices_keep_their_colour_whatever_the_order(gallery):
+    template, expected, m0 = gallery
+    m = m0.model_copy(update={"name_colors": {"Equity": "accent4", "Cash": "#808080"}})
+    pie = {"categories": ["CASH", "Real estate", "equity", "Fixed income"], "series": [{"name": "Weight", "values": [10, 35, 30, 25]}]}
+    out, _ = render(template, m, {**expected, "pie_exploded": pie}, qa=False, validate_ooxml=False)
+    fills = _fills(_charts(out)["pie_exploded"].find(".//c:ser", NS))
+    assert fills[0] == "808080" and fills[2] == "accent4"  # by name, ignoring case
+    assert {fills[1], fills[3]} <= {"accent1", "accent2", "accent3", "accent5", "accent6"} and fills[1] != fills[3]  # others: unused theme colours
+
+
+def test_series_take_their_colour_by_name_and_unlisted_charts_are_untouched(gallery):
+    template, expected, m0 = gallery
+    m = m0.model_copy(update={"name_colors": {"benchmark": "#112233"}})
+    out, _ = render(template, m, expected, qa=False, validate_ooxml=False)
+    plain, _ = render(template, m0, expected, qa=False, validate_ooxml=False)
+    a = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    col = _charts(out)["column_clustered"]
+    bench = next(s for s in col.findall(".//c:ser", NS) if s.findtext("c:tx//c:v", namespaces=NS) == "Benchmark")
+    assert bench.find(f"c:spPr/{a}solidFill/{a}srgbClr", NS).get("val") == "112233"
+    line = next(s for s in _charts(out)["line_markers"].findall(".//c:ser", NS) if s.findtext("c:tx//c:v", namespaces=NS) == "Benchmark")
+    assert line.find(f"c:spPr/{a}ln/{a}solidFill/{a}srgbClr", NS).get("val") == "112233"  # a line is coloured by its stroke
+    pie_a, pie_b = (etree.tostring(_charts(x)["doughnut"]) for x in (out, plain))
+    assert pie_a == pie_b  # no "Benchmark" in it: left exactly as designed
+
+
+def test_colouring_adds_no_ooxml_errors(gallery):
+    from otpl.qa import ooxml_validate
+
+    template, expected, m0 = gallery
+    m = m0.model_copy(update={"name_colors": {"Equity": "accent4", "Benchmark": "#112233", "Fund A": "accent2", "Weight": "accent6"}})
+    out, _ = render(template, m, expected, qa=False, validate_ooxml=False)
+    errs = lambda d: {(e["part"], e["message"]) for e in ooxml_validate(d).get("errors", []) if "less than minimum 0" not in e["message"]}  # noqa: E731
+    assert errs(out) - errs(template) == set()
+
+
+# ------------------------------------------------------------------ axis, label formats, highlight rules, title placeholders
+@pytest.fixture(scope="module")
+def styled():
+    """The gallery with a {{placeholder}} in the column chart's title and data labels on."""
+    data, expected = build()
+    prs = Presentation(io.BytesIO(data))
+    for s in prs.slides:
+        for sh in s.shapes:
+            if sh.has_chart and sh.name == "slot:column_clustered":
+                sh.chart.has_title = True
+                sh.chart.chart_title.text_frame.text = "Returns to {{report.period}}"
+                sh.chart.plots[0].has_data_labels = True
+    buf = io.BytesIO()
+    prs.save(buf)
+    t = buf.getvalue()
+    return t, expected, Manifest.model_validate(analyze(t, "styled")["manifest"])
+
+
+def test_placeholders_in_chart_titles(styled):
+    template, expected, m = styled
+    assert "report.period" in m.tokens  # part of the data contract
+    out, rep = render(template, m, {**expected, "report": {"period": "Q3 2026"}}, qa=False, validate_ooxml=False)
+    cs = _charts(out)["column_clustered"]
+    a = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    assert "".join(t.text for t in cs.iterfind(f".//c:title//{a}t", NS)) == "Returns to Q3 2026"
+
+
+def test_axis_label_format_and_rules(styled):
+    from otpl.qa import ooxml_validate
+
+    template, expected, m0 = styled
+    slots = [s.model_validate({**s.model_dump(), "axis": {"min": -5, "max": 10, "major_unit": 2.5, "number_format": "0.0"}, "label_format": "0.0%",
+                                  "rules": [{"when": "negative", "color": "#C00000"}, {"when": "max", "series": "Benchmark", "color": "accent6"}]})
+             if s.id == "column_clustered" else s for s in m0.slots]
+    m = Manifest.model_validate({**m0.model_dump(), "slots": [s.model_dump() for s in slots]})
+    col = {**expected["column_clustered"], "series": [{"name": "Portfolio", "values": [4.3, -2.5, 3.5, -1.0]}, *expected["column_clustered"]["series"][1:]]}
+    out, rep = render(template, m, {**expected, "column_clustered": col, "report": {"period": "Q3"}}, qa=False, validate_ooxml=False)
+    cs = _charts(out)["column_clustered"]
+    ax = cs.find(".//c:valAx", NS)
+    assert (ax.find("c:scaling/c:min", NS).get("val"), ax.find("c:scaling/c:max", NS).get("val"), ax.find("c:majorUnit", NS).get("val")) == ("-5", "10", "2.5")
+    assert ax.find("c:numFmt", NS).get("formatCode") == "0.0"
+    assert {d.find("c:numFmt", NS).get("formatCode") for d in cs.iterfind(".//c:dLbls", NS)} == {"0.0%"}
+    sers = cs.findall(".//c:ser", NS)
+    assert _fills(sers[0]) == {1: "C00000", 3: "C00000"}  # the negative bars
+    assert _fills(sers[1]) == {1: "accent6"}  # Benchmark's largest value (4.4)
+    errs = lambda d: {(e["part"], e["message"]) for e in ooxml_validate(d).get("errors", []) if "less than minimum 0" not in e["message"]}  # noqa: E731
+    assert errs(out) - errs(template) == set()
+
+
+# ------------------------------------------------------------------ decomposition: names and plain chart types
+def test_plain_chart_type_names(gallery):
+    from otpl.chartdata import describe_chart
+
+    template, _, _ = gallery
+    labels = {k: describe_chart(cs) for k, cs in _charts(template).items()}
+    assert labels["column_clustered"] == "Clustered column" and labels["bar_stacked_100"] == "100% stacked bar"
+    assert labels["line_markers"] == "Line with markers" and labels["waterfall"] == "Waterfall"
+    assert labels["combo_column_line"].startswith("Combo: clustered column + line")
+    assert labels["stock_ohlc"] == "Stock (open-high-low-close)" and labels["bar_of_pie"] == "Bar of pie"
+    assert labels["scatter_lines"] == "Scatter with straight lines" and labels["radar_filled"] == "Filled radar"
+
+
+def test_charts_are_named_after_their_slide_and_keep_their_name_on_re_upload():
+    from pptx.chart.data import CategoryChartData
+    from pptx.enum.chart import XL_CHART_TYPE
+    from pptx.util import Inches
+
+    from otpl.analyze import carry_over
+
+    def deck(title: str) -> bytes:
+        prs = Presentation()
+        s = prs.slides.add_slide(prs.slide_layouts[5])
+        s.shapes.title.text = title
+        cd = CategoryChartData()
+        cd.categories = ["A", "B"]
+        cd.add_series("S", [1, 2])
+        s.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(1), Inches(1.5), Inches(6), Inches(4), cd)
+        b = io.BytesIO()
+        prs.save(b)
+        return b.getvalue()
+
+    a1 = analyze(deck("Performance vs benchmark"), "t")
+    assert [s["id"] for s in a1["manifest"]["slots"]] == ["performance_vs_benchmark_chart"]
+    assert [s["id"] for s in analyze(deck(""), "t")["manifest"]["slots"]] == ["chart_s1"]
+    # the slide was retitled: the chart's id, and so its bindings and data, stay the same
+    a2 = analyze(deck("Returns"), "t")
+    merged, _ = carry_over(Manifest.model_validate(a1["manifest"]), Manifest.model_validate(a2["manifest"]), a2["slides"])
+    assert [s.id for s in merged.slots] == ["performance_vs_benchmark_chart"]

@@ -423,7 +423,7 @@ def _fill_components(prs, manifest, payload: dict, locale: str) -> set[tuple[int
                     for tc in trs[spec.proto_row].findall(qn("a:tc")):
                         R._replace_dot_tokens(tc, cells, locale, [])
             elif isinstance(slot, ChartSlot) and isinstance(value, dict):
-                R.fill_chart(sh, slot, value, manifest.style_map, rep)
+                R.fill_chart(sh, slot, value, manifest.style_map, rep, colors=manifest.name_colors)
             elif isinstance(slot, TextSlot):
                 R.fill_text_slot(sh, slot, value, manifest.style_map, resolver, rep)
             elif isinstance(slot, ImageSlot):

@@ -28,7 +28,7 @@ a { color: var(--info); }
 .brand { display: flex; gap: 10px; align-items: center; }
 .links { display: flex; gap: 16px; align-items: center; }
 .layout { display: grid; grid-template-columns: 240px 1fr; gap: 20px; padding: 20px; max-width: 1500px; margin: 0 auto; }
-.steps { display: flex; flex-direction: column; gap: 6px; position: sticky; top: 72px; align-self: start; }
+.steps { display: flex; flex-direction: column; gap: 6px; position: sticky; top: 66px; align-self: start; max-height: calc(100vh - 76px); overflow-y: auto; overscroll-behavior: contain; padding: 2px 4px 2px 2px; scrollbar-width: thin; }
 .step { text-align: left; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 9px 10px; color: var(--ink); display: flex; flex-direction: row; align-items: center; gap: 10px; font-weight: 400; }
 .step small { color: var(--muted); font-weight: 400; }
 .step.active { border-color: var(--ink); box-shadow: inset 3px 0 0 var(--accent); }
@@ -39,7 +39,7 @@ main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
 .hero { padding: 32px; } .hero p { max-width: 760px; }
 .two-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
-@media (max-width: 1100px) { .two-col { grid-template-columns: 1fr; } .layout { grid-template-columns: 1fr; } .steps { position: static; } }
+@media (max-width: 1100px) { .two-col { grid-template-columns: 1fr; } .layout { grid-template-columns: 1fr; } .steps { position: static; max-height: none; overflow: visible; } }
 button, .button { font: inherit; font-weight: 550; background: var(--primary); color: var(--primary-ink); border: 1px solid var(--primary); border-radius: var(--radius-sm); padding: 7px 14px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
 button:disabled { opacity: .45; cursor: not-allowed; }
 button.secondary, .button.secondary { background: #fff; color: var(--ink); border-color: #c9cdd3; }
@@ -195,10 +195,18 @@ label.flash input { animation: flash 2.4s ease-out 2; }
 .editor-side h3 { margin: 0 0 6px; font-size: 14px; }
 .editor-side .side-paras { max-height: 340px; overflow: auto; font-size: 13px; }
 .editor-side .form { grid-template-columns: 1fr; }
-@media (min-width: 1240px) {
-  .editor-layout { grid-template-columns: minmax(0, 1fr) clamp(320px, 30vw, 440px); }
-  .editor-side { position: sticky; top: 60px; max-height: calc(100vh - 76px); overflow: auto; }
+/* The slide editor is a workspace exactly one screen tall: its bar stays put, the slide and the panel each scroll on
+   their own (and never drag the page), so opening it, switching tabs or going to the next slide doesn't move anything. */
+.slide-inline, .slide-inline > div { scroll-margin-top: 54px; }
+.slide-inline .slide-editor { height: calc(100vh - 62px); min-height: 460px; display: flex; flex-direction: column; overflow: hidden; container-type: inline-size; }
+.slide-inline .slide-editor > .editor-layout { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.edit-main { min-width: 0; }
+.edit-main .edit-canvas { margin: 0 auto; }
+@container (min-width: 720px) {
+  .slide-inline .slide-editor > .editor-layout { grid-template-columns: minmax(0, 1fr) clamp(280px, 32cqw, 440px); overflow: hidden; height: 100%; }
+  .slide-inline .edit-main, .slide-inline .editor-side { height: 100%; overflow: auto; overscroll-behavior: contain; }
 }
+.slide-inline .slide-editor > p.muted.small { margin: 4px 0; font-size: 12px; }
 .tok .tok-fmt { font-style: normal; font-weight: 500; font-size: .8em; margin-left: 4px; padding: 0 4px; border-radius: 999px; background: rgba(255, 255, 255, .7); color: #1d4ed8; }
 .tok-val::before { content: "‹"; opacity: .55; margin-right: 1px; }
 .tok-val::after { content: "›"; opacity: .55; margin-left: 1px; }
@@ -410,3 +418,14 @@ h4.slot-part { margin: 18px 0 4px; padding-top: 10px; border-top: 1px solid var(
 .cf-arrow { text-align: center; color: var(--muted); font-size: 12px; }
 .build-stamp { position: fixed; left: 8px; bottom: 6px; z-index: 40; font-size: 11px; color: var(--muted); background: rgba(255,255,255,.9); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 2px 6px; pointer-events: auto; }
 .build-stamp code { font-size: 11px; }
+.slide-inline .slide-editor { padding: 10px 12px; }
+.slide-inline .slide-editor > .editor-layout { gap: 10px; }
+.slide-inline .slide-editor > .card-head { margin-bottom: 4px; }
+.slide-inline .slide-editor > .card-head h2 { font-size: 17px; margin: 0; }
+.slide-inline .slide-editor .editor-bar { margin-bottom: 2px; }
+.table-columns input.col-head { min-width: 0; width: 100%; max-width: 110px; }
+.table-columns td:last-child select { min-width: 104px; max-width: 150px; }
+.table-columns th:nth-child(2), .table-columns td:nth-child(2) { width: 34%; }
+.slide-inline .slide-editor > .card-head > .row, .slide-inline .slide-editor > .editor-bar { margin-top: 0; margin-bottom: 4px; }
+.slide-inline .slide-editor .editor-bar .row { margin: 0; }
+.layout.editing { max-width: 1880px; }

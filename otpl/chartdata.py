@@ -376,3 +376,258 @@ def write_waterfall(chart_part, rows: list[dict]) -> list[str]:
                 others = dl.findall("c:dLbl", NS)
                 (others[-1].addnext(el) if others else dl.insert(0, el))
     return plan["problems"]
+
+
+# ------------------------------------------------------------------ colours by name
+# The deck keeps one list, name -> colour (a theme colour such as "accent4", or "#RRGGBB"). A pie slice, a bar of a
+# single-series chart, or a whole series named like an entry takes that colour wherever it appears, whatever the
+# order of the data. Names match ignoring case and surrounding spaces (Snowflake returns EQUITY as readily as Equity).
+A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+A = "{%s}" % A_NS
+_FILLS = {f"{A}{t}" for t in ("noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill")}
+_POINT_PLOTS = {"pieChart", "pie3DChart", "doughnutChart", "ofPieChart"}
+_LINE_PLOTS = {"lineChart", "line3DChart", "scatterChart", "stockChart"}
+ACCENTS = [f"accent{i}" for i in range(1, 7)]
+# where a c:dPt goes in a series: before the first of these
+_DPT_NEXT = {"dLbls", "trendline", "errBars", "cat", "val", "xVal", "yVal", "smooth", "bubbleSize", "bubble3D", "shape", "extLst"}
+
+
+def norm_name(name: Any) -> str:
+    return " ".join(str(name or "").split()).lower()
+
+
+def _color_el(color: str):
+    fill = etree.Element(f"{A}solidFill")
+    c = color.lstrip("#")
+    if len(c) == 6 and all(ch in "0123456789abcdefABCDEF" for ch in c):
+        etree.SubElement(fill, f"{A}srgbClr", val=c.upper())
+    else:
+        etree.SubElement(fill, f"{A}schemeClr", val=color)
+    return fill
+
+
+def _set_fill(sp_pr, color: str) -> None:
+    for f in [e for e in sp_pr if e.tag in _FILLS]:
+        sp_pr.remove(f)
+    pos = sum(1 for e in sp_pr if etree.QName(e).localname in ("xfrm", "custGeom", "prstGeom"))
+    sp_pr.insert(pos, _color_el(color))
+
+
+def _set_line(sp_pr, color: str) -> None:
+    ln = sp_pr.find(f"{A}ln")
+    if ln is None:
+        ln = etree.SubElement(sp_pr, f"{A}ln")
+        after = [e for e in sp_pr if e.tag in _FILLS]
+        if after:
+            after[-1].addnext(ln)
+    for f in [e for e in ln if e.tag in _FILLS]:
+        ln.remove(f)
+    ln.insert(0, _color_el(color))
+
+
+def _sp_pr(parent, after: tuple[str, ...]):
+    sp = parent.find("c:spPr", NS)
+    if sp is None:
+        sp = _el("spPr")
+        prev = [c for c in parent if _local(c) in after]
+        (prev[-1].addnext(sp) if prev else parent.insert(0, sp))
+    return sp
+
+
+def point_fill(ser, idx: int, color: str) -> None:
+    """Colour one point (slice / bar) of a series, reusing its c:dPt if there is one."""
+    dpt = next((d for d in ser.findall("c:dPt", NS) if d.find("c:idx", NS).get("val") == str(idx)), None)
+    if dpt is None:
+        dpt = _el("dPt")
+        dpt.append(_el("idx", val=idx))
+        if _local(ser.getparent()) in ("barChart", "bar3DChart"):
+            dpt.append(_el("invertIfNegative", val=0))
+            dpt.append(_el("bubble3D", val=0))
+        nxt = next((c for c in ser if _local(c) in _DPT_NEXT), None)
+        (nxt.addprevious(dpt) if nxt is not None else ser.append(dpt))
+    _set_fill(_sp_pr(dpt, ("idx", "invertIfNegative", "marker", "bubble3D", "explosion")), color)
+
+
+def series_color(ser, color: str) -> None:
+    """Colour a whole series: its fill, or its line (and markers) for line-like plots."""
+    plot = _local(ser.getparent())
+    radar_lines = plot == "radarChart" and (ser.getparent().find("c:radarStyle", NS) is None or ser.getparent().find("c:radarStyle", NS).get("val") != "filled")
+    sp = _sp_pr(ser, ("idx", "order", "tx"))
+    if plot in _LINE_PLOTS or radar_lines:
+        _set_line(sp, color)
+        mk = ser.find("c:marker", NS)
+        if mk is not None and mk.find("c:symbol", NS) is not None and mk.find("c:symbol", NS).get("val") != "none":
+            msp = _sp_pr(mk, ("symbol", "size"))
+            _set_fill(msp, color)
+            _set_line(msp, color)
+    else:
+        _set_fill(sp, color)
+
+
+def apply_name_colors(chart_space, colors: dict[str, str]) -> int:
+    """Colour slices, bars and series by name. Returns how many got a colour from the list (0: chart untouched)."""
+    if not colors:
+        return 0
+    table = {norm_name(k): v for k, v in colors.items()}
+    sers = chart_space.findall(".//c:plotArea//c:ser", NS)
+    if not sers:
+        return 0
+    plots = set(plot_kinds(chart_space))
+    cats = [norm_name(c) for c in _cache(sers[0].find("c:cat", NS))]
+    point_mode = bool(plots & _POINT_PLOTS) or (len(sers) == 1 and any(c in table for c in cats))
+    if point_mode:
+        if not any(c in table for c in cats):
+            return 0
+        free = [a for a in ACCENTS if a not in set(table.values())]  # names not on the list: the next unused theme colours
+        n = 0
+        for ser in sers:
+            k = 0
+            for i, c in enumerate(cats):
+                if c in table:
+                    point_fill(ser, i, table[c]); n += 1
+                elif free:
+                    point_fill(ser, i, free[k % len(free)]); k += 1
+        return n
+    n = 0
+    for ser in sers:
+        name = norm_name(ser.findtext("c:tx//c:v", namespaces=NS))
+        if name in table and ser.find("c:spPr/a:noFill", {**NS, "a": A_NS}) is None:
+            series_color(ser, table[name]); n += 1
+    return n
+
+
+# ------------------------------------------------------------------ axis, label formats, highlight rules, titles
+def title_paragraphs(chart_space) -> list:
+    """The a:p paragraphs of the chart title and the axis titles (where {{placeholders}} can go)."""
+    return [p for t in chart_space.iterfind(".//c:title", NS) for p in t.iterfind(f".//{A}p")]
+
+
+def value_axis(chart_space):
+    axes = chart_space.findall(".//c:plotArea/c:valAx", NS)
+    if len(axes) > 1:  # scatter / bubble: the y axis is the one on the left or right
+        return next((a for a in axes if a.find("c:axPos", NS) is not None and a.find("c:axPos", NS).get("val") in ("l", "r")), axes[-1])
+    return axes[0] if axes else None
+
+
+_VALAX_ORDER = ["axId", "scaling", "delete", "axPos", "majorGridlines", "minorGridlines", "title", "numFmt", "majorTickMark",
+                "minorTickMark", "tickLblPos", "spPr", "txPr", "crossAx", "crosses", "crossesAt", "crossBetween", "majorUnit", "minorUnit", "dispUnits", "extLst"]
+
+
+def _put_in_order(parent, el, order: list[str]) -> None:
+    name = _local(el)
+    old = parent.find(f"c:{name}", NS)
+    if old is not None:
+        parent.replace(old, el)
+        return
+    later = set(order[order.index(name) + 1:])
+    nxt = next((c for c in parent if _local(c) in later), None)
+    (nxt.addprevious(el) if nxt is not None else parent.append(el))
+
+
+def apply_axis(chart_space, axis: dict) -> None:
+    """Fixed axis range / step / number format (None or missing = leave the template's setting)."""
+    ax = value_axis(chart_space)
+    if ax is None or not axis:
+        return
+    sc = ax.find("c:scaling", NS)
+    for key, tag in (("max", "max"), ("min", "min")):
+        if axis.get(key) is not None:
+            old = sc.find(f"c:{tag}", NS)
+            new = _el(tag, val=_num(axis[key]))
+            if old is not None:
+                sc.replace(old, new)
+            else:  # scaling: logBase, orientation, max, min
+                after = sc.find("c:max", NS) if tag == "min" else None
+                anchor = after if after is not None else sc.find("c:orientation", NS)
+                (anchor.addnext(new) if anchor is not None else sc.append(new))
+    if axis.get("major_unit") is not None:
+        _put_in_order(ax, _el("majorUnit", val=_num(axis["major_unit"])), _VALAX_ORDER)
+    if axis.get("number_format"):
+        _put_in_order(ax, _el("numFmt", formatCode=axis["number_format"], sourceLinked=0), _VALAX_ORDER)
+
+
+def apply_label_format(chart_space, fmt: str) -> None:
+    """Number format of the data labels the template shows (labels aren't switched on or off here)."""
+    for dl in chart_space.iterfind(".//c:dLbls", NS):
+        old = dl.find("c:numFmt", NS)
+        new = _el("numFmt", formatCode=fmt, sourceLinked=0)
+        if old is not None:
+            dl.replace(old, new)
+        elif dl.find("c:delete", NS) is None:
+            last = dl.findall("c:dLbl", NS)
+            (last[-1].addnext(new) if last else dl.insert(0, new))
+
+
+def rule_points(values: list, rule: dict) -> list[int]:
+    """Which points of a series a highlight rule picks (indexes)."""
+    nums = [(i, v) for i, v in enumerate(values) if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    when, n = rule.get("when"), max(1, int(rule.get("n") or 1))
+    if when == "negative":
+        return [i for i, v in nums if v < 0]
+    if when == "positive":
+        return [i for i, v in nums if v > 0]
+    if when in ("above", "below") and rule.get("value") is not None:
+        t = float(rule["value"])
+        return [i for i, v in nums if (v > t if when == "above" else v < t)]
+    if when in ("max", "top", "min", "bottom"):
+        ordered = sorted(nums, key=lambda x: x[1], reverse=when in ("max", "top"))
+        return [i for i, _ in ordered[: (1 if when in ("max", "min") else n)]]
+    return []
+
+
+def apply_rules(chart_space, rules: list[dict], data: dict) -> int:
+    """Colour the points each rule picks, e.g. negative returns red, the largest holding highlighted."""
+    sers = chart_space.findall(".//c:plotArea//c:ser", NS)
+    series = data.get("series") or []
+    n = 0
+    for rule in rules or []:
+        for k, (ser, s) in enumerate(zip(sers, series)):
+            if rule.get("series") and norm_name(rule["series"]) != norm_name(s.get("name")):
+                continue
+            for i in rule_points(s.get("values") or [], rule):
+                point_fill(ser, i, rule["color"]); n += 1
+    return n
+
+
+# ------------------------------------------------------------------ plain names for chart types
+_PLOT_LABEL = {"barChart": "column", "bar3DChart": "3-D column", "lineChart": "line", "line3DChart": "3-D line", "areaChart": "area",
+               "area3DChart": "3-D area", "pieChart": "pie", "pie3DChart": "3-D pie", "doughnutChart": "doughnut", "radarChart": "radar",
+               "scatterChart": "scatter", "bubbleChart": "bubble", "stockChart": "stock", "ofPieChart": "pie of pie", "surfaceChart": "surface"}
+
+
+def describe_chart(chart_space) -> str:
+    """'Stacked column', '100% stacked bar', 'Line with markers', 'Combo: column + line', 'Waterfall', ..."""
+    if is_waterfall(chart_space):
+        return "Waterfall"
+    plots = plot_kinds(chart_space)
+    labels = []
+    for name in plots:
+        el = chart_space.find(f".//c:plotArea/c:{name}", NS)
+        base = _PLOT_LABEL.get(name, name.replace("Chart", ""))
+        if name in ("barChart", "bar3DChart") and el.find("c:barDir", NS) is not None and el.find("c:barDir", NS).get("val") == "bar":
+            base = base.replace("column", "bar")
+        if name == "ofPieChart" and el.find("c:ofPieType", NS) is not None and el.find("c:ofPieType", NS).get("val") == "bar":
+            base = "bar of pie"
+        g = el.find("c:grouping", NS)
+        grouping = g.get("val") if g is not None else ""
+        prefix = {"stacked": "stacked ", "percentStacked": "100% stacked "}.get(grouping, "")
+        if name == "barChart" and grouping == "clustered":
+            prefix = "clustered "
+        if name == "stockChart":
+            base = "stock (open-high-low-close)" if len(el.findall("c:ser", NS)) == 4 else "stock (high-low-close)"
+        sers = el.findall("c:ser", NS)
+        no_markers = bool(sers) and all(s.find("c:marker/c:symbol", NS) is not None and s.find("c:marker/c:symbol", NS).get("val") == "none" for s in sers)
+        if name == "scatterChart":
+            style = (el.find("c:scatterStyle", NS).get("val") if el.find("c:scatterStyle", NS) is not None else "") or ""
+            no_lines = bool(sers) and all(s.find(f"c:spPr/{A}ln/{A}noFill", NS) is not None for s in sers)
+            base = "scatter" if no_lines else ("scatter with smooth lines" if "smooth" in style else "scatter with straight lines")
+            base += ", no markers" if no_markers and not no_lines else ""
+        if name == "radarChart" and el.find("c:radarStyle", NS) is not None and el.find("c:radarStyle", NS).get("val") == "filled":
+            base = "filled radar"
+        if name in ("pieChart", "doughnutChart") and el.find(".//c:explosion", NS) is not None:
+            base = "exploded " + base
+        if name == "lineChart" and not no_markers:
+            base += " with markers"
+        labels.append(prefix + base)
+    text = "Combo: " + " + ".join(labels) if len(labels) > 1 else (labels[0] if labels else "Chart")
+    return text[0].upper() + text[1:]
