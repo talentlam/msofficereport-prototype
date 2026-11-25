@@ -147,6 +147,17 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
   at the edge (`web/src/flat.ts`). The sample deck renders byte-identically from either form.
 
 ## Open items / next steps
+0. ON HOLD (Tal is fleshing out the contract first): repeated slides from keyed tables. Today a repeated slide's
+   tables are nested in each item (`funds: [{fund_name, top_holdings: [...]}]`), the one non-flat part of the
+   contract. Draft, to refine before building:
+   - Parent table: one row per slide copy, with a key (`funds: [{fund_id, fund_name, aum}]`).
+   - Child tables: plain tables carrying the key (`top_holdings: [{fund_id, rank, security, weight}]`); the slide
+     setting "match rows on fund_id" routes each copy its own rows, in the order sent (no reordering or sums).
+   - Keep accepting the nested form (convert at the door, like `otpl/flat.py`).
+   - Open questions: nested repeats (fund -> share class); one contents entry per item; a key with no child rows
+     (empty table + warning?) and child rows with no parent (error?); key type and case matching; whether
+     single values per item (e.g. `{{item.fund_name}}`) stay on the parent row; how the contract, the data
+     form, Excel sheets and SQL rules show the key link.
 1. 30 MB uploads: a private Blob store is connected (OIDC; /api/health shows blob_mode "oidc") and the
    server side is verified live (/api/blob/cleanup lists the store). Still to test: a >4 MB browser upload
    end to end (presigned path) and streaming downloads >4.5 MB via /api/blob/download. Optional: CRON_SECRET.
