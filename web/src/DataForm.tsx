@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Json } from "./api";
 import { Badge, OptionalTag, OPTIONAL_HELP } from "./components";
+import { toFlat, toInternal } from "./flat";
 
 type Summary = Record<string, Json>;
 
@@ -141,7 +142,10 @@ function ScalarField({ label, path, info, fmt, value, onChange, hl, rule, setFix
   );
 }
 
-function SlotField({ path, info, value, onChange, rule }: { path: string; info: Json; value: Json; onChange: (v: Json) => void; rule?: Json }) {
+function SlotField({ path, info, value: flatValue, onChange: setFlat, rule }: { path: string; info: Json; value: Json; onChange: (v: Json) => void; rule?: Json }) {
+  // the payload holds the flat contract (a list of rows); the grids below edit the renderer's shape
+  const value = toInternal(info, flatValue);
+  const onChange = (v: Json) => setFlat(toFlat(info, v));
   const head = (
     <legend>{path} <Badge tone="neutral">{info.kind === "rich_text" ? "text" : info.kind}</Badge>{!info.required && <> <OptionalTag /></>} <RuleTag rule={rule} /></legend>
   );

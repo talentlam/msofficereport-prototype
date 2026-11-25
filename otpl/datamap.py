@@ -78,6 +78,21 @@ def preview(kind: str, v: Any) -> Any:
             out["sample"] = [{k: (", ".join("" if x is None else str(x) for x in val[:4]) + ("…" if len(val) > 4 else "")) if isinstance(val, list) else val
                               for k, val in r.items()} for r in out["sample"]]
         return out
+    if kind in ("table", "chart") and isinstance(v, list):  # the flat contract: a list of rows
+        rows = [r for r in v if isinstance(r, dict)]
+        cols = list(dict.fromkeys(k for r in rows[:50] for k in r))
+        out = {"rows": len(rows), "columns": cols, "sample": rows[:PREVIEW_ROWS]}
+        if kind == "chart":
+            if {"x", "y"} <= set(cols):
+                out["series"] = list(dict.fromkeys(str(r.get("series", "Series 1")) for r in rows))
+            elif {"label", "kind"} <= set(cols):
+                out["categories"] = len(rows)
+            else:
+                cat = "category" if "category" in cols else (cols[0] if cols else None)
+                out["categories"] = len(rows)
+                out["series"] = [c for c in cols if c not in (cat, "highlight")]
+                out["first"] = [r.get(cat) for r in rows[:4]]
+        return out
     if kind == "chart" and isinstance(v, dict):
         series = v.get("series") or []
         return {"categories": len(v.get("categories") or []), "series": [s.get("name") for s in series if isinstance(s, dict)],

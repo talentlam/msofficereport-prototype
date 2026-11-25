@@ -25,10 +25,10 @@ def test_contract_diff_levels(m1):
 def test_pull_mode_bindings(t1, m1):
     p, log = resolve_bindings(SAMPLE_BINDINGS, sample_data_workbook(), {"client_id": "GLOBEX"})
     assert p["client"]["name"] == "Globex Inc"
-    rows = p["sales_table"]["rows"]
-    assert rows[0] == {"row_type": "group0", "cells": {"region": "Central"}}
+    rows = p["sales_table"]  # the flat contract: a list of rows, the columns at the top level
+    assert rows[0] == {"row_type": "group0", "region": "Central"}
     assert rows[-1]["row_type"] == "total"
-    assert [s["style"] for s in p["revenue_trend"]["series"]] == ["revenue", "target"]
+    assert [k for k in p["revenue_trend"][0] if k != "category"] == ["Revenue", "Target"]  # one column per series, by name
     assert validate_payload(m1, p) == []
     _, rep = render(t1, m1, p)
     assert rep.ok

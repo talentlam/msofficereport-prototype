@@ -12,6 +12,7 @@ import {
 import { useSlideImages } from "./slideRender";
 import { formatIn, Output, RuleCell, RuleEditor, useDataMap } from "./DataMap";
 import { TYPE_LABEL, useFieldInfo } from "./FieldInfo";
+import { toFlat } from "./flat";
 
 export type EditOp = Json;
 export type EditExtra = { seed?: Record<string, unknown>; move?: { from: string; to: string; copy?: boolean }; bindings?: string; focus?: string; manifest?: Record<string, unknown> };
@@ -790,7 +791,7 @@ function ChartContract({ slot }: { slot: Json }) {
           {total > show.length && <tr><td colSpan={head.length} className="muted">… {total - show.length} more row(s)</td></tr>}</tbody>
       </table>
       <div className="muted">{note}</div>
-      <details><summary>As JSON</summary><pre className="code">{JSON.stringify(sm, null, 1).slice(0, 1200)}</pre></details>
+      <details><summary>As JSON</summary><pre className="code">{JSON.stringify(toFlat({ kind: "chart", chart_kind: slot.chart_kind }, sm), null, 1).slice(0, 1200)}</pre></details>
     </div>
   );
 }

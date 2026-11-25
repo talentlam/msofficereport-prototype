@@ -77,13 +77,16 @@ Manifest:
 Payload:
 
 ```json
-{"rows": [
-  {"row_type": "group0",   "cells": {"region": "North"}},
-  {"row_type": "detail",   "cells": {"product": "Widgets", "units": 1200, "revenue": 48000}},
-  {"row_type": "subtotal", "cells": {"region": "North subtotal", "units": 2150, "revenue": 92200}},
-  {"row_type": "total",    "cells": {"units": 6955, "revenue": 359407}}
-]}
+[
+  {"row_type": "group0",   "region": "North"},
+  {"row_type": "detail",   "product": "Widgets", "units": 1200, "revenue": 48000},
+  {"row_type": "subtotal", "region": "North subtotal", "units": 2150, "revenue": 92200},
+  {"row_type": "total",    "units": 6955, "revenue": 359407}
+]
 ```
+
+A table is a list of rows whose keys are the columns: what `SELECT row_type, region, product, units, revenue ...`
+returns, and what a spreadsheet pastes as. (The older `{"rows": [{"row_type", "cells": {...}}]}` is still accepted.)
 
 **Grouped rows from a database.** Your query returns a column that says what each row is; the binding maps it to a row type.
 
@@ -196,15 +199,16 @@ statistics as rows:
 - **Data:**
 
   ```json
-  "fund_comparison": {
-    "columns": [{"fund": "Fabrikam Global Equity"}, {"fund": "Northwind Global Bond"}],
-    "rows": [
-      {"row_type": "currency", "cells": {"statistic": "Market value", "value": [6021800, 2661500]}},
-      {"row_type": "percent",  "cells": {"statistic": "Yield",        "value": [0.0187, 0.0418]}}
-    ]}
+  "fund_comparison": [
+    {"row_type": "currency", "statistic": "Market value", "fund": "Fabrikam Global Equity", "value": 6021800},
+    {"row_type": "currency", "statistic": "Market value", "fund": "Northwind Global Bond",  "value": 2661500},
+    {"row_type": "percent",  "statistic": "Yield",        "fund": "Fabrikam Global Equity", "value": 0.0187},
+    {"row_type": "percent",  "statistic": "Yield",        "fund": "Northwind Global Bond",  "value": 0.0418}
+  ]
   ```
 
-  A list-valued field holds one value per column; everything else applies to the whole row.
+  One row per cell (long form, as a query returns it): the renderer lays the funds out as columns, in the order they
+  first appear, and the statistics as rows.
 - **Width and continuation:** the example column's width is shared by the columns on a slide. More than
   `max_per_slide` (default 6) continue on extra slides, with the label column repeated and the title suffixed
   "(6–8 of 8)"; the contents page shows the slide range.

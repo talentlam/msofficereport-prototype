@@ -64,8 +64,10 @@ def test_every_chart_decomposes_with_its_own_data(gallery):
     p = sample_payload(m)
     assert validate_payload(m, p) == []
     for name, exp in expected.items():
-        got = {**p[name], **({"series": [{k: v for k, v in ser.items() if k != "style"} for ser in p[name]["series"]]} if "series" in p[name] else {})}
-        assert _close(got, exp), name
+        assert isinstance(p[name], list), name  # the contract is flat: a list of rows
+        from otpl.flat import chart_to_internal
+
+        assert _close(chart_to_internal(slots[name], p[name]), exp), name
 
 
 def _variant(exp: dict, how: str, name: str = "") -> dict:
@@ -248,8 +250,12 @@ def test_points_from_rows_and_from_excel(gallery):
     assert _shape_points([{"x": 1, "y": 2}], {}) == {"series": [{"name": "Series 1", "points": [[1, 2]]}]}
     _, expected, m = gallery
     back = payload_from_excel(excel_payload_template(m), m)
+    from otpl.flat import chart_to_internal
+
+    slots = {s.id: s for s in m.slots}
     for name in ("scatter_lines", "bubble", "waterfall"):
-        assert _close(back[name], expected[name]), name
+        assert isinstance(back[name], list), name  # flat rows
+        assert _close(chart_to_internal(slots[name], back[name]), expected[name]), name
 
 
 # ------------------------------------------------------------------ colours by name

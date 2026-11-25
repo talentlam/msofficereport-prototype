@@ -80,7 +80,7 @@ export function Output({ row, shown }: { row: Json; shown?: string | null }) {
       </div>
     );
   }
-  if (row.kind === "chart") return <span className="small">{v.series.length} series ({v.series.join(", ")}) × {v.categories} categories</span>;
+  if (row.kind === "chart") return <span className="small">{v.series ? <>{v.series.length} series ({v.series.join(", ")}){v.categories != null ? <> × {v.categories} categories</> : null}</> : <>{v.rows ?? v.categories} rows{v.columns ? <> ({v.columns.join(", ")})</> : null}</>}</span>;
   if (typeof v === "object") return <code className="small">{JSON.stringify(v).slice(0, 120)}</code>;
   return <span className="small out-val">{String(v)}{shown && shown !== String(v) && <span className="muted"> → shows as <b>{shown}</b></span>}</span>;
 }

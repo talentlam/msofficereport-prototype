@@ -118,16 +118,15 @@ Payload that satisfies the generated contract:
 {
   "client": {"name": "Acme Corp"}, "period": {"end": "2026-10-31"},
   "summary": "Revenue grew **12%** month over month. Questions: ops@acme.com",
-  "sales_table": {"rows": [
-    {"row_type": "group0", "cells": {"region": "North"}},
-    {"row_type": "detail", "cells": {"product": "Widgets", "units": 120, "revenue": 4800}},
-    {"row_type": "detail", "cells": {"product": "Gadgets", "units": 40, "revenue": -200},
-     "style": {"product": "highlight"}},
-    {"row_type": "total", "cells": {"region": "Total", "units": 160, "revenue": 4600}}
-  ]},
-  "rev_chart": {"categories": ["Aug", "Sep", "Oct"],
-                "series": [{"name": "Revenue", "values": [10, 12, 13.4]},
-                           {"name": "Target", "values": [11, 11, 12], "style": "target"}]}
+  "sales_table": [
+    {"row_type": "group0", "region": "North"},
+    {"row_type": "detail", "product": "Widgets", "units": 120, "revenue": 4800},
+    {"row_type": "detail", "product": "Gadgets", "units": 40, "revenue": -200, "style": {"product": "highlight"}},
+    {"row_type": "total", "region": "Total", "units": 160, "revenue": 4600}
+  ],
+  "rev_chart": [{"category": "Aug", "Revenue": 10, "Target": 11},
+                {"category": "Sep", "Revenue": 12, "Target": 11},
+                {"category": "Oct", "Revenue": 13.4, "Target": 12}]
 }
 ```
 

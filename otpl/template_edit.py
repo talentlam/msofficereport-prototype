@@ -396,6 +396,9 @@ def _fill_components(prs, manifest, payload: dict, locale: str) -> set[tuple[int
     from .fonts import FontResolver
     from .models import ChartSlot, ImageSlot, RenderReport, TableSlot, TextSlot
 
+    from .flat import to_internal
+
+    payload = to_internal(manifest, payload)  # flat contract in, the renderer's shapes out
     shapes = {(s.slide_id, sh.shape_id): sh for s in prs.slides for sh in iter_shapes(s.shapes)}
     resolver = FontResolver(prs)
     done: set[tuple[int, int]] = set()
