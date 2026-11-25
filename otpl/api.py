@@ -143,8 +143,24 @@ def health():
 
     return {"ok": True, "version": __version__, "libreoffice": bool(soffice()), "hosted": HOSTED,
             "blob": blobstore.enabled(), "blob_mode": blobstore.mode(), "library": _library_backend(), "direct_upload_mb": MAX_UPLOAD // 1024 // 1024,
-            "renderer": _renderer(), "assistant": _assistant_ready(),
+            "renderer": _renderer(), "assistant": _assistant_ready(), "build": _build(),
             "max_upload_mb": (blobstore.MAX_BLOB_BYTES if blobstore.enabled() or not HOSTED else MAX_UPLOAD) // 1024 // 1024}
+
+
+def _build() -> dict:
+    """Which code is running: the commit Vercel deployed (or the local checkout), its branch and environment."""
+    sha = os.environ.get("VERCEL_GIT_COMMIT_SHA", "")
+    ref = os.environ.get("VERCEL_GIT_COMMIT_REF", "")
+    if not sha:
+        try:
+            import subprocess
+
+            here = os.path.dirname(os.path.abspath(__file__))
+            sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=here, capture_output=True, text=True, timeout=2).stdout.strip()
+            ref = ref or subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=here, capture_output=True, text=True, timeout=2).stdout.strip()
+        except Exception:  # noqa: BLE001 - no git: just leave it out
+            pass
+    return {"commit": sha[:7] or None, "branch": ref or None, "env": os.environ.get("VERCEL_ENV") or ("local" if not HOSTED else None)}
 
 
 def _renderer() -> str | None:

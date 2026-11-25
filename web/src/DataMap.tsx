@@ -128,7 +128,16 @@ export function RuleEditor({ row, bindings, onSaved, cancel, columns = [] }: {
   const [value, setValue] = useState(exact?.kind === "value" ? (typeof exact.value === "string" ? exact.value : JSON.stringify(exact.value)) : "");
   const [sql, setSql] = useState(exact?.kind === "sql" ? exact.query : "");
   const [err, setErr] = useState<string | null>(null);
-  const shape = SQL_SHAPE[row.kind] ?? "value";
+  const shape = row.kind === "chart" ? ({ xy: "points", bubble: "points", waterfall: "steps" } as Record<string, string>)[row.chart_kind] ?? "chart" : SQL_SHAPE[row.kind] ?? "value";
+  const [map, setMap] = useState<Json>(exact?.map ?? {});
+  const cleanMap = (): Json | undefined => {
+    if (shape === "chart") {
+      const series = Object.fromEntries(Object.entries(map.series ?? {}).filter(([, v]) => String(v ?? "").trim()));
+      return Object.keys(series).length ? { ...(map.category ? { category: map.category } : {}), series } : undefined;
+    }
+    const flat = Object.fromEntries(Object.entries(map).filter(([k, v]) => k !== "series" ? String(v ?? "").trim() : String(v ?? "").trim()));
+    return Object.keys(flat).length ? flat : undefined;
+  };
 
   async function save() {
     setErr(null);
@@ -139,7 +148,7 @@ export function RuleEditor({ row, bindings, onSaved, cancel, columns = [] }: {
         let v: unknown = value;
         try { if (/^[\[{\d-]|^(true|false|null)$/.test(value.trim())) v = JSON.parse(value); } catch { /* keep text */ }
         body = { ...body, set: { value: v } };
-      } else body = { ...body, set: { query: sql, shape, ...(exact?.map ? { map: exact.map } : {}), ...(exact?.pivot ? { pivot: exact.pivot } : {}) } };
+      } else { const m = cleanMap(); body = { ...body, set: { query: sql, shape, ...(m ? { map: m } : {}), ...(exact?.pivot && shape === "chart" && !m ? { pivot: exact.pivot } : {}) } }; }
       if (r?.exact && r.kind === "sql" && kind !== "sql") {  // remember it, so switching back is one click
         remembered.set(row.path, { query: r.query, shape: r.shape, ...(r.map ? { map: r.map } : {}), ...(r.pivot ? { pivot: r.pivot } : {}) });
       }
@@ -160,11 +169,39 @@ export function RuleEditor({ row, bindings, onSaved, cancel, columns = [] }: {
         <textarea rows={Math.min(8, Math.max(3, sql.split("\n").length + 1))} className="mono small" value={sql} onChange={(e) => setSql(e.target.value)} aria-label="SQL"
           placeholder={shape === "value" ? "SELECT name FROM clients WHERE portfolio_id = :portfolio_id" : "SELECT … FROM … WHERE portfolio_id = :portfolio_id"} />
         {!sql.trim() && <button className="link small" onClick={() => setSql(suggestQuery(row, columns))}>start from a suggested query</button>}
-        <p className="muted small">{shape === "value" ? "The first column of the first row is used." : shape === "table" ? "One row per table row; column names match the table's columns (add row_type for group, subtotal and total rows)." : "First column = categories, other columns = series."}{" "}
+        {["chart", "points", "steps"].includes(shape) && <ColumnMap shape={shape} bubble={row.chart_kind === "bubble"} series={row.chart_series ?? []} map={map} setMap={setMap} />}
+        <p className="muted small">{shape === "value" ? "The first column of the first row is used." : shape === "table" ? "One row per table row; column names match the table's columns (add row_type for group, subtotal and total rows)."
+          : shape === "points" ? `One row per point: series, x, y${row.chart_kind === "bubble" ? ", size" : ""} (or wire other column names above).`
+          : shape === "steps" ? "One row per bar: label, value, kind (start / change / total), in order."
+          : "Unless you wire columns above: first column = categories, every other column a series, in order."}{" "}
           Each sheet of the data file is a table; <code>:portfolio_id</code> and other <code>:params</code> are the test parameters above.</p>
       </>)}
       {err && <div className="error-text small">{err}</div>}
       <div className="row"><button onClick={save}>Save rule</button><button className="link" onClick={cancel}>cancel</button></div>
+    </div>
+  );
+}
+
+/** Which query column feeds which part of the chart. Blank = the default (by name, or by position for series).
+ *  Column names match whatever their case, so Snowflake's upper-case names work as typed. */
+function ColumnMap({ shape, bubble, series, map, setMap }: { shape: string; bubble: boolean; series: string[]; map: Json; setMap: (m: Json) => void }) {
+  const fields: [string, string][] = shape === "points" ? [["series", "series"], ["x", "x"], ["y", "y"], ...(bubble ? [["size", "size"]] as [string, string][] : [])]
+    : shape === "steps" ? [["label", "label"], ["value", "value"], ["kind", "kind"]] : [];
+  return (
+    <div className="column-map small">
+      <b>Wire the query's columns</b> <span className="muted">(leave blank for the default)</span>
+      <table className="grid compact"><tbody>
+        {shape === "chart" ? (<>
+          <tr><td>Categories (the axis labels)</td><td>←</td><td><input value={map.category ?? ""} placeholder="first column" aria-label="Category column" onChange={(e) => setMap({ ...map, category: e.target.value })} /></td></tr>
+          {(series.length ? series : ["Series 1"]).map((s, i) => (
+            <tr key={s}><td>Series <b>{s}</b></td><td>←</td><td><input value={map.series?.[s] ?? ""} placeholder={`column ${i + 2}`} aria-label={`Column for ${s}`}
+              onChange={(e) => setMap({ ...map, series: { ...(map.series ?? {}), [s]: e.target.value } })} /></td></tr>
+          ))}
+        </>) : fields.map(([k, d]) => (
+          <tr key={k}><td>{k}</td><td>←</td><td><input value={map[k] ?? ""} placeholder={d} aria-label={`Column for ${k}`} onChange={(e) => setMap({ ...map, [k]: e.target.value })} /></td></tr>
+        ))}
+      </tbody></table>
+      {shape === "chart" && <p className="muted">Wire every series you want, in the order you want them; e.g. Open ← OP, Close ← CL. Wired series keep their look from the template.</p>}
     </div>
   );
 }

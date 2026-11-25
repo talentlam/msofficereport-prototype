@@ -289,26 +289,32 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
                 frames = [sh.text_frame]
             elif kind == "table":
                 frames = [c.text_frame for row in sh.table.rows for c in row.cells]
-            for tf in frames:
-                for p in tf.paragraphs:
-                    full = "".join(r.text for r in p.runs)
-                    for m in T.TOKEN_RE.finditer(full):
-                        path, filters = m.group(1), m.group(2) or ""
-                        if path.startswith((".", "@")) or T.is_reserved(path):
-                            continue
-                        tokens[path] = tokens.get(path, False) or T.token_has_default(filters)
-                        first = next((n for n, _ in T.parse_filters(filters) if n != "default"), None)
-                        if first and path not in token_formats:
-                            token_formats[path] = first
-                        for fname, _ in T.parse_filters(filters):
-                            if fname not in T.KNOWN_FILTERS:
-                                warnings.append({"level": "error", "code": "unknown_formatter", "message": f"slide {idx + 1}, '{sh.name}': unknown formatter '{fname}' in {m.group(0)}"})
-                        # split across runs?
-                        pos = 0
-                        for r in p.runs:
-                            if pos < m.start() < pos + len(r.text) and m.end() > pos + len(r.text):
-                                split_tokens += 1
-                            pos += len(r.text)
+            paras = [p for tf in frames for p in tf.paragraphs]
+            if kind == "chart":  # {{placeholders}} in chart and axis titles
+                from pptx.text.text import _Paragraph
+
+                from .chartdata import title_paragraphs
+
+                paras += [_Paragraph(p, None) for p in title_paragraphs(sh.chart_part._element)]
+            for p in paras:
+                full = "".join(r.text for r in p.runs)
+                for m in T.TOKEN_RE.finditer(full):
+                    path, filters = m.group(1), m.group(2) or ""
+                    if path.startswith((".", "@")) or T.is_reserved(path):
+                        continue
+                    tokens[path] = tokens.get(path, False) or T.token_has_default(filters)
+                    first = next((n for n, _ in T.parse_filters(filters) if n != "default"), None)
+                    if first and path not in token_formats:
+                        token_formats[path] = first
+                    for fname, _ in T.parse_filters(filters):
+                        if fname not in T.KNOWN_FILTERS:
+                            warnings.append({"level": "error", "code": "unknown_formatter", "message": f"slide {idx + 1}, '{sh.name}': unknown formatter '{fname}' in {m.group(0)}"})
+                    # split across runs?
+                    pos = 0
+                    for r in p.runs:
+                        if pos < m.start() < pos + len(r.text) and m.end() > pos + len(r.text):
+                            split_tokens += 1
+                        pos += len(r.text)
             loc = Locator(slide_id=slide.slide_id, shape_id=sh.shape_id, shape_name=sh.name)
             sid = None
             if (idx, sh.shape_id) in static and kind in ("table", "chart", "picture", "text"):
@@ -326,16 +332,26 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
                 slots.append(slot)
                 warnings += [{"level": "info", "code": "table_note", "message": f"{sid}: {n}", "slot": sid} for n in notes]
             elif kind == "chart":
-                sid = unique(slugify(base_name) if (explicit or not _is_default_name(base_name)) else f"chart_s{idx + 1}")
+                if explicit or not _is_default_name(base_name):
+                    sid = unique(slugify(base_name))
+                else:  # name it after the slide: "Performance" -> performance_chart (chart_s<n> when the slide has no title)
+                    title = next((x.text_frame.text for x in slide.shapes if x.is_placeholder and x.has_text_frame
+                                  and x.placeholder_format.type in (PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE)), "")
+                    stem = slugify(title)[:40].strip("_") if title.strip() else ""
+                    sid = unique(f"{stem}_chart" if stem and not T.find_tokens(title) else f"chart_s{idx + 1}")
                 from .chartdata import read_chart
 
                 rc = read_chart(sh.chart_part._element)  # straight from the XML: every chart type, no python-pptx plot lookup
                 plots, series, cats = rc["plots"], rc["series"], rc["categories"]
                 slots.append(ChartSlot(id=sid, locator=loc, chart_kind=rc["kind"], sample=rc["data"],
-                                       series_styles={slugify(n): k for k, n in enumerate(series)} if len(series) > 1 else {}))
-                info["chart"] = {"plots": plots, "series": series, "categories": [str(c) for c in cats]}
+                                       series_styles={slugify(n): k for k, n in enumerate(series)} if len(series) > 1 and rc["kind"] != "waterfall" else {}))
+                if rc["kind"] == "waterfall":
+                    warnings.append({"level": "info", "code": "waterfall", "message": f"{sid}: waterfall chart; the data sends one row per bar (label, value, kind: start / change / total) and the bars are stacked from the running total", "slot": sid})
+                from .chartdata import describe_chart
+
+                info["chart"] = {"plots": plots, "series": series, "categories": [str(c) for c in cats], "label": describe_chart(sh.chart_part._element)}
                 if len(plots) > 1:
-                    warnings.append({"level": "warning", "code": "combo_chart", "message": f"{sid}: combo chart ({', '.join(plots)}); series map to plots in template order", "slot": sid})
+                    warnings.append({"level": "info", "code": "combo_chart", "message": f"{sid}: {info['chart']['label'].lower()}; a series named like one in the template goes to the same part of the chart ({', '.join(series)}), others follow in order", "slot": sid})
             elif kind == "picture" and explicit:
                 sid = unique(slugify(base_name))
                 slots.append(ImageSlot(id=sid, locator=loc))
@@ -451,7 +467,9 @@ def carry_over(base: Manifest, cand: Manifest, cand_slides: list[dict], table_ro
             used.add(b.id)
             merged = b.model_copy(deep=True)
             merged.locator = cs.locator
-            merged.id = cs.id
+            # an id the analyzer made up (the shape still has PowerPoint's default name) never renames a known slot:
+            # its bindings, data and contract stay as they were; a name given in PowerPoint does rename it
+            merged.id = b.id if (b.id != cs.id and _is_default_name(cs.locator.shape_name)) else cs.id
             if isinstance(merged, TableSlot) and isinstance(cs, TableSlot):
                 n_rows = (table_rows or {}).get((cs.locator.slide_id, cs.locator.shape_id),
                                                 max(spec.proto_row for spec in cs.row_types.values()) + 1)

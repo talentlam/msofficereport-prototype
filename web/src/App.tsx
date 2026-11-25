@@ -15,7 +15,7 @@ import { CatalogStep } from "./Catalog";
 import { HeaderFooter } from "./HeaderFooter";
 import { ContractChange } from "./ContractChange";
 import { TYPE_LABEL } from "./FieldInfo";
-import { ChartFormatSelect, FormatSelect, RowTypeStyles, RulesEditor, SeriesStylesEditor, setThemeColors, StyleMapEditor } from "./StyleEditors";
+import { ChartFormatSelect, ChartRulesEditor, FormatSelect, NameColorsEditor, RowTypeStyles, RulesEditor, SeriesStylesEditor, setThemeColors, StyleMapEditor } from "./StyleEditors";
 import { fmtKind, TOKEN } from "./placeholders";
 import { AssistBox, SlideSentences, TableSentences, TextSentences } from "./Sentences";
 
@@ -47,6 +47,16 @@ const STEPS: { id: Step; n?: number; label: string; hint: string }[] = [
   { id: "catalog", label: "Data catalog", hint: "Which reports a data point touches" },
   { id: "setup", label: "Setup", hint: "Fonts and the preview renderer" },
 ];
+/** Bottom-left: when this version of the app was built and which commit the server runs, so testers can say
+ *  exactly what they tested. */
+function BuildStamp({ build }: { build?: Json }) {
+  const t = new Date(__BUILD_TIME__);
+  const when = t.toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
+  const env = build?.env === "production" ? "" : build?.env ? ` · ${build.env}` : "";
+  const title = `Interface built ${t.toISOString()}${build?.commit ? `\nServer code: commit ${build.commit}${build.branch ? ` on ${build.branch}` : ""}` : ""}${build?.env ? ` (${build.env})` : ""}`;
+  return <div className="build-stamp" title={title}>Built {when}{build?.commit ? <> · <code>{build.commit}</code></> : null}{env}</div>;
+}
+
 /** Left navigation: wide (icon, number, name, hint) or narrow (icon and number only), remembered per browser. */
 function useNavCollapsed(): [boolean, (v: boolean) => void] {
   const [v, setV] = useState(() => { try { return localStorage.getItem("otpl.nav") === "narrow"; } catch { return false; } });
@@ -81,7 +91,16 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const [link, setLink] = useState<Link>(null);
   const [dev, setDev] = useDev();
-  const [narrow, setNarrow] = useNavCollapsed();
+  const [narrowPref, setNarrow] = useNavCollapsed();
+  // While the slide editor is open on a smaller screen the menu shrinks to icons, giving the slide the room (the
+  // saved preference is untouched; expanding it by hand wins until the editor closes).
+  const [editing, setEditing] = useState(false);
+  const [autoOff, setAutoOff] = useState(false);
+  const [vw, setVw] = useState(() => window.innerWidth);
+  useEffect(() => { const f = () => setVw(window.innerWidth); window.addEventListener("resize", f); return () => window.removeEventListener("resize", f); }, []);
+  useEffect(() => { if (!editing) setAutoOff(false); }, [editing]);
+  const narrow = narrowPref || (editing && vw < 1500 && vw > 1100 && !autoOff);
+  const toggleNav = () => { if (narrow && !narrowPref) setAutoOff(true); else setNarrow(!narrowPref); };
   const [focusField, setFocusField] = useState<string | null>(null); // highlighted in the data form
   const [noticeAction, setNoticeAction] = useState<{ label: string; go: () => void } | null>(null);
   // undo/redo for template edits: whole snapshots (files are in memory anyway)
@@ -230,9 +249,9 @@ export default function App() {
         </nav>
       </header>
 
-      <div className={`layout ${narrow ? "nav-narrow" : ""}`}>
+      <div className={`layout ${narrow ? "nav-narrow" : ""} ${editing ? "editing" : ""}`}>
         <aside className={`steps ${narrow ? "narrow" : ""}`} aria-label="Steps">
-          <button className="nav-toggle" onClick={() => setNarrow(!narrow)} title={narrow ? "Show the full menu" : "Shrink the menu to icons (more room for the slides)"}
+          <button className="nav-toggle" onClick={toggleNav} title={narrow ? "Show the full menu" : "Shrink the menu to icons (more room for the slides)"}
             aria-label={narrow ? "Expand menu" : "Collapse menu"} aria-expanded={!narrow}>
             {narrow ? ICONS.expand : <>{ICONS.collapse}<span>Shrink menu</span></>}
           </button>
@@ -272,6 +291,7 @@ export default function App() {
         <main>
           {busy && <div className="banner info">{busy}…</div>}
           {error && <div className="banner bad"><pre>{error}</pre><button className="link" onClick={() => setError(null)}>dismiss</button></div>}
+          <BuildStamp build={health?.build} />
           {manifest && <ContractChange manifest={manifest} resetKey={template?.name ?? ""} open={() => { setStep("data"); setContractTick((n) => n + 1); }}
             bindings={bindings} setBindings={setBindings} payload={payload} setPayload={setPayload} />}
           {notice && !error && <div className="banner good">{notice}{noticeAction && <> <button className="link" onClick={noticeAction.go}>{noticeAction.label}</button></>}</div>}
@@ -286,7 +306,7 @@ export default function App() {
           )}
 
           {manifest && step === "template" && (
-            <TemplateStep analysis={analysis} manifest={manifest} setManifest={setManifest} run={run} file={template} payload={payload} setPayload={setPayload} editTemplate={editTemplate}
+            <TemplateStep onEditing={setEditing} analysis={analysis} manifest={manifest} setManifest={setManifest} run={run} file={template} payload={payload} setPayload={setPayload} editTemplate={editTemplate}
               bindings={bindings} dataWb={dataWb} history={{ past: past.map((h) => h.label), future: future.map((h) => h.label), undo, redo }} dev={dev} />
           )}
           {manifest && step === "data" && (
@@ -321,14 +341,15 @@ export default function App() {
 type Run = <T>(label: string, fn: () => Promise<T>) => Promise<T | undefined>;
 
 // ====================================================================== 1. Template
-function TemplateStep({ analysis, manifest, setManifest, run, file, payload, setPayload, editTemplate, bindings, dataWb, history, dev }: {
-  analysis: Json; manifest: Json; setManifest: (m: Json) => void; run: Run; file: File | null;
+function TemplateStep({ analysis, manifest, setManifest, run, file, payload, setPayload, editTemplate, bindings, dataWb, history, dev, onEditing }: {
+  onEditing?: (open: boolean) => void; analysis: Json; manifest: Json; setManifest: (m: Json) => void; run: Run; file: File | null;
   payload: Json; setPayload: (p: Json) => void; editTemplate: (label: string, ops: EditOp[], extra?: EditExtra) => Promise<boolean>;
   bindings: string; dataWb: File | null; history: { past: string[]; future: string[]; undo: () => void; redo: () => void }; dev: boolean;
 }) {
   const ctx: SlotCtx = { analysis, editTemplate, manifest, dev, payload, setManifest };
   const [selected, setSelected] = useState<string | null>(manifest.slots[0]?.id ?? null);
   const [picked, setPicked] = useState<{ slide: number; shape: number | null } | null>(null); // open in the slide editor
+  useEffect(() => { onEditing?.(!!picked); return () => onEditing?.(false); }, [!!picked]); // eslint-disable-line react-hooks/exhaustive-deps
   const editorRef = useRef<HTMLDivElement>(null);
   // Two views of the slides:
   //  - "Placeholders" (for editing): the template, each {{placeholder}} shown as ‹name› in its own style, dotted-underlined.
@@ -401,10 +422,40 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
     : view === "output" ? <span className="muted">The deck as it will be downloaded, from the data on <b>2 · Data</b>: {output?.report?.slides_out ?? "…"} slides
         {output && !output.report.ok ? <>, <span className="error-text">with problems (see 3 · Render)</span></> : ""}. Click <b>edit</b> on a slide to change its template slide.</span>
     : <span className="muted"><code>‹names›</code> (dotted underline) are filled from the data; everything else is fixed. Click any text or component to edit it.</span>;
+  // The editor fills the screen below the header. When it opens or moves to another slide, snap it into place at
+  // once (no smooth scroll), and again while slide images above it finish loading -- unless the user scrolls.
+  const snapEditor = () => {
+    let userScrolled = false;
+    const stop = () => { userScrolled = true; };
+    const snap = () => { if (!userScrolled) editorRef.current?.scrollIntoView({ behavior: "auto", block: "start" }); };
+    window.addEventListener("wheel", stop, { passive: true });
+    window.addEventListener("touchmove", stop, { passive: true });
+    window.addEventListener("keydown", stop);
+    // slide images above the editor keep loading for a few seconds: hold the editor in place while they do
+    const ro = new ResizeObserver(() => snap());
+    ro.observe(document.body);
+    setTimeout(snap, 30);
+    setTimeout(() => {
+      ro.disconnect();
+      window.removeEventListener("wheel", stop); window.removeEventListener("touchmove", stop); window.removeEventListener("keydown", stop);
+    }, 6000);
+  };
+  // While the editor is open and in view, keep it where it is when things above it change size (notices, images):
+  // its top stays at the snap line. Scrolled away (to the slide list, say), it's left alone.
+  useEffect(() => {
+    if (!picked) return;
+    const SNAP = 54;
+    const ro = new ResizeObserver(() => {
+      const t = editorRef.current?.getBoundingClientRect().top;
+      if (t !== undefined && Math.abs(t - SNAP) > 2 && Math.abs(t - SNAP) < 160) window.scrollBy({ top: t - SNAP, behavior: "auto" });
+    });
+    ro.observe(document.body);
+    return () => ro.disconnect();
+  }, [!!picked]); // eslint-disable-line react-hooks/exhaustive-deps
   const pick = (p: { slide: number; shape: number | null } | null) => {
     const moved = p && (!picked || picked.slide !== p.slide); // the editor opens (or moves) to that slide's place
     setPicked(p);
-    if (moved) setTimeout(() => editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+    if (moved) snapEditor();
   };
   const [contract, setContract] = useState<Json>(null);
   const [showJson, setShowJson] = useState(false);
@@ -524,6 +575,8 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
               })}</tbody>
             </table>
           ) : <p className="muted small">none</p>}
+          <h3>Chart colours by name</h3>
+          <NameColorsEditor manifest={manifest} setManifest={setManifest} />
           <h3>Shared styles</h3>
           <p className="muted small">Used by every table's rules and row styles (a table's own styles take precedence).</p>
           {dev ? <JsonEditor label="Shared style map" value={manifest.style_map ?? {}} onChange={(v) => setManifest({ ...manifest, style_map: v })} rows={6} />
@@ -686,7 +739,7 @@ function RepeatColumnsEditor({ slot, update }: { slot: Json; update: (p: Json) =
   );
 }
 
-export type SlotPart = "columns" | "rows" | "look" | "more";
+export type SlotPart = "columns" | "rows" | "look" | "more" | "series" | "colors" | "axis";
 
 /** One row per table column: the header on the slide, the data field that fills it, the example cell, its format. */
 function TableColumns({ slot, update, ctx }: { slot: Json; update: (p: Json) => void; ctx: SlotCtx }) {
@@ -735,6 +788,7 @@ function SlotEditor({ slot, update, ctx, part }: { slot: Json; update: (p: Json)
   const setOpt = (p: Json) => update({ options: { ...o, ...p } });
   const sentences = !dev && (slot.type === "table" || slot.type === "rich_text" || slot.type === "text");
   const table = slot.type === "table";
+  const tabbed = table || slot.type === "chart";
   const show = (k: SlotPart) => !part || part === k;
   const heading = (t: string, hint?: string) => !part && table ? <h4 className="slot-part">{t}{hint && <span className="muted small"> {hint}</span>}</h4> : null;
   const looks = ctx?.analysis?.slides?.find((s: Json) => s.slide_id === slot.locator.slide_id)?.shapes.find((x: Json) => x.shape_id === slot.locator.shape_id)?.row_looks ?? null;
@@ -743,9 +797,9 @@ function SlotEditor({ slot, update, ctx, part }: { slot: Json; update: (p: Json)
       {!part && ctx?.setManifest && assistantAvailable() && <AssistBox manifest={ctx.manifest} slotId={slot.id} payload={ctx.payload ?? {}} assistant={assistantAvailable()}
         applyManifest={(m) => ctx.setManifest!(m)} applyTemplate={(label, ops, m) => ctx.editTemplate(label, ops as EditOp[], m ? { manifest: m } : {})} />}
       {!table && sentences && <TextSentences slot={slot} update={update} />}
-      {(!table || show("more")) && (<>
+      {(!tabbed || show("more")) && (<>
         {heading("More", "names and rarely used options")}
-        <label>{table ? "Name in the data" : "Slot id (the payload key)"} <span className="muted small">(the key the data sends this {table ? "table" : "component"} under)</span>
+        <label>{tabbed ? "Name in the data" : "Slot id (the payload key)"} <span className="muted small">(the key the data sends this {table ? "table" : slot.type === "chart" ? "chart" : "component"} under)</span>
           <input value={id} onChange={(e) => setId(e.target.value)} onBlur={() => id && id !== slot.id && update({ id: id.trim() })} />
         </label>
         <div className="row">
@@ -842,20 +896,58 @@ function SlotEditor({ slot, update, ctx, part }: { slot: Json; update: (p: Json)
           <label className="inline"><input type="checkbox" checked={!!slot.allow_inline_style} onChange={(e) => update({ allow_inline_style: e.target.checked })} /> allow raw colours in data (escape hatch)</label>
         </>)}
       </>)}
-      {slot.type === "chart" && (<>
-        <p className="small">Chart kind: <b>{slot.chart_kind}</b>. Data rewrites the native chart, so “Edit Data” still works in PowerPoint.</p>
-        <span className="label">Series styles <span className="muted small">(a series sent with this style name looks like that series in the template)</span></span>
-        {dev ? <JsonEditor label="Series styles" value={slot.series_styles} onChange={(v) => update({ series_styles: v })} rows={4} />
-          : <SeriesStylesEditor value={slot.series_styles ?? {}} onChange={(v) => update({ series_styles: v })}
-            series={ctx?.analysis?.slides?.find((s: Json) => s.slide_id === slot.locator.slide_id)?.shapes.find((x: Json) => x.shape_id === slot.locator.shape_id)?.chart?.series ?? []} />}
-        <span className="label">Number format of the values</span>
-        <ChartFormatSelect value={slot.number_format ?? null} onChange={(v) => update({ number_format: v })} dev={dev} />
-      </>)}
+      {slot.type === "chart" && (() => {
+        const info = ctx?.analysis?.slides?.find((s: Json) => s.slide_id === slot.locator.slide_id)?.shapes.find((x: Json) => x.shape_id === slot.locator.shape_id)?.chart;
+        const seriesNames: string[] = info?.series ?? (slot.sample?.series ?? []).map((x: Json) => x.name);
+        const ax = slot.axis ?? {};
+        const setAx = (p: Json) => { const next = { ...ax, ...p }; update({ axis: Object.values(next).some((v) => v !== null && v !== undefined && v !== "") ? next : null }); };
+        const num = (v: string) => (v.trim() === "" ? null : Number(v));
+        return (<>
+          {show("series") && (<>
+            <p className="small"><b>{info?.label ?? "Chart"}</b>. Data rewrites the native chart, so “Edit Data” still works in PowerPoint.</p>
+            {slot.chart_kind === "waterfall" ? <p className="small muted">A waterfall: one row per bar (label, value, kind: start / change / total). Bars are stacked from the running total and coloured by their kind, as designed in the template.</p> : (<>
+              <span className="label">Series in the template</span>
+              <ul className="small series-list">{seriesNames.map((n, i) => <li key={i}><b>{n}</b></li>)}</ul>
+              <p className="muted small">Send a series with one of these names and it takes that series' look{(info?.plots?.length ?? 0) > 1 ? " and its part of the combo (columns or line)" : ""}, whatever order the data is in; others follow in order.</p>
+              <details className="small"><summary>Extra look names the data can use (advanced)</summary>
+                {dev ? <JsonEditor label="Series styles" value={slot.series_styles} onChange={(v) => update({ series_styles: v })} rows={4} />
+                  : <SeriesStylesEditor value={slot.series_styles ?? {}} onChange={(v) => update({ series_styles: v })} series={seriesNames} />}
+              </details>
+            </>)}
+          </>)}
+          {show("colors") && (<>
+            {slot.chart_kind !== "waterfall" && (<>
+              <span className="label">Colours by name <span className="muted small">(one list for the whole deck)</span></span>
+              {ctx?.setManifest ? <NameColorsEditor manifest={ctx.manifest} setManifest={ctx.setManifest} /> : <p className="muted small">Set in Template settings.</p>}
+            </>)}
+            {!["xy", "bubble", "waterfall"].includes(slot.chart_kind) && (<>
+              <span className="label">Highlight rules <span className="muted small">(checked against the data each time)</span></span>
+              <ChartRulesEditor rules={slot.rules ?? []} series={seriesNames} onChange={(r) => update({ rules: r })} />
+            </>)}
+          </>)}
+          {show("axis") && (<>
+            <span className="label">Number format of the values</span>
+            <ChartFormatSelect value={slot.number_format ?? null} onChange={(v) => update({ number_format: v })} dev={dev} />
+            <span className="label">Data labels <span className="muted small">(shown where the template shows them)</span></span>
+            <ChartFormatSelect value={slot.label_format ?? null} onChange={(v) => update({ label_format: v })} dev={dev} />
+            {!["pie", "doughnut"].some((k) => (info?.label ?? "").toLowerCase().includes(k)) && (<>
+              <span className="label">Value axis <span className="muted small">(blank = automatic, as in the template)</span></span>
+              <div className="form-row axis-row">
+                <label>From<input type="number" value={ax.min ?? ""} onChange={(e) => setAx({ min: num(e.target.value) })} placeholder="auto" /></label>
+                <label>To<input type="number" value={ax.max ?? ""} onChange={(e) => setAx({ max: num(e.target.value) })} placeholder="auto" /></label>
+                <label>Step<input type="number" value={ax.major_unit ?? ""} onChange={(e) => setAx({ major_unit: num(e.target.value) })} placeholder="auto" /></label>
+              </div>
+              <label>Axis number format <ChartFormatSelect value={ax.number_format ?? null} onChange={(v) => setAx({ number_format: v })} dev={dev} /></label>
+              <p className="muted small">Fix the range to make charts comparable across clients (e.g. always 0–100%).</p>
+            </>)}
+          </>)}
+        </>);
+      })()}
       {slot.type === "image" && (
         <label>Fit<select value={slot.fit} onChange={(e) => update({ fit: e.target.value })}><option>contain</option><option>cover</option><option>stretch</option></select></label>
       )}
-      {(!table || show("more")) && <label>Description (shown in the contract)<input value={slot.description ?? ""} onChange={(e) => update({ description: e.target.value })} /></label>}
-      {ctx?.dev && (!table || show("more")) && <details><summary className="small">Component config (JSON)</summary><JsonEditor label="Component JSON" value={slot} onChange={(v) => update(v)} rows={14} /></details>}
+      {(!tabbed || show("more")) && <label>Description (shown in the contract)<input value={slot.description ?? ""} onChange={(e) => update({ description: e.target.value })} /></label>}
+      {ctx?.dev && (!tabbed || show("more")) && <details><summary className="small">Component config (JSON)</summary><JsonEditor label="Component JSON" value={slot} onChange={(v) => update(v)} rows={14} /></details>}
     </div>
   );
 }

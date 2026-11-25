@@ -431,10 +431,35 @@ def _sers(chart):
     return chart._chartSpace.findall(f".//{C}ser")
 
 
-def fill_chart(gframe, slot: ChartSlot, value: dict, styles: dict[str, StyleSpec], report: RenderReport) -> SlotReport:
+def fill_chart(gframe, slot: ChartSlot, value: dict, styles: dict[str, StyleSpec], report: RenderReport,
+               colors: dict[str, str] | None = None) -> SlotReport:
+    """Write the data into the native chart, then colour slices / bars / series named in the deck's colour list."""
+    from .chartdata import apply_axis, apply_label_format, apply_name_colors, apply_rules
+
+    sr = _fill_chart(gframe, slot, value, styles, report)
+    cs = gframe.chart_part._element
+    if colors and slot.chart_kind != "waterfall":  # a waterfall's bars are coloured by kind
+        apply_name_colors(cs, colors)
+    if slot.axis:
+        apply_axis(cs, slot.axis.model_dump(exclude_none=True))
+    if slot.label_format:
+        apply_label_format(cs, slot.label_format)
+    if slot.rules and slot.chart_kind not in ("xy", "bubble", "waterfall"):
+        apply_rules(cs, [r.model_dump() for r in slot.rules], value or {})
+    return sr
+
+
+def _fill_chart(gframe, slot: ChartSlot, value: dict, styles: dict[str, StyleSpec], report: RenderReport) -> SlotReport:
     chart = gframe.chart
     value = value or {}
     series = value.get("series", [])
+    # series named like the template's series go where those were (same look; in a combo, the same plot), the rest
+    # follow in the order sent -- so wiring "Benchmark" to any query column still puts it on the line
+    names_t = [(s.findtext(f"{C}tx//{C}v") or "") for s in _sers(chart)]
+    if series and "rows" not in value and any(s.get("name") in names_t for s in series):
+        by = {s.get("name"): s for s in series}
+        series = [by[n] for n in names_t if n in by] + [s for s in series if s.get("name") not in names_t]
+        value = {**value, "series": series}
     plots = chart._chartSpace.findall(f".//{C}plotArea/*")
     plot_kinds = [p.tag for p in plots if p.tag.endswith("Chart")]
     if len(plot_kinds) > 1:
@@ -445,6 +470,17 @@ def fill_chart(gframe, slot: ChartSlot, value: dict, styles: dict[str, StyleSpec
     from .chartdata import CUSTOM_PLOTS, kind_of, plot_kinds, write_chart
 
     kinds = plot_kinds(chart._chartSpace)
+    if slot.chart_kind == "waterfall":
+        from .chartdata import is_waterfall, write_waterfall
+        from .ooxml import unlink_external_chart_data
+
+        if not is_waterfall(chart._chartSpace):
+            report.add("error", "not_a_waterfall", "the chart is set up as a waterfall but isn't a stacked chart with an invisible first series", slot.id)
+            return SlotReport(slot=slot.id, type="chart", details={})
+        unlink_external_chart_data(gframe.chart_part)
+        for problem in write_waterfall(gframe.chart_part, value.get("rows") or []):
+            report.add("error", "waterfall_data", problem, slot.id)
+        return SlotReport(slot=slot.id, type="chart", details={"bars": len(value.get("rows") or [])})
     if CUSTOM_PLOTS & set(kinds):  # bubble, stock, pie-of-pie: python-pptx can't rewrite these, so write the XML directly
         from .ooxml import unlink_external_chart_data
 
@@ -550,28 +586,9 @@ def _highlight_point(chart, sers, cats, hl: dict, styles, report, slot_id) -> No
     if spec is None or not spec.fill:
         report.add("warning", "unknown_style", f"highlight style '{key}' needs a fill in the style map", slot_id)
         return
-    idx = cats.index(cat)
-    ser = sers[series_idx]
-    dpt = ser.makeelement(f"{C}dPt", {})
-    i_el = dpt.makeelement(f"{C}idx", {"val": str(idx)})
-    dpt.append(i_el)
-    if ser.getparent().tag == f"{C}barChart":
-        dpt.append(dpt.makeelement(f"{C}invertIfNegative", {"val": "0"}))
-        dpt.append(dpt.makeelement(f"{C}bubble3D", {"val": "0"}))
-    sp = dpt.makeelement(f"{C}spPr", {})
-    fill = sp.makeelement(f"{A}solidFill", {})
-    color = spec.fill.lstrip("#")
-    if re.fullmatch(r"[0-9a-fA-F]{6}", color):
-        fill.append(fill.makeelement(f"{A}srgbClr", {"val": color.upper()}))
-    else:
-        fill.append(fill.makeelement(f"{A}schemeClr", {"val": spec.fill}))
-    sp.append(fill)
-    dpt.append(sp)
-    before = next((ch for ch in ser if ch.tag in _DPT_BEFORE), None)
-    if before is not None:
-        before.addprevious(dpt)
-    else:
-        ser.append(dpt)
+    from .chartdata import point_fill
+
+    point_fill(sers[series_idx], cats.index(cat), spec.fill)
 
 
 # ================================================================== images

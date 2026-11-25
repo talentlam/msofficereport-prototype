@@ -99,6 +99,14 @@ function ParaEdit({ p, labels, reset, onDirty, onKeyDown, onChip, style }: {
 type Sel = { key: string; start: number; end: number; rect: DOMRect };
 type Pop = { mode: "new" | "edit"; shape: Json; para: Json; start: number; end: number; rect: DOMRect; raw?: string; path?: string; filters?: string };
 
+const CHART_TAB_HINT = {
+  series: "What this chart is and the series it was designed with.",
+  colors: "Colours that follow names (Equity is always purple) and highlight rules (negative values red).",
+  axis: "How values, labels and the value axis are shown.",
+  data: "What this chart needs from the data contract, and the rule on the data side that fills it.",
+  more: "The chart's name in the data and its description.",
+} as const;
+
 const TABLE_TAB_HINT = {
   columns: "What each column shows and how its numbers look. Click a header to rename it.",
   rows: "Which example row each kind of data row copies, what happens with no data or too many rows, and merging.",
@@ -112,7 +120,7 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
   picked: { slide: number; shape: number | null }; setPicked: (p: { slide: number; shape: number | null } | null) => void;
   apply: Apply; history: History; close: () => void;
   /** The settings editor for a component, shown beside the slide when one is selected. */
-  slotPanel?: (slotId: string, part?: "columns" | "rows" | "look" | "more") => React.ReactNode;
+  slotPanel?: (slotId: string, part?: "columns" | "rows" | "look" | "more" | "series" | "colors" | "axis") => React.ReactNode;
   /** Placeholders show sample values (true) or their names; shared with the slide view on the Template step. */
   values: boolean; setValues: (v: boolean) => void;
 }) {
@@ -127,6 +135,7 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
   const [sel, setSel] = useState<Sel | null>(null);
   const [pop, setPop] = useState<Pop | null>(null);
   const [tableTab, setTableTab] = useState<"columns" | "rows" | "look" | "data" | "more">("columns");
+  const [chartTab, setChartTab] = useState<"series" | "colors" | "axis" | "data" | "more">("series");
   const [find, setFind] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
   const [reset, setReset] = useState(0);
@@ -298,7 +307,8 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
       {drawing && <div className="banner info small">Drag on the slide to mark where the component goes.</div>}
 
       <div className="editor-layout">
-      <div className="edit-canvas" ref={box} style={{ aspectRatio: `${size[0]} / ${size[1]}` }}
+      <div className="edit-main">
+      <div className="edit-canvas" ref={box} style={{ aspectRatio: `${size[0]} / ${size[1]}`, maxWidth: `calc((100vh - 250px) * ${(size[0] / size[1]).toFixed(4)})` }}
         onClick={() => { if (!dirty.length) setPicked({ slide: slide.slide_id, shape: null }); }}>
         {(drawing || drawBox) && adding && (() => {
           const k = width / size[0]; // px per EMU
@@ -343,6 +353,7 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
           );
         })()}
       </div>
+      </div>
 
       <aside className="editor-side" aria-label="Selected shape">
         {shape ? (<>
@@ -363,6 +374,15 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
                 <div className="side-paras">{paraEditors(true)}</div>
               </div>
             )}
+          </>) : shape.slot_id && slotById[shape.slot_id]?.type === "chart" && slotPanel ? (<>
+            <div className="tabs side-tabs" role="tablist" aria-label="Chart settings">
+              {([["series", "Series"], ["colors", "Colours"], ["axis", "Numbers & axis"], ["data", "Data"], ["more", "More"]] as const).map(([k, l]) => (
+                <button key={k} role="tab" aria-selected={chartTab === k} className={chartTab === k ? "tab on" : "tab"} onClick={() => setChartTab(k)}>{l}</button>
+              ))}
+            </div>
+            <p className="muted small tab-hint">{CHART_TAB_HINT[chartTab]}</p>
+            {chartTab === "data" ? <ShapeData shape={shape} slot={slotById[shape.slot_id]} manifest={manifest} payload={payload} bindings={bindings} dataWb={dataWb} apply={apply} />
+              : <div className="side-section">{slotPanel(shape.slot_id, chartTab)}</div>}
           </>) : (<>
           <ShapeData shape={shape} slot={shape.slot_id ? slotById[shape.slot_id] : null} manifest={manifest} payload={payload}
             bindings={bindings} dataWb={dataWb} apply={apply} />

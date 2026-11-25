@@ -84,6 +84,14 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
         for _sh, tf in T.iter_text_frames(slide.shapes):
             for p in tf.paragraphs:
                 T.replace_tokens_in_paragraph(p, ctx.resolve)
+        for gf in slide.shapes:  # {{placeholders}} in chart and axis titles
+            if getattr(gf, "has_chart", False) and gf.has_chart:
+                from pptx.text.text import _Paragraph
+
+                from .chartdata import title_paragraphs
+
+                for p in title_paragraphs(gf.chart_part._element):
+                    T.replace_tokens_in_paragraph(_Paragraph(p, None), ctx.resolve)
         missing_tokens.update(ctx.missing)
         for e in ctx.errors:
             report.add("warning", "format_error", e, slide=src_id)
@@ -117,7 +125,7 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
                     sr, types = fill_table(sh, slot, value, global_styles, manifest.locale, report)
                     table_jobs.append((slide, src_id, sh, slot, types, sr))
                 elif isinstance(slot, ChartSlot):
-                    sr = fill_chart(sh, slot, value, {**global_styles}, report)
+                    sr = fill_chart(sh, slot, value, {**global_styles}, report, colors=manifest.name_colors)
                 elif isinstance(slot, ImageSlot):
                     sr = fill_image(sh, slot, value, report)
                 else:  # pragma: no cover

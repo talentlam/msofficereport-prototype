@@ -106,9 +106,35 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
 - `tests/test_chart_fidelity.py` over the generated gallery in `tests/chart_gallery.py` (13 families): decomposition,
   data + workbook agreement for same/more/fewer data, no new Open XML errors, and a pixel round trip (LibreOffice,
   zero tolerance, >= 99.5% of the chart area; all are 100%). Run it for every build.
+- Waterfalls (a stacked chart whose first series is invisible) take one row per bar: `{"rows": [{label, value,
+  kind: start|change|total}]}`, the shape a fact table / Snowflake query returns (SQL binding `shape: steps`,
+  column names matched case-insensitively; an Excel sheet `label | value | kind`). The renderer stacks the bars
+  from the running total (geometry only), reports a total that doesn't reconcile, and gives each bar the look the
+  template gives its kind (start / up / down / total: fill and data-label format), wherever it is.
+- Data sources: category charts map query columns to the template's series (`map: {category, series: {Open: OP}}`,
+  by position without a map); scatter/bubble take rows `series, x, y[, size]` (`shape: points`); column names match
+  whatever their case. A payload series named like a template series takes that series' place (look, combo plot).
+- Formatting (settings, never data): `manifest.name_colors` (deck-wide name -> colour; pie/doughnut slices,
+  single-series bars and series; unlisted names in a coloured chart get unused theme accents), `ChartSlot.axis`
+  (min/max/step/format), `label_format`, `rules` (negative/positive/max/min/top/bottom/above/below -> colour), and
+  `{{tokens}}` in chart/axis titles (analyzed into the contract). Helpers in `otpl/chartdata.py` keep dPt order.
+- Decomposition: charts are named after their slide title (`performance_chart`; `chart_s<n>` without a title);
+  `describe_chart` gives plain type names. `carry_over` keeps an existing id when the new one was auto-made.
 - Known renderer limits (LibreOffice/Gotenberg, not the .pptx): a 100%-stacked line with decimal values can lose
   parts of the top (100%) line to floating-point clipping; LibreOffice < 24.8 draws pie-of-pie as a plain pie
   (Gotenberg 8 ships 26.x and draws it). Stock charts take 3 or 4 series (schema).
+
+## Build stamp
+- Bottom-left of the app: the interface build time (Vite `__BUILD_TIME__`, set when `public/` is built) and the
+  server's commit (`/api/health` -> `build`: `VERCEL_GIT_COMMIT_SHA`/`REF`/`VERCEL_ENV`, or local git). Rebuild
+  `public/` in every change so the time stays current.
+
+## Slide editor layout
+- The editor is a one-screen workspace (`.slide-inline .slide-editor`, height `100vh - 62px`): slide and panel scroll
+  separately (`overscroll-behavior: contain`); side by side from 720px of editor width (container query). Opening or
+  moving snaps it under the header (`snapEditor`), and a ResizeObserver holds it there while things above change
+  size, unless the user has scrolled away. The left nav scrolls itself, and shrinks to icons while editing on
+  screens under 1500px. Checked with a 10-scenario x 7-viewport Playwright pass (all green).
 
 ## Open items / next steps
 1. 30 MB uploads: a private Blob store is connected (OIDC; /api/health shows blob_mode "oidc") and the

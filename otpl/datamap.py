@@ -133,6 +133,10 @@ def data_map(manifest: Manifest, bindings: str | dict | None, workbook: bytes | 
         rule = _rule(path, fields)
         row: dict[str, Any] = {"path": path, "kind": kind, "required": bool(info.get("required")),
                                "format": manifest.token_formats.get(path) if kind == "scalar" else None, "rule": rule}
+        if kind == "chart":  # the rule editor offers the right query shape and column map for the chart type
+            slot = next((s for s in manifest.slots if s.id == path), None)
+            row["chart_kind"] = info.get("chart_kind")
+            row["chart_series"] = [x.get("name") for x in ((slot.sample or {}).get("series") or [])] if slot else []
         if rule:
             used.add(rule["field"])
             res = results.get(rule["field"])
