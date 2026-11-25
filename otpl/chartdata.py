@@ -81,6 +81,10 @@ def kind_of(plots: list[str]) -> str:
 def read_chart(chart_space) -> dict:
     """The chart's own data, in the payload shape for its kind (used as its example data)."""
     plots = plot_kinds(chart_space)
+    if is_waterfall(chart_space):
+        rows, _ = read_waterfall(chart_space)
+        return {"plots": plots, "kind": "waterfall", "series": ["Base", "Value"],
+                "categories": [r["label"] for r in rows], "data": {"rows": rows}}
     kind = kind_of(plots)
     sers = chart_space.findall(".//c:plotArea//c:ser", NS)
     names = [s.findtext("c:tx//c:v", namespaces=NS) or f"Series {i + 1}" for i, s in enumerate(sers)]
@@ -256,3 +260,119 @@ def write_chart(chart_part, kind: str, data: dict) -> int:
             _place(ser, "val", _num_ref("val", _ref(i + 1, 2, n + 1), vals, _fmt(ser, "val")))
     chart_part.chart_workbook.update_from_xlsx_blob(_workbook(columns))
     return template_count
+
+
+# ------------------------------------------------------------------ waterfalls
+# A waterfall is a stacked column (or bar) chart whose first series is invisible: the "base" each visible bar
+# floats on. The data sends the steps, one row per bar, as a fact table would hold them:
+#     {"rows": [{"label": "Opening value", "value": 100, "kind": "start"},
+#               {"label": "Fees", "value": -1, "kind": "change"}, ...,
+#               {"label": "Closing value", "value": 108, "kind": "total"}]}
+# and the renderer works out where each bar floats (drawing geometry only). Each bar takes the look the template
+# gives that kind of bar (start / up / down / total), whatever its position.
+WATERFALL_KINDS = ("start", "change", "total")
+_LOOKS = ("start", "up", "down", "total")
+_EPS = 1e-9
+
+
+def is_waterfall(chart_space) -> bool:
+    plots = plot_kinds(chart_space)
+    if plots != ["barChart"]:
+        return False
+    grouping = chart_space.find(".//c:barChart/c:grouping", NS)
+    sers = chart_space.findall(".//c:barChart/c:ser", NS)
+    return (grouping is not None and grouping.get("val") == "stacked" and len(sers) == 2
+            and sers[0].find("c:spPr/a:noFill", {**NS, "a": "http://schemas.openxmlformats.org/drawingml/2006/main"}) is not None)
+
+
+def _template_steps(cats: list, base: list, height: list) -> tuple[list[dict], list[str]]:
+    """Recover the steps (and each bar's look: start/up/down/total) from a template's base + value series."""
+    rows, looks, run = [], [], 0.0
+    for i, (c, b, h) in enumerate(zip(cats, base, height)):
+        b, h = float(b or 0), float(h or 0)
+        if i == 0:
+            rows.append({"label": c, "value": _num(h), "kind": "start"}); looks.append("start"); run = h
+        elif abs(b) < _EPS and abs(h - run) < 1e-6:
+            rows.append({"label": c, "value": _num(h), "kind": "total"}); looks.append("total")
+        elif abs(b + h - run) < 1e-6 and abs(b - run) > _EPS:  # the bar hangs down from the running total
+            rows.append({"label": c, "value": _num(-h), "kind": "change"}); looks.append("down"); run -= h
+        else:
+            rows.append({"label": c, "value": _num(h), "kind": "change"}); looks.append("up"); run += h
+    return rows, looks
+
+
+def read_waterfall(chart_space) -> tuple[list[dict], list[str]]:
+    sers = chart_space.findall(".//c:barChart/c:ser", NS)
+    cats = [("" if c is None else c) for c in _cache(sers[0].find("c:cat", NS))]
+    return _template_steps(cats, _cache(sers[0].find("c:val", NS)), _cache(sers[1].find("c:val", NS)))
+
+
+def waterfall_plan(rows: list[dict]) -> dict:
+    """Steps -> what to draw: labels, invisible base, bar heights, each bar's look, and problems to report."""
+    labels, base, height, looks, problems = [], [], [], [], []
+    run = 0.0
+    for i, r in enumerate(rows):
+        kind, v = r.get("kind") or ("start" if i == 0 else "change"), r.get("value")
+        labels.append(r.get("label", ""))
+        if kind not in WATERFALL_KINDS:
+            problems.append(f"row {i + 1} ('{r.get('label')}'): kind must be start, change or total, not '{kind}'")
+            kind = "change"
+        if kind == "total" and v is None:
+            v = run
+        v = float(v or 0)
+        if kind in ("start", "total"):
+            if kind == "total" and abs(v - run) > 1e-6 * max(1.0, abs(run)):
+                problems.append(f"'{r.get('label')}' is {_num(v)} but the steps before it add up to {_num(round(run, 10))}")
+            base.append(0); height.append(_num(v)); looks.append(kind); run = v
+        else:
+            lo = run + min(v, 0)
+            base.append(_num(round(lo, 10))); height.append(_num(abs(v))); looks.append("up" if v >= 0 else "down")
+            run += v
+        if run < -_EPS or (base[-1] or 0) < -_EPS:
+            problems.append(f"'{r.get('label')}' takes the running total below zero, which a stacked waterfall can't draw")
+    return {"labels": labels, "base": base, "height": height, "looks": looks, "problems": problems}
+
+
+def write_waterfall(chart_part, rows: list[dict]) -> list[str]:
+    """Write the steps into a waterfall chart, giving each bar its kind's look from the template. Returns problems."""
+    cs = chart_part._element
+    _, template_looks = read_waterfall(cs)
+    sers = cs.findall(".//c:barChart/c:ser", NS)
+    names = [s.findtext("c:tx//c:v", namespaces=NS) or n for s, n in zip(sers, ("Base", "Value"))]
+    vser = sers[1]
+    # each look's formatting in the template: the first bar of that look (its c:dPt and c:dLbl, if any)
+    dpts = {int(d.find("c:idx", NS).get("val")): d for d in vser.findall("c:dPt", NS)}
+    dlbls_el = vser.find("c:dLbls", NS)
+    lbls = {int(d.find("c:idx", NS).get("val")): d for d in (dlbls_el.findall("c:dLbl", NS) if dlbls_el is not None else [])}
+    first = {}
+    for i, look in enumerate(template_looks):
+        first.setdefault(look, i)
+    plan = waterfall_plan(rows)
+    write_chart(chart_part, "category", {"categories": plan["labels"], "series": [
+        {"name": names[0], "values": plan["base"]}, {"name": names[1], "values": plan["height"]}]})
+    vser = cs.findall(".//c:barChart/c:ser", NS)[1]
+    for d in vser.findall("c:dPt", NS):
+        vser.remove(d)
+    if dlbls_el is not None:
+        for d in dlbls_el.findall("c:dLbl", NS):
+            dlbls_el.remove(d)
+    anchor = vser.find("c:dLbls", NS)
+    if anchor is None:
+        anchor = vser.find("c:cat", NS)
+    for i, look in enumerate(plan["looks"]):
+        src = first.get(look, first.get("up" if look == "down" else None))
+        for table, parent_is_ser in ((dpts, True), (lbls, False)):
+            tmpl = table.get(src) if src is not None else None
+            if tmpl is None:
+                continue
+            el = copy.deepcopy(tmpl)
+            el.find("c:idx", NS).set("val", str(i))
+            for x in el.findall("c:extLst", NS):
+                el.remove(x)
+            if parent_is_ser:
+                anchor.addprevious(el)
+            else:
+                dl = vser.find("c:dLbls", NS)
+                others = dl.findall("c:dLbl", NS)
+                (others[-1].addnext(el) if others else dl.insert(0, el))
+    return plan["problems"]

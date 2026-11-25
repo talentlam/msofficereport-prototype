@@ -172,7 +172,7 @@ class TableSlot(_SlotBase):
 
 class ChartSlot(_SlotBase):
     type: Literal["chart"] = "chart"
-    chart_kind: Literal["category", "xy", "bubble"] = "category"
+    chart_kind: Literal["category", "xy", "bubble", "waterfall"] = "category"
     series_styles: dict[str, int] = Field(default_factory=dict, description="style key -> template series index whose formatting to reuse")
     number_format: Optional[str] = None
     sample: Optional[dict] = Field(None, description="the template chart's own data (payload shape): the example and preview data, so a preview looks like the design")

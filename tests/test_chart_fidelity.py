@@ -29,7 +29,7 @@ from otpl.models import Manifest
 
 from chart_gallery import GALLERY, build  # tests/ is on sys.path (rootdir conftest)
 
-KINDS = {"scatter_lines": "xy", "bubble": "bubble"}
+KINDS = {"scatter_lines": "xy", "bubble": "bubble", "waterfall": "waterfall"}
 
 
 @pytest.fixture(scope="module")
@@ -64,10 +64,26 @@ def test_every_chart_decomposes_with_its_own_data(gallery):
     p = sample_payload(m)
     assert validate_payload(m, p) == []
     for name, exp in expected.items():
-        assert _close({k: v for k, v in p[name].items()}, {**exp, "series": [{**s, **({"style": p[name]["series"][i].get("style")} if "style" in p[name]["series"][i] else {})} for i, s in enumerate(exp["series"])]}), name
+        got = {**p[name], **({"series": [{k: v for k, v in ser.items() if k != "style"} for ser in p[name]["series"]]} if "series" in p[name] else {})}
+        assert _close(got, exp), name
 
 
 def _variant(exp: dict, how: str, name: str = "") -> dict:
+    if "rows" in exp:  # waterfall steps: change the values, keep the total reconciled
+        rows = [dict(r) for r in exp["rows"]]
+        if how == "more":
+            rows[-1:-1] = [{"label": "Tax", "value": -2, "kind": "change"}, {"label": "FX", "value": 3, "kind": "change"}]
+        if how == "fewer":
+            rows = [r for r in rows if r["label"] != "Growth"]
+        run = 0
+        for r in rows:
+            if r["kind"] == "start":
+                r["value"] = round(r["value"] * 1.5, 2); run = r["value"]
+            elif r["kind"] == "change":
+                r["value"] = round(r["value"] * 1.5, 2); run += r["value"]
+            else:
+                r["value"] = round(run, 2)
+        return {"rows": rows}
     if "categories" in exp:
         cats = [f"Item {chr(65 + i)}" for i in range(len(exp["categories"]))]
         series = [{"name": s["name"], "values": [round(v * 1.3 + i * 0.7, 2) for i, v in enumerate(s["values"])]} for s in exp["series"]]
@@ -163,3 +179,37 @@ def test_pixels_round_trip(gallery, tmp_path):
         worst = ImageChops.lighter(ImageChops.lighter(r, g), bl)  # largest channel difference per pixel
         same = worst.histogram()[0] / (worst.width * worst.height)
         assert same >= 0.995, f"{sh.name}: {same:.2%} of the chart's pixels match"
+
+
+def test_waterfall_bars_take_their_kinds_look_wherever_they_are(gallery):
+    """Falls moved to other positions still get the fall colour; start and total keep theirs."""
+    from otpl.chartdata import write_waterfall  # noqa: F401  (the path under test)
+
+    template, expected, m = gallery
+    steps = [{"label": "Open", "value": 50, "kind": "start"}, {"label": "Fees", "value": -5, "kind": "change"},
+             {"label": "Income", "value": 8, "kind": "change"}, {"label": "Tax", "value": -2, "kind": "change"},
+             {"label": "Close", "value": 51, "kind": "total"}]
+    out, rep = render(template, m, {**expected, "waterfall": {"rows": steps}}, qa=False, validate_ooxml=False)
+    assert not [f for f in rep.findings if f.level == "error"]
+    cs = _charts(out)["waterfall"]
+    vser = cs.findall(".//c:barChart/c:ser", NS)[1]
+    fills = {int(d.find("c:idx", NS).get("val")): d.find(".//{http://schemas.openxmlformats.org/drawingml/2006/main}schemeClr").get("val")
+             for d in vser.findall("c:dPt", NS)}
+    assert fills == {0: "accent1", 1: "accent3", 3: "accent3", 4: "accent1"}  # rises (2) keep the series colour
+    assert read_chart(cs)["data"]["rows"] == steps
+
+
+def test_waterfall_reports_a_total_that_does_not_add_up(gallery):
+    template, expected, m = gallery
+    bad = [dict(r) for r in expected["waterfall"]["rows"]]
+    bad[-1]["value"] = 99
+    _, rep = render(template, m, {**expected, "waterfall": {"rows": bad}}, qa=False, validate_ooxml=False)
+    assert [f.code for f in rep.findings if f.level == "error"] == ["waterfall_data"]
+
+
+def test_waterfall_steps_from_snowflake_style_rows():
+    from otpl.data import _shape_steps
+
+    rows = [{"LABEL": "Opening value", "VALUE": 100, "KIND": "START"}, {"LABEL": "Fees", "VALUE": -1, "KIND": "CHANGE"}]
+    assert _shape_steps(rows, {}) == [{"label": "Opening value", "value": 100, "kind": "start"}, {"label": "Fees", "value": -1, "kind": "change"}]
+    assert _shape_steps([{"STEP": "Fees", "AMT": -1}], {"label": "STEP", "value": "AMT"}) == [{"label": "Fees", "value": -1}]

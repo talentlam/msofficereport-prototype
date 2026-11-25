@@ -47,6 +47,16 @@ const STEPS: { id: Step; n?: number; label: string; hint: string }[] = [
   { id: "catalog", label: "Data catalog", hint: "Which reports a data point touches" },
   { id: "setup", label: "Setup", hint: "Fonts and the preview renderer" },
 ];
+/** Bottom-left: when this version of the app was built and which commit the server runs, so testers can say
+ *  exactly what they tested. */
+function BuildStamp({ build }: { build?: Json }) {
+  const t = new Date(__BUILD_TIME__);
+  const when = t.toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
+  const env = build?.env === "production" ? "" : build?.env ? ` · ${build.env}` : "";
+  const title = `Interface built ${t.toISOString()}${build?.commit ? `\nServer code: commit ${build.commit}${build.branch ? ` on ${build.branch}` : ""}` : ""}${build?.env ? ` (${build.env})` : ""}`;
+  return <div className="build-stamp" title={title}>Built {when}{build?.commit ? <> · <code>{build.commit}</code></> : null}{env}</div>;
+}
+
 /** Left navigation: wide (icon, number, name, hint) or narrow (icon and number only), remembered per browser. */
 function useNavCollapsed(): [boolean, (v: boolean) => void] {
   const [v, setV] = useState(() => { try { return localStorage.getItem("otpl.nav") === "narrow"; } catch { return false; } });
@@ -272,6 +282,7 @@ export default function App() {
         <main>
           {busy && <div className="banner info">{busy}…</div>}
           {error && <div className="banner bad"><pre>{error}</pre><button className="link" onClick={() => setError(null)}>dismiss</button></div>}
+          <BuildStamp build={health?.build} />
           {manifest && <ContractChange manifest={manifest} resetKey={template?.name ?? ""} open={() => { setStep("data"); setContractTick((n) => n + 1); }}
             bindings={bindings} setBindings={setBindings} payload={payload} setPayload={setPayload} />}
           {notice && !error && <div className="banner good">{notice}{noticeAction && <> <button className="link" onClick={noticeAction.go}>{noticeAction.label}</button></>}</div>}

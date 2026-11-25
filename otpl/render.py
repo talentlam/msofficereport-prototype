@@ -445,6 +445,17 @@ def fill_chart(gframe, slot: ChartSlot, value: dict, styles: dict[str, StyleSpec
     from .chartdata import CUSTOM_PLOTS, kind_of, plot_kinds, write_chart
 
     kinds = plot_kinds(chart._chartSpace)
+    if slot.chart_kind == "waterfall":
+        from .chartdata import is_waterfall, write_waterfall
+        from .ooxml import unlink_external_chart_data
+
+        if not is_waterfall(chart._chartSpace):
+            report.add("error", "not_a_waterfall", "the chart is set up as a waterfall but isn't a stacked chart with an invisible first series", slot.id)
+            return SlotReport(slot=slot.id, type="chart", details={})
+        unlink_external_chart_data(gframe.chart_part)
+        for problem in write_waterfall(gframe.chart_part, value.get("rows") or []):
+            report.add("error", "waterfall_data", problem, slot.id)
+        return SlotReport(slot=slot.id, type="chart", details={"bars": len(value.get("rows") or [])})
     if CUSTOM_PLOTS & set(kinds):  # bubble, stock, pie-of-pie: python-pptx can't rewrite these, so write the XML directly
         from .ooxml import unlink_external_chart_data
 

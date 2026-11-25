@@ -332,7 +332,9 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
                 rc = read_chart(sh.chart_part._element)  # straight from the XML: every chart type, no python-pptx plot lookup
                 plots, series, cats = rc["plots"], rc["series"], rc["categories"]
                 slots.append(ChartSlot(id=sid, locator=loc, chart_kind=rc["kind"], sample=rc["data"],
-                                       series_styles={slugify(n): k for k, n in enumerate(series)} if len(series) > 1 else {}))
+                                       series_styles={slugify(n): k for k, n in enumerate(series)} if len(series) > 1 and rc["kind"] != "waterfall" else {}))
+                if rc["kind"] == "waterfall":
+                    warnings.append({"level": "info", "code": "waterfall", "message": f"{sid}: waterfall chart; the data sends one row per bar (label, value, kind: start / change / total) and the bars are stacked from the running total", "slot": sid})
                 info["chart"] = {"plots": plots, "series": series, "categories": [str(c) for c in cats]}
                 if len(plots) > 1:
                     warnings.append({"level": "warning", "code": "combo_chart", "message": f"{sid}: combo chart ({', '.join(plots)}); series map to plots in template order", "slot": sid})

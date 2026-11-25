@@ -106,9 +106,19 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
 - `tests/test_chart_fidelity.py` over the generated gallery in `tests/chart_gallery.py` (13 families): decomposition,
   data + workbook agreement for same/more/fewer data, no new Open XML errors, and a pixel round trip (LibreOffice,
   zero tolerance, >= 99.5% of the chart area; all are 100%). Run it for every build.
+- Waterfalls (a stacked chart whose first series is invisible) take one row per bar: `{"rows": [{label, value,
+  kind: start|change|total}]}`, the shape a fact table / Snowflake query returns (SQL binding `shape: steps`,
+  column names matched case-insensitively; an Excel sheet `label | value | kind`). The renderer stacks the bars
+  from the running total (geometry only), reports a total that doesn't reconcile, and gives each bar the look the
+  template gives its kind (start / up / down / total: fill and data-label format), wherever it is.
 - Known renderer limits (LibreOffice/Gotenberg, not the .pptx): a 100%-stacked line with decimal values can lose
   parts of the top (100%) line to floating-point clipping; LibreOffice < 24.8 draws pie-of-pie as a plain pie
   (Gotenberg 8 ships 26.x and draws it). Stock charts take 3 or 4 series (schema).
+
+## Build stamp
+- Bottom-left of the app: the interface build time (Vite `__BUILD_TIME__`, set when `public/` is built) and the
+  server's commit (`/api/health` -> `build`: `VERCEL_GIT_COMMIT_SHA`/`REF`/`VERCEL_ENV`, or local git). Rebuild
+  `public/` in every change so the time stays current.
 
 ## Open items / next steps
 1. 30 MB uploads: a private Blob store is connected (OIDC; /api/health shows blob_mode "oidc") and the

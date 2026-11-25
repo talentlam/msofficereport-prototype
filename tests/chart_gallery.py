@@ -32,14 +32,21 @@ GALLERY: list[tuple[str, object, dict]] = [
     ("bubble", XL_CHART_TYPE.BUBBLE, {"series": {"Region A": [[1, 2, 3], [2, 3.1, 5], [4, 4.2, 8]], "Region B": [[1.5, 1.2, 4], [2.5, 1.9, 2], [4.5, 2.7, 6]]}}),
     ("radar_filled", XL_CHART_TYPE.RADAR_FILLED, {"categories": CATS + ["Alternatives"], "series": {k: v + [3.0] for k, v in SER3.items()}}),
     ("combo_column_line", "combo", {"categories": CATS, "series": SER3}),
-    ("waterfall", "waterfall", {"categories": ["Start", "Income", "Fees", "Growth", "End"], "series": {"Base": [0, 10, 12, 11, 0], "Value": [10, 4, 1, 5, 16]}}),
+    ("waterfall", "waterfall", {"categories": ["Start", "Income", "Fees", "Growth", "End"], "series": {"Base": [0, 10, 13, 13, 0], "Value": [10, 4, 1, 5, 18]}}),
     ("stock_ohlc", "stock", {"categories": ["Day 1", "Day 2", "Day 3", "Day 4", "Day 5"],
                              "series": {"Open": [10, 12, 13, 12, 14], "High": [12, 14, 14, 13, 16], "Low": [9, 11, 10, 10, 13], "Close": [11, 13, 11, 11, 15]}}),
     ("bar_of_pie", "bar_of_pie", {"categories": CATS + ["Alternatives", "Other"], "series": {"Weight": [4.3, 2.5, 3.5, 4.5, 1.8, 1.2]}}),
 ]
 
 
-def _payload(data: dict) -> dict:
+WATERFALL_STEPS = [{"label": "Start", "value": 10, "kind": "start"}, {"label": "Income", "value": 4, "kind": "change"},
+                   {"label": "Fees", "value": -1, "kind": "change"}, {"label": "Growth", "value": 5, "kind": "change"},
+                   {"label": "End", "value": 18, "kind": "total"}]
+
+
+def _payload(data: dict, kind=None) -> dict:
+    if kind == "waterfall":  # the steps the stacked base + value series encode
+        return {"rows": [dict(r) for r in WATERFALL_STEPS]}
     if "categories" in data:
         return {"categories": list(data["categories"]), "series": [{"name": k, "values": list(v)} for k, v in data["series"].items()]}
     return {"series": [{"name": k, "points": [list(p) for p in v]} for k, v in data["series"].items()]}
@@ -145,11 +152,22 @@ def build() -> tuple[bytes, dict[str, dict]]:
             for ax in bar.findall(C + "axId"):
                 line.append(copy.deepcopy(ax))
             bar.addnext(line)
-        elif kind == "waterfall":  # invisible base series
+        elif kind == "waterfall":  # invisible base series; start/total bars accent1, falls accent3, rises the series colour
             ser = cs.find(f".//{C}ser")
             sp = _el("spPr")
             etree.SubElement(sp, A + "noFill")
             ser.find(C + "tx").addnext(sp)
+            vser = cs.findall(f".//{C}ser")[1]
+            anchor = vser.find(C + "cat")
+            for idx, accent in ((0, "accent1"), (2, "accent3"), (4, "accent1")):
+                dpt = _el("dPt")
+                dpt.append(_el("idx", val=idx))
+                dpt.append(_el("invertIfNegative", val=0))
+                dpt.append(_el("bubble3D", val=0))
+                dsp = _el("spPr")
+                etree.SubElement(etree.SubElement(dsp, A + "solidFill"), A + "schemeClr", val=accent)
+                dpt.append(dsp)
+                anchor.addprevious(dpt)
             gw = cs.find(f".//{C}gapWidth")
             if gw is not None:
                 gw.set("val", "60")
@@ -160,7 +178,7 @@ def build() -> tuple[bytes, dict[str, dict]]:
             _to_stock(cs)
         elif kind == "bar_of_pie":
             _to_bar_of_pie(cs)
-        expected[name] = _payload(data)
+        expected[name] = _payload(data, kind)
     buf = io.BytesIO()
     prs.save(buf)
     return buf.getvalue(), expected

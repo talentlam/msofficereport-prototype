@@ -81,6 +81,11 @@ def payload_from_excel(xlsx: bytes, manifest: Manifest) -> dict:
                     row["style"] = r["style"]
                 rows.append(row)
             out[slot.id] = {"rows": rows}
+        elif isinstance(slot, ChartSlot) and slot.chart_kind == "waterfall":  # one row per bar: label | value | kind
+            it = ws.iter_rows(values_only=True)
+            header = [str(h or "").strip().lower() for h in next(it, [])]
+            rows = [dict(zip(header, (_clean(v) for v in r))) for r in it if any(v is not None for v in r)]
+            out[slot.id] = {"rows": _shape_steps(rows, {})}
         elif isinstance(slot, ChartSlot):
             it = ws.iter_rows(values_only=True)
             header = list(next(it, []))
@@ -159,6 +164,11 @@ def excel_payload_template(manifest: Manifest) -> bytes:
             t.append(["row_type", *slot.columns, "style"])
             for r in sample[slot.id]["rows"]:
                 t.append([r["row_type"], *[r["cells"].get(c) for c in slot.columns], None])
+        elif isinstance(slot, ChartSlot) and slot.chart_kind == "waterfall":
+            t = wb.create_sheet(slot.id[:31])
+            t.append(["label", "value", "kind"])
+            for r in sample[slot.id]["rows"]:
+                t.append([r.get("label"), r.get("value"), r.get("kind")])
         elif isinstance(slot, ChartSlot) and slot.chart_kind == "category":
             t = wb.create_sheet(slot.id[:31])
             ch = sample[slot.id]
@@ -318,6 +328,8 @@ def _resolve(path: str, b: dict, params: dict, srcs: dict, log: list, item: dict
         return {"rows": _shape_table(rows, b.get("map") or {})}
     if shape == "chart":
         return _shape_chart(rows, b)
+    if shape == "steps":
+        return {"rows": _shape_steps(rows, b.get("map") or {})}
     if shape == "matrix":
         return _shape_matrix(rows, b.get("map") or {})
     raise ValueError(f"{path}: unknown shape '{shape}'")
@@ -383,6 +395,20 @@ def _shape_matrix(rows: list[dict], m: dict) -> dict:
             row["row_type"] = kinds[k]
         out_rows.append(row)
     return {"columns": [{col_f: c} for c in cols], "rows": out_rows}
+
+
+def _shape_steps(rows: list[dict], m: dict) -> list[dict]:
+    """Waterfall steps from one row per bar: label, value, kind. Column names match whatever their case (Snowflake
+    returns unquoted names upper-case); `map` renames, e.g. {label: STEP_NAME, value: AMOUNT, kind: STEP_KIND}."""
+    out = []
+    for r in rows:
+        low = {str(k).lower(): v for k, v in r.items()}
+        get = lambda f: r[m[f]] if f in m and m[f] in r else low.get(str(m.get(f, f)).lower())  # noqa: E731
+        step = {"label": get("label"), "value": get("value")}
+        if get("kind") is not None:
+            step["kind"] = str(get("kind")).lower()
+        out.append(step)
+    return out
 
 
 def _shape_chart(rows: list[dict], b: dict) -> dict:

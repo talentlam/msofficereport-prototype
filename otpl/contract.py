@@ -49,6 +49,11 @@ def _slot_schema(slot, m: Manifest) -> dict:
                 }}}},
         }
     if isinstance(slot, ChartSlot):
+        if slot.chart_kind == "waterfall":
+            row = {"type": "object", "required": ["label", "value"], "additionalProperties": False, "properties": {
+                "label": {"type": ["string", "number"]}, "value": {"type": ["number", "null"]},
+                "kind": {"enum": ["start", "change", "total"], "description": "start: the opening bar; change: a rise or fall; total: a (sub)total bar"}}}
+            return {"type": "object", "required": ["rows"], "additionalProperties": False, "properties": {"rows": {"type": "array", "items": row}}}
         if slot.chart_kind in ("xy", "bubble"):
             width = 3 if slot.chart_kind == "bubble" else 2  # bubble points are [x, y, size]
             ser = {"type": "object", "required": ["name", "points"], "properties": {
@@ -206,13 +211,16 @@ def _sample_slot(slot) -> Any:
             return {"columns": [{f: f"{f.replace('_', ' ').title()} {i}" for f in (rc.fields or ["name"])} for i in (1, 2, 3)], "rows": rows}
         return {"rows": rows}
     if isinstance(slot, ChartSlot):
-        if slot.sample and slot.sample.get("series"):  # the template's own data: the preview looks like the design
+        if slot.sample and (slot.sample.get("series") or slot.sample.get("rows")):  # the template's own data: the preview looks like the design
             out = copy.deepcopy(slot.sample)
             keys = list(slot.series_styles)
-            for k, ser in enumerate(out["series"]):
+            for k, ser in enumerate(out.get("series", [])):
                 if k < len(keys):
                     ser["style"] = keys[k]
             return out
+        if slot.chart_kind == "waterfall":
+            return {"rows": [{"label": "Opening value", "value": 100, "kind": "start"}, {"label": "Income", "value": 4, "kind": "change"},
+                             {"label": "Fees", "value": -1, "kind": "change"}, {"label": "Closing value", "value": 103, "kind": "total"}]}
         if slot.chart_kind == "bubble":
             return {"series": [{"name": "Series 1", "points": [[1, 2, 3], [2, 3, 5], [3, 5, 4]]}]}
         if slot.chart_kind == "xy":

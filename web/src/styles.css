@@ -408,3 +408,5 @@ h4.slot-part { margin: 18px 0 4px; padding-top: 10px; border-top: 1px solid var(
 .cf-box.contract { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 5%, #fff); }
 .cf-cap { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); display: block; margin-bottom: 2px; }
 .cf-arrow { text-align: center; color: var(--muted); font-size: 12px; }
+.build-stamp { position: fixed; left: 8px; bottom: 6px; z-index: 40; font-size: 11px; color: var(--muted); background: rgba(255,255,255,.9); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 2px 6px; pointer-events: auto; }
+.build-stamp code { font-size: 11px; }
