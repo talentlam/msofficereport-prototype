@@ -15,11 +15,10 @@ import shutil
 import subprocess
 import zipfile
 
-import numpy as np
 import openpyxl
 import pytest
 from lxml import etree
-from PIL import Image
+from PIL import Image, ImageChops
 from pptx import Presentation
 
 from otpl.analyze import analyze
@@ -160,6 +159,7 @@ def test_pixels_round_trip(gallery, tmp_path):
         W, H = imgs[0].size
         box = (int(sh.left / prs.slide_width * W), int(sh.top / prs.slide_height * H),
                int((sh.left + sh.width) / prs.slide_width * W), int((sh.top + sh.height) / prs.slide_height * H))
-        a, b = (np.asarray(im.crop(box)).astype(int) for im in imgs)
-        same = (np.abs(a - b).max(axis=2) == 0).mean()
+        r, g, bl = ImageChops.difference(imgs[0].crop(box), imgs[1].crop(box)).split()
+        worst = ImageChops.lighter(ImageChops.lighter(r, g), bl)  # largest channel difference per pixel
+        same = worst.histogram()[0] / (worst.width * worst.height)
         assert same >= 0.995, f"{sh.name}: {same:.2%} of the chart's pixels match"
