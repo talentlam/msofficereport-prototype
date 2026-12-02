@@ -12,7 +12,9 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
 
 ## Where things are
 - Rules for agents: AGENTS.md (CLAUDE.md imports it). Then README.md, docs/PLAN.md.
-- Prototype host: Vercel (FastAPI preset, entry app.py, UI from public/, push to main = deploy). Platform
+- Prototype host: Vercel (FastAPI preset, entry app.py, UI from public/, push to main = deploy). Agent working
+  branches (`claude/**`) don't get preview deployments (vercel.json `git.deploymentEnabled`) to save Function
+  Storage; CI still tests every PR. Remove that entry to get previews back. Platform
   differences are configured in otpl/hosting.py; see docs/PORTING.md for other hosts.
 - CI: .github/workflows/ci.yml runs pytest with LibreOffice + uploads a sample regression.html.
 - Plan: docs/PLAN.md.
