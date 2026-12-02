@@ -101,8 +101,10 @@ def database_url() -> str | None:
         url = os.environ.get(var)
         if url:
             return url
-    if os.environ.get("VERCEL"):
-        return None  # no durable disk on a function: require a real database
+    from .hosting import durable_disk
+
+    if not durable_disk():
+        return None  # no durable disk (serverless, most containers): require a real database
     return "sqlite:///" + os.environ.get("OTPL_SQLITE_PATH", ".otpl/library.db")
 
 

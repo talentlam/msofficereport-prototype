@@ -1,5 +1,9 @@
 # Handoff: msofficereport-prototype (context from a previous Claude session)
 
+> Moving to a new team or platform? Start with `AGENTS.md` (rules for any coding agent), then `docs/PORTING.md`
+> (Azure / local Linux), `docs/ACCEPTANCE.md` (checks to run) and `docs/DEPENDENCIES.md` (licences).
+> `tools/handoff-bundle.sh` packages the repository (source zip + full-history git bundle).
+
 ## Goal
 Reuse an Office file (PowerPoint first; Word/Excel later) as a data-driven template: detect its
 "slots", publish a data contract, render a new deck per month/client from JSON, Excel or SQL,
@@ -7,11 +11,11 @@ spill overflowing tables onto continuation slides, and regression-test template 
 the same data. Users: report designers, PMs/clients tweaking templates, data engineers, agents.
 
 ## Where things are
-- Repo: github.com/talentlam/msofficereport-prototype (main). Read CLAUDE.md, README.md, docs/PLAN.md first.
-- Live: https://msofficereport-prototype.vercel.app (API docs: /api/docs). Push to main = deploy.
-- Vercel: project prj_2BuZQrj1GE0sBHubQ0uNpcFjTGZ0, team team_tUD3F24eISFO3OUS3TMr9J97, FastAPI preset, entry app.py.
+- Rules for agents: AGENTS.md (CLAUDE.md imports it). Then README.md, docs/PLAN.md.
+- Prototype host: Vercel (FastAPI preset, entry app.py, UI from public/, push to main = deploy). Platform
+  differences are configured in otpl/hosting.py; see docs/PORTING.md for other hosts.
 - CI: .github/workflows/ci.yml runs pytest with LibreOffice + uploads a sample regression.html.
-- Plan doc (Claude Docs): https://claude.ai/artifact/SQTNggDd9Gxvd56uwrR4Fe (also in docs/PLAN.md).
+- Plan: docs/PLAN.md.
 
 ## Decisions (keep these)
 - Python engine `otpl` + stateless FastAPI + React/Vite test UI (built into public/, committed).

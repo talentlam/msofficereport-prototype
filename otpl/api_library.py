@@ -95,7 +95,7 @@ async def version_file(slug: str, version: int, L: Library = Depends(lib)):
 
     data = await _acall(L.template_bytes(slug, version))
     name = f"{slug}-v{version}.pptx"
-    if api.HOSTED and len(data) > api.MAX_INLINE_OUTPUT:
+    if api.LIMITED and len(data) > api.MAX_INLINE_OUTPUT:
         from fastapi.responses import RedirectResponse
 
         return RedirectResponse("/api/blob/download?pathname=" + await blobstore.store_output(f"{slug}-v{version}", data), status_code=303)

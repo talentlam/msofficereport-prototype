@@ -24,10 +24,14 @@ from .models import Manifest
 
 from . import blobstore
 
-HOSTED = bool(os.environ.get("VERCEL"))
-# Vercel functions accept ~4.5 MB request bodies; bigger files go through Blob storage (blobstore.py).
-MAX_UPLOAD = 4 * 1024 * 1024 if HOSTED else blobstore.MAX_BLOB_BYTES
-MAX_INLINE_OUTPUT = 2_800_000  # base64 + report must stay under the ~4.5 MB response limit
+from . import hosting
+
+HOSTED = hosting.hosted()
+# Platforms with a body limit (Vercel: ~4.5 MB) take bigger files through the file store (blobstore.py).
+REQUEST_LIMIT = hosting.request_limit()
+LIMITED = REQUEST_LIMIT is not None
+MAX_UPLOAD = REQUEST_LIMIT if LIMITED else blobstore.MAX_BLOB_BYTES
+MAX_INLINE_OUTPUT = int(REQUEST_LIMIT * 0.66) if LIMITED else 1 << 62  # base64 + report must fit the response limit
 PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -144,13 +148,13 @@ def health():
     return {"ok": True, "version": __version__, "libreoffice": bool(soffice()), "hosted": HOSTED,
             "blob": blobstore.enabled(), "blob_mode": blobstore.mode(), "library": _library_backend(), "direct_upload_mb": MAX_UPLOAD // 1024 // 1024,
             "renderer": _renderer(), "assistant": _assistant_ready(), "build": _build(),
-            "max_upload_mb": (blobstore.MAX_BLOB_BYTES if blobstore.enabled() or not HOSTED else MAX_UPLOAD) // 1024 // 1024}
+            "max_upload_mb": (blobstore.MAX_BLOB_BYTES if blobstore.enabled() or not LIMITED else MAX_UPLOAD) // 1024 // 1024}
 
 
 def _build() -> dict:
-    """Which code is running: the commit Vercel deployed (or the local checkout), its branch and environment."""
-    sha = os.environ.get("VERCEL_GIT_COMMIT_SHA", "")
-    ref = os.environ.get("VERCEL_GIT_COMMIT_REF", "")
+    """Which code is running: the deployed commit (OTPL_BUILD_* or Vercel's), else the local checkout."""
+    b = hosting.build()
+    sha, ref = b["commit"] or "", b["branch"] or ""
     if not sha:
         try:
             import subprocess
@@ -160,7 +164,7 @@ def _build() -> dict:
             ref = ref or subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=here, capture_output=True, text=True, timeout=2).stdout.strip()
         except Exception:  # noqa: BLE001 - no git: just leave it out
             pass
-    return {"commit": sha[:7] or None, "branch": ref or None, "env": os.environ.get("VERCEL_ENV") or ("local" if not HOSTED else None)}
+    return {"commit": sha[:7] or None, "branch": ref or None, "env": b["env"]}
 
 
 def _renderer() -> str | None:
@@ -248,7 +252,7 @@ async def template_edit_ep(template: UploadFile | None = File(None), ops: str = 
     except (ValueError, KeyError) as exc:
         raise HTTPException(400, str(exc)) from exc
     new = out.pop("template")
-    if HOSTED and len(new) > MAX_INLINE_OUTPUT:
+    if LIMITED and len(new) > MAX_INLINE_OUTPUT:
         if not blobstore.enabled():
             raise HTTPException(413, "the template is too big to return inline here; connect a Vercel Blob store, or run locally")
         out["download"] = "/api/blob/download?pathname=" + await blobstore.store_output(fname, new)
@@ -276,7 +280,7 @@ async def template_display_ep(template: UploadFile | None = File(None), template
     if format == "pptx":
         return Response(data, media_type=PPTX_MIME)
     # JSON with the file in base64, like /api/render: the form every hosted client already handles
-    if HOSTED and len(data) > MAX_INLINE_OUTPUT:
+    if LIMITED and len(data) > MAX_INLINE_OUTPUT:
         if not blobstore.enabled():
             raise HTTPException(413, "the template is too big for a preview copy here; the slides show the raw placeholders")
         return {"download": "/api/blob/download?pathname=" + await blobstore.store_output("preview", data), "values": p is not None}
@@ -314,7 +318,7 @@ async def preview_pdf_ep(file: UploadFile | None = File(None), file_blob: str = 
         pdf, fidelity = to_pdf_report(data)
     except Exception as exc:  # noqa: BLE001 - renderer down or the file can't be laid out
         raise HTTPException(502, f"the renderer failed: {type(exc).__name__}: {exc}") from exc
-    if HOSTED and len(pdf) > MAX_INLINE_OUTPUT:
+    if LIMITED and len(pdf) > MAX_INLINE_OUTPUT:
         if not blobstore.enabled():
             raise HTTPException(413, "the preview PDF is too big to return inline here")
         return {"download": "/api/blob/download?pathname=" + await blobstore.store_output("preview", pdf, "pdf"), "renderer": renderer(),
@@ -387,7 +391,7 @@ async def components_preview_ep(template: UploadFile | None = File(None), templa
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(400, f"could not build the previews: {type(exc).__name__}: {exc}") from exc
     order = only or [c["id"] for c in CATALOG]
-    if HOSTED and len(out) > MAX_INLINE_OUTPUT:
+    if LIMITED and len(out) > MAX_INLINE_OUTPUT:
         if not blobstore.enabled():
             raise HTTPException(413, "the previews are too big to return inline here")
         return {"download": "/api/blob/download?pathname=" + await blobstore.store_output("components", out), "order": order, "boxes": boxes}
@@ -662,7 +666,7 @@ async def render_ep(template: UploadFile | None = File(None), manifest: str = Fo
 async def render_response(data: bytes, rep, name: str, format: str, preview: bool):
     """The response for a rendered deck: JSON {report, preview, file_b64 | download}, or the .pptx itself."""
     filename = f"{name}.pptx"
-    too_big = len(data) > MAX_INLINE_OUTPUT and HOSTED
+    too_big = len(data) > MAX_INLINE_OUTPUT and LIMITED
     download = None
     if too_big:
         if not blobstore.enabled():
@@ -727,7 +731,7 @@ async def batch_ep(template: UploadFile | None = File(None), manifest: str = For
         raise HTTPException(400, str(exc)) from exc
     name = f"{m.template}-batch"
     download = None
-    if HOSTED and len(zbytes) > MAX_INLINE_OUTPUT:
+    if LIMITED and len(zbytes) > MAX_INLINE_OUTPUT:
         if not blobstore.enabled():
             raise HTTPException(413, "the batch is too big to return inline here; connect a Vercel Blob store, or render fewer decks")
         download = "/api/blob/download?pathname=" + await blobstore.store_output(name, zbytes, "zip")
@@ -853,8 +857,8 @@ def root():
     return RedirectResponse("/index.html", status_code=307)
 
 
-# Local dev convenience: serve the built web UI. On Vercel, public/ is served by the CDN instead.
-if not os.environ.get("VERCEL"):
+# Serve the built web UI (local, Azure, containers). On Vercel, public/ is served by the CDN instead.
+if hosting.serve_ui():
     from pathlib import Path
 
     _public = Path(__file__).resolve().parent.parent / "public"
