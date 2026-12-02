@@ -82,6 +82,8 @@ def default_objects():
     """Blob store when one is connected (hosted), else a local directory. None when hosted without a store."""
     if blobstore.enabled():
         return BlobObjects()
-    if os.environ.get("VERCEL"):
+    from .hosting import durable_disk
+
+    if not durable_disk():
         return None  # a function's disk is ephemeral: never pretend to persist there
     return LocalObjects()

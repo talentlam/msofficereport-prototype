@@ -135,7 +135,9 @@ def default_store():
     """Blob store when connected (hosted), else a local folder. None when hosted without a store."""
     if blobstore.enabled():
         return BlobFonts()
-    if os.environ.get("VERCEL"):
+    from .hosting import durable_disk
+
+    if not durable_disk():
         return None
     return LocalFonts()
 
