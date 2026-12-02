@@ -12,5 +12,10 @@
       "path": "/api/blob/cleanup",
       "schedule": "0 7 * * *"
     }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "claude/**": false
+    }
+  }
 }
