@@ -55,6 +55,8 @@ pytest -q                                   # full suite; LibreOffice-dependent 
 uvicorn app:app --reload                    # UI at http://127.0.0.1:8000, API docs at /api/docs
 cd web && npm install && npm run build      # rebuilds the UI into public/ (commit the result)
 cd web && npm run dev                       # UI dev server, proxies /api to :8000
+cd web && npm test                         # UI unit tests (node --test, no packages)
+cd web && npm run e2e                      # browser check of the placeholder popover (needs the app on :8000)
 otpl --help                                 # CLI: sample, analyze, contract, render, validate, diff, fidelity
 ```
 Library tests on Postgres: `OTPL_TEST_POSTGRES=postgresql://user@host:port/postgres pytest -q tests/test_library.py`.

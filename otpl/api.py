@@ -558,6 +558,24 @@ def bindings_field_ep(body: BindingFieldBody):
         raise HTTPException(400, str(exc)) from exc
 
 
+class BindingIndexBody(BaseModel):
+    bindings: str = ""
+
+
+@app.post("/api/bindings/fields")
+def bindings_fields_ep(body: BindingIndexBody):
+    """Every field the bindings supply ({fields: {path: {query?, shape?, value?, source?, plain?}}}), so a client can
+    tell where any field's value comes from without asking per field (rule: `bindings_edit.lookup`)."""
+    import yaml
+
+    from .bindings_edit import binding_index
+
+    try:
+        return {"fields": binding_index(body.bindings)}
+    except (ValueError, yaml.YAMLError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 class ManifestBody(BaseModel):
     manifest: dict
 

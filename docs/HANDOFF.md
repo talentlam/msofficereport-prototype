@@ -135,6 +135,14 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
   server's commit (`/api/health` -> `build`: `VERCEL_GIT_COMMIT_SHA`/`REF`/`VERCEL_ENV`, or local git). Rebuild
   `public/` in every change so the time stays current.
 
+- The popover must open complete, without waiting on the server (hosted calls can take seconds on a cold start).
+  The editor fetches the bindings index once (`POST /api/bindings/fields`) and looks fields up in the browser
+  (`web/src/fieldLookup.ts`, the same rule as `bindings_edit.lookup`; shared cases in
+  `tests/data/field_lookup_cases.json`). Format examples are fetched as soon as text is selected and cached
+  (`web/src/lookups.ts`); until they arrive, the chosen format shows the selected text itself. Pinned by
+  `tests/test_field_lookup.py`, `web/tests/fieldLookup.test.ts` (`npm test`) and the browser check
+  `web/tests/e2e/placeholder-popover.mjs` (`npm run e2e`, every API call slowed to 1.5 s).
+
 ## Slide editor layout
 - The editor is a one-screen workspace (`.slide-inline .slide-editor`, height `100vh - 62px`): slide and panel scroll
   separately (`overscroll-behavior: contain`); side by side from 720px of editor width (container query). Opening or

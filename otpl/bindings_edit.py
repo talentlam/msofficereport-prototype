@@ -22,18 +22,36 @@ def _load(text: str) -> dict:
     return spec
 
 
-def binding_for(text: str, path: str) -> dict | None:
-    """The binding that supplies `path`: the field itself, or a group above it (e.g. `client` with shape row)."""
+def binding_index(text: str) -> dict:
+    """Every field the bindings supply, in brief: {path: {query?, shape?, value?, source?}}. The app fetches this once
+    and looks fields up in the browser with the same rule as `lookup` (web/src/fieldLookup.ts), so the placeholder
+    popover knows where a value comes from without a round trip per keystroke. A bare value (`x: 5`, not a mapping)
+    is marked `plain`: it supplies only itself, never the fields under it."""
     fields = _load(text).get("fields") or {}
-    if path in fields:
-        return {"field": path, "exact": True, **_brief(fields[path])}
+    if not isinstance(fields, dict):
+        return {}
+    return {str(k): {**_brief(b), **({} if isinstance(b, dict) else {"plain": True})} for k, b in fields.items()}
+
+
+def lookup(index: dict, path: str) -> dict | None:
+    """The binding that supplies `path`: the field itself, or a group above it (e.g. `client` with shape row)."""
+    def out(field: str, b: dict, exact: bool) -> dict:
+        return {"field": field, "exact": exact, **{k: v for k, v in b.items() if k != "plain"}}
+
+    if path in index:
+        return out(path, index[path], True)
     parts = path.split(".")
     for k in range(len(parts) - 1, 0, -1):
         head = ".".join(parts[:k])
-        b = fields.get(head)
-        if isinstance(b, dict) and (b.get("shape") in ("row", None) and "query" in b or "value" in b):
-            return {"field": head, "exact": False, **_brief(b)}
+        b = index.get(head)
+        if b and not b.get("plain") and (b.get("shape") in ("row", None) and "query" in b or "value" in b):
+            return out(head, b, False)
     return None
+
+
+def binding_for(text: str, path: str) -> dict | None:
+    """The binding that supplies `path` (see `lookup`)."""
+    return lookup(binding_index(text), path)
 
 
 def _brief(b: Any) -> dict:
