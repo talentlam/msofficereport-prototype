@@ -13,6 +13,8 @@ import { useSlideImages } from "./slideRender";
 import { formatIn, Output, RuleCell, RuleEditor, useDataMap } from "./DataMap";
 import { TYPE_LABEL, useFieldInfo } from "./FieldInfo";
 import { toFlat } from "./flat";
+import { bindingFor, type BindingIndex, sourceFor } from "./fieldLookup";
+import { exampleKey, getExamples, peekExamples, prefetchForSelection, shownFormats, useBindingIndex } from "./lookups";
 
 export type EditOp = Json;
 export type EditExtra = { seed?: Record<string, unknown>; move?: { from: string; to: string; copy?: boolean }; bindings?: string; focus?: string; manifest?: Record<string, unknown> };
@@ -145,6 +147,8 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
   const [drawBox, setDrawBox] = useState<DrawBox>(null);
   const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const scale = width / (size[0] / K); // px per point
+  // fetched once when the editor opens, so the placeholder popover knows each field's source without asking
+  const bindingIndex = useBindingIndex(bindings);
   const slotById = useMemo(() => Object.fromEntries((manifest.slots ?? []).map((s: Json) => [s.id, s])), [manifest]);
 
   useEffect(() => {
@@ -178,27 +182,33 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
     Promise.all([...raws].map(async ([raw, [path, f]]) => {
       const v = getPath(payload, path);
       if (v === undefined || v === null || v === "") return [raw, `${path} (no data)`];
-      const r = await postJson("/api/format", { value: v, formats: [f], locale: manifest.locale }).catch(() => null);
-      return [raw, r?.results?.[f] ?? String(v)];
+      const r = await getExamples(exampleKey(v, [f], manifest.locale)).catch(() => null); // cached: same chip, one call
+      return [raw, r?.[f] ?? String(v)];
     })).then((pairs) => { if (!cancelled) setLabels(Object.fromEntries(pairs)); });
     return () => { cancelled = true; };
   }, [shape, values, payload, manifest.locale]);
 
-  // the floating toolbar follows a text selection inside the open text box
+  // the floating toolbar follows a text selection inside the open text box; once the selection settles, what the
+  // popover will show for it is fetched ahead, so "Make placeholder" opens complete
+  const prefetch = useRef<number | undefined>(undefined);
   useEffect(() => {
     const onSel = () => {
+      window.clearTimeout(prefetch.current);
       if (pop) return;
       const s = document.getSelection();
       const el = s?.anchorNode && (s.anchorNode instanceof HTMLElement ? s.anchorNode : s.anchorNode.parentElement)?.closest("[data-para]");
       if (!s || !el || s.isCollapsed || !s.rangeCount || !el.contains(s.focusNode)) { setSel(null); return; }
       const r = s.getRangeAt(0);
       const a = offsetOf(el, r.startContainer, r.startOffset, "start"), b = offsetOf(el, r.endContainer, r.endOffset, "end");
-      if (b > a) setSel({ key: (el as HTMLElement).dataset.para!, start: a, end: b, rect: r.getBoundingClientRect() });
-      else setSel(null);
+      if (b > a) {
+        setSel({ key: (el as HTMLElement).dataset.para!, start: a, end: b, rect: r.getBoundingClientRect() });
+        const text = serialize(el).slice(a, b);
+        if (!/\{\{|\}\}/.test(text)) prefetch.current = window.setTimeout(() => prefetchForSelection(text, manifest.locale), 120);
+      } else setSel(null);
     };
     document.addEventListener("selectionchange", onSel);
-    return () => document.removeEventListener("selectionchange", onSel);
-  }, [pop]);
+    return () => { document.removeEventListener("selectionchange", onSel); window.clearTimeout(prefetch.current); };
+  }, [pop, manifest.locale]);
 
   if (!slide) return null;
   const paraOf = (key: string) => (shape?.paragraphs ?? []).find((p: Json) => `${p.frame}:${p.para}` === key);
@@ -414,7 +424,7 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
 
       {pop && (
         <PlaceholderPopover key={`${pop.mode}-${pop.para.frame}-${pop.para.para}-${pop.start}`} pop={pop} slide={slide} slides={slides} manifest={manifest}
-          payload={payload} bindings={bindings} dataWb={dataWb} close={() => setPop(null)}
+          payload={payload} bindings={bindings} bindingIndex={bindingIndex} dataWb={dataWb} close={() => setPop(null)}
           submit={async (label, ops, extra) => { const ok = await apply(label, ops, extra); if (ok) setPop(null); return ok; }} />
       )}
 
@@ -425,8 +435,8 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
 }
 
 // ------------------------------------------------------------------ the placeholder popover
-function PlaceholderPopover({ pop, slide, slides, manifest, payload, bindings, dataWb, close, submit }: {
-  pop: Pop; slide: Json; slides: Json[]; manifest: Json; payload: Json; bindings: string; dataWb: File | null;
+function PlaceholderPopover({ pop, slide, slides, manifest, payload, bindings, bindingIndex, dataWb, close, submit }: {
+  pop: Pop; slide: Json; slides: Json[]; manifest: Json; payload: Json; bindings: string; bindingIndex: BindingIndex | null; dataWb: File | null;
   close: () => void; submit: (label: string, ops: EditOp[], extra?: EditExtra) => Promise<boolean>;
 }) {
   const isNew = pop.mode === "new";
@@ -436,12 +446,17 @@ function PlaceholderPopover({ pop, slide, slides, manifest, payload, bindings, d
     [isNew, slide, pop, payload, tokens]);
   const [name, setName] = useState(isNew ? suggestions[0]?.name ?? "" : pop.path!);
   const [fmt, setFmt] = useState(isNew ? detectFormat(original) : pop.filters ?? "");
-  const [seedText, setSeedText] = useState<string | null>(null); // null = derived from the selection
+  const [seedText, setSeedText] = useState<string | null>(() => {
+    if (!bindingIndex || !NAME_RE.test(isNew ? suggestions[0]?.name ?? "" : pop.path!)) return null;
+    return sourceFor(bindingFor(bindingIndex, isNew ? suggestions[0]?.name ?? "" : pop.path!)).value ?? null;
+  }); // null = derived from the selection
   const [allFormats, setAllFormats] = useState(false);
-  const [examples, setExamples] = useState<Record<string, string | null>>({});
-  const [binding, setBinding] = useState<Json>(null);
-  const [source, setSource] = useState<"typed" | "value" | "sql">("typed");
-  const [sql, setSql] = useState("");
+  // where the value comes from, known at once from the bindings index (fetched when the editor opened)
+  const first = useMemo(() => bindingIndex && NAME_RE.test(name) ? bindingFor(bindingIndex, name) : null, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const firstSource = sourceFor(first);
+  const [binding, setBinding] = useState<Json>(first);
+  const [source, setSource] = useState<"typed" | "value" | "sql">(firstSource.source);
+  const [sql, setSql] = useState(firstSource.sql ?? "");
   const [test, setTest] = useState<{ value?: unknown; error?: string } | null>(null);
   const [everywhere, setEverywhere] = useState(true);
   const [hard, setHard] = useState<string | null>(null);
@@ -460,28 +475,42 @@ function PlaceholderPopover({ pop, slide, slides, manifest, payload, bindings, d
   const current = getPath(payload, isNew ? name : pop.path!);
   const seed: unknown = seedText !== null ? seedValue(seedText, fmt) : isNew ? (original ? seedValue(original, fmt) : current ?? "") : current;
   const kind = fmtKind(fmt);
-  const shown = FORMATS.filter((f) => allFormats || f.kind === kind || f.value === "" || f.value === fmt);
+  const shown = shownFormats(fmt, allFormats);
 
+  // how the value looks in each format: fetched ahead when the text was selected (or cached); until it arrives the
+  // chosen format shows the selected text itself, which is what that format produces by construction
+  const exKey = exampleKey(seed, shown.map((f) => f.value), manifest.locale);
+  const [examples, setExamples] = useState<Record<string, string | null>>(() => peekExamples(exKey) ?? (isNew && original.trim() && seedText === null ? { [fmt]: original.trim() } : {}));
+  const asked = useRef(false);
   useEffect(() => { ref.current?.querySelector<HTMLInputElement>("input")?.focus(); }, []);
   useEffect(() => {
-    const t = setTimeout(() => {
-      postJson("/api/format", { value: seed ?? "", formats: shown.map((f) => f.value), locale: manifest.locale })
-        .then((r) => setExamples(r.results)).catch(() => {});
-    }, 200);
-    return () => clearTimeout(t);
-  }, [JSON.stringify(seed), allFormats, kind, manifest.locale]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
+    const hit = peekExamples(exKey);
+    if (hit) { setExamples(hit); asked.current = true; return; }
+    let live = true;
+    const t = setTimeout(() => { getExamples(exKey).then((r) => { if (live) setExamples(r); }).catch(() => {}); }, asked.current ? 200 : 0);
+    asked.current = true;
+    return () => { live = false; clearTimeout(t); };
+  }, [exKey]);
+
+  // where the value comes from follows the name: looked up in the bindings index, or asked when it isn't loaded
+  const decided = useRef<string | null>(first !== null || bindingIndex ? name : null);
+  useLayoutEffect(() => {
+    if (decided.current === name) return;
+    const use = (b: Json) => {
+      decided.current = name;
+      setBinding(b);
+      const s = sourceFor(b);
+      setSource(s.source);
+      if (s.sql !== undefined) setSql(s.sql);
+      if (s.value !== undefined) setSeedText((t) => t ?? s.value!);
+    };
     if (!NAME_RE.test(name)) { setBinding(null); return; }
+    if (bindingIndex) { use(bindingFor(bindingIndex, name)); return; }
     const t = setTimeout(() => {
-      postJson("/api/bindings/field", { bindings, path: name }).then((r) => {
-        setBinding(r.binding);
-        if (r.binding?.exact && r.binding.query) { setSource("sql"); setSql(r.binding.query); }
-        else if (r.binding?.exact && "value" in r.binding) { setSource("value"); if (r.binding.value != null && typeof r.binding.value !== "object") setSeedText((t) => t ?? String(r.binding.value)); }
-        else setSource("typed");
-      }).catch(() => setBinding(null));
+      postJson("/api/bindings/field", { bindings, path: name }).then((r) => use(r.binding)).catch(() => setBinding(null));
     }, 250);
     return () => clearTimeout(t);
-  }, [name, bindings]);
+  }, [name, bindings, bindingIndex]);
 
   // checks on the name
   const slotIds: string[] = (manifest.slots ?? []).map((s: Json) => s.id);

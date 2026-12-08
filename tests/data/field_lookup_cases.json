@@ -1,0 +1,138 @@
+{
+ "bindings": "params:\n  portfolio_id: 1\nfields:\n  client:\n    query: SELECT name, segment FROM clients WHERE id = :portfolio_id\n    shape: row\n  firm: Example Partners\n  report.kind:\n    value: Quarterly\n  period.end:\n    query: SELECT max(date) FROM prices\n    shape: value\n  holdings:\n    query: SELECT * FROM holdings\n    shape: rows\n  disclaimer:\n    value: {text: Mock data}\n",
+ "index": {
+  "client": {
+   "query": "SELECT name, segment FROM clients WHERE id = :portfolio_id",
+   "shape": "row"
+  },
+  "firm": {
+   "value": "Example Partners",
+   "plain": true
+  },
+  "report.kind": {
+   "value": "Quarterly"
+  },
+  "period.end": {
+   "query": "SELECT max(date) FROM prices",
+   "shape": "value"
+  },
+  "holdings": {
+   "query": "SELECT * FROM holdings",
+   "shape": "rows"
+  },
+  "disclaimer": {
+   "value": {
+    "text": "Mock data"
+   }
+  }
+ },
+ "cases": [
+  {
+   "path": "client",
+   "want": {
+    "field": "client",
+    "exact": true,
+    "query": "SELECT name, segment FROM clients WHERE id = :portfolio_id",
+    "shape": "row"
+   }
+  },
+  {
+   "path": "client.name",
+   "want": {
+    "field": "client",
+    "exact": false,
+    "query": "SELECT name, segment FROM clients WHERE id = :portfolio_id",
+    "shape": "row"
+   }
+  },
+  {
+   "path": "client.address.city",
+   "want": {
+    "field": "client",
+    "exact": false,
+    "query": "SELECT name, segment FROM clients WHERE id = :portfolio_id",
+    "shape": "row"
+   }
+  },
+  {
+   "path": "firm",
+   "want": {
+    "field": "firm",
+    "exact": true,
+    "value": "Example Partners"
+   }
+  },
+  {
+   "path": "firm.short",
+   "want": null
+  },
+  {
+   "path": "report.kind",
+   "want": {
+    "field": "report.kind",
+    "exact": true,
+    "value": "Quarterly"
+   }
+  },
+  {
+   "path": "report.kind.code",
+   "want": {
+    "field": "report.kind",
+    "exact": false,
+    "value": "Quarterly"
+   }
+  },
+  {
+   "path": "report",
+   "want": null
+  },
+  {
+   "path": "period.end",
+   "want": {
+    "field": "period.end",
+    "exact": true,
+    "query": "SELECT max(date) FROM prices",
+    "shape": "value"
+   }
+  },
+  {
+   "path": "period.end.label",
+   "want": null
+  },
+  {
+   "path": "period.start",
+   "want": null
+  },
+  {
+   "path": "holdings",
+   "want": {
+    "field": "holdings",
+    "exact": true,
+    "query": "SELECT * FROM holdings",
+    "shape": "rows"
+   }
+  },
+  {
+   "path": "holdings.name",
+   "want": null
+  },
+  {
+   "path": "disclaimer",
+   "want": {
+    "field": "disclaimer",
+    "exact": true,
+    "value": {
+     "text": "Mock data"
+    }
+   }
+  },
+  {
+   "path": "nothing",
+   "want": null
+  },
+  {
+   "path": "a.b.c",
+   "want": null
+  }
+ ]
+}

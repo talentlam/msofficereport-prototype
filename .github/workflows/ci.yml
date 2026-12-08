@@ -24,6 +24,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-impress poppler-utils
       - run: pip install -e ".[dev]"
       - run: pytest -q
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: UI unit tests (node --test, no packages needed)
+        run: cd web && npm test
       - name: Template library tests on Postgres
         run: pytest -q tests/test_library.py
         env:
