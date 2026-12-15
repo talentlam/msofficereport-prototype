@@ -13,7 +13,8 @@ client from JSON, Excel or SQL. Python package `otpl/`, FastAPI app (`app.py`, `
 2. `docs/HANDOFF.md`: decisions, the state of things, every gotcha already hit, open items. Don't relearn them.
 3. `docs/PORTING.md`: what may change when moving to a new platform (Azure, local Linux) and what may not.
 4. `docs/ACCEPTANCE.md`: the checks to run before and after any change of platform or dependency.
-5. `docs/PLAN.md` (architecture), `docs/FEATURES.md` (every feature, how to use it), `README.md`.
+5. `docs/PLAN.md` (architecture), `docs/FEATURES.md` (every feature, how to use it), `README.md`;
+   `docs/PARAMETERS.md` before adding parameter rules (configured, looked up, computed).
 
 ## Invariants: never change these without the product owner's say-so
 - **`otpl.engine.render()` stays pure:** (template bytes, manifest, payload) -> (bytes, report). No file, network,
@@ -75,6 +76,7 @@ Render QA, visual diffs and high-fidelity previews need LibreOffice (`soffice`) 
 |---|---|
 | Analysis of an uploaded deck | `otpl/analyze.py`, `otpl/chartdata.py` (chart XML), `otpl/headerfooter.py` |
 | Contract and payloads | `otpl/contract.py`, `otpl/flat.py`, `otpl/data.py` (Excel, SQL via DuckDB), `otpl/datamap.py` |
+| Parameters (before SQL) | `otpl/params.py`, `otpl/formula.py`; spec and agent guide `docs/PARAMETERS.md` |
 | Rendering | `otpl/engine.py`, `otpl/render.py`, `otpl/layout.py`, `otpl/text.py`, `otpl/styles.py`, `otpl/ooxml.py` |
 | Template edits | `otpl/template_edit.py`, `otpl/manifest_ops.py`, `otpl/components.py` |
 | Change management | `otpl/diff.py`, `otpl/qa.py` |

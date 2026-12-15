@@ -13,6 +13,7 @@ from typing import Any
 
 import yaml
 
+from .params import SQL_PARAM, plain, resolve_params
 from .contract import contract_summary, validate_payload
 from .data import DuckDBSource, SQLAlchemySource, _put, _resolve
 from .models import Manifest
@@ -47,7 +48,7 @@ def _rule(path: str, fields: dict) -> dict | None:
             continue
         if not isinstance(b, dict):
             b = {"value": b}
-        kind = "value" if "value" in b else "template" if "template" in b else "sql"
+        kind = "value" if "value" in b else "param" if "param" in b else "template" if "template" in b else "sql"
         out = {"field": key, "kind": kind, "exact": key == head}
         if kind == "sql":
             out.update(query=b.get("query", ""), shape=b.get("shape", "rows"), source=b.get("source", "workbook"))
@@ -55,6 +56,8 @@ def _rule(path: str, fields: dict) -> dict | None:
                 out["map"] = b["map"]
         elif kind == "value":
             out["value"] = b["value"]
+        elif kind == "param":
+            out["param"] = b["param"]
         else:
             out["template"] = b["template"]
         if not out["exact"]:
@@ -110,20 +113,25 @@ def data_map(manifest: Manifest, bindings: str | dict | None, workbook: bytes | 
     if not isinstance(spec, dict):
         raise ValueError("the SQL bindings must be a YAML mapping")
     fields: dict = spec.get("fields") or {}
-    test_params = {**(spec.get("params") or {}), **(params or {})}
     typed = payload or {}
+    param_trace: list[dict] = []
 
-    # 1. run every rule on its own
+    # 1. the parameter step (looked-up and computed values), then every rule on its own
     results: dict[str, dict] = {}
     produced: dict[str, Any] = {}
-    if run and fields:
-        srcs: dict[str, Any] = {"workbook": DuckDBSource(workbook)}
+    srcs: dict[str, Any] = {}
+    if run:
+        srcs["workbook"] = DuckDBSource(workbook)
         for name, cfg in (spec.get("sources") or {}).items():
             if cfg.get("type") == "sqlalchemy":
                 try:
                     srcs[name] = SQLAlchemySource(cfg["url_env"])
                 except Exception as exc:  # noqa: BLE001 - reported per field below
                     srcs[name] = exc
+    test_params, param_trace = resolve_params(spec, params, {k: v for k, v in srcs.items() if not isinstance(v, Exception)},
+                                              strict=False, only=None if run else set())
+    failed = {t["name"]: t.get("error", "") for t in param_trace if t["status"] != "ok"}
+    if run and fields:
         for key, b in fields.items():
             log: list[dict] = []
             b = b if isinstance(b, dict) else {"value": b}
@@ -131,6 +139,9 @@ def data_map(manifest: Manifest, bindings: str | dict | None, workbook: bytes | 
             try:
                 if isinstance(src, Exception):
                     raise src
+                bad = [n for n in [*SQL_PARAM.findall(str(b.get("query", ""))), b.get("param")] if n in failed]
+                if bad:
+                    raise ValueError(f"needs the parameter {bad[0]}: {failed[bad[0]]}")
                 v = _resolve(key, b, test_params, srcs, log, None)
                 _put(produced, key, copy.deepcopy(v))
                 results[key] = {"ok": True, "rows": sum(e["rows"] for e in log) if log else None}
@@ -178,8 +189,9 @@ def data_map(manifest: Manifest, bindings: str | dict | None, workbook: bytes | 
     return {
         "fields": rows,
         "unused": unused,
-        "params": test_params,
+        "params": {k: plain(v) for k, v in test_params.items()},
+        "param_trace": param_trace,
         "payload": out_payload,
         "errors": validate_payload(manifest, out_payload) if run else [],
-        "counts": {k: sum(1 for r in rows if (r["rule"] or {}).get("kind", "typed") == k) for k in ("sql", "value", "template", "typed")},
+        "counts": {k: sum(1 for r in rows if (r["rule"] or {}).get("kind", "typed") == k) for k in ("sql", "value", "param", "template", "typed")},
     }

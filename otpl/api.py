@@ -639,16 +639,57 @@ async def resolve_ep(bindings: str = Form(...), params: str = Form(""), data: Up
     from .data import resolve_bindings
 
     wb = await _read(data, "data workbook", required=False, blob_ref=data_blob)
+    trace: list[dict] = []
     try:
-        payload, log = resolve_bindings(bindings, wb, _json(params, "params", {}))
+        payload, log = resolve_bindings(bindings, wb, _json(params, "params", {}), trace=trace)
     except Exception as exc:  # noqa: BLE001 - surface SQL / YAML errors to the caller
         raise HTTPException(400, f"{type(exc).__name__}: {exc}") from exc
-    out: dict[str, Any] = {"payload": payload, "log": log}
+    out: dict[str, Any] = {"payload": payload, "log": log, "params": trace}
     if manifest:
         from .contract import validate_payload
 
         out["errors"] = validate_payload(_manifest(manifest), payload)
     return out
+
+
+# ------------------------------------------------------------------ parameters
+@app.post("/api/params/resolve", dependencies=[Depends(require_key)])
+async def params_resolve_ep(bindings: str = Form(""), params: str = Form(""), data: UploadFile | None = File(None),
+                            data_blob: str = Form("")):
+    """Dry run of the parameter step: what the run is configured with (`params`, JSON) -> every parameter, each
+    with where it came from (configured, looked up, computed), how, from what, and where it goes (SQL fields,
+    report fields, other parameters). Looked-up values query the data workbook. Nothing else runs; a problem
+    is reported on its parameter and the rest still resolve."""
+    from .data import DuckDBSource
+    from .params import ParamError, flow, load_spec, resolve_params
+
+    wb = await _read(data, "data workbook", required=False, blob_ref=data_blob)
+    try:
+        spec = load_spec(bindings)
+        values, trace = resolve_params(spec, _json(params, "params", {}), {"workbook": DuckDBSource(wb)}, strict=False)
+        f = flow(spec)
+    except (ParamError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    info = {p["name"]: p for p in f["params"]}
+    for t in trace:
+        p = info.get(t["name"], {})
+        t["used_by"] = p.get("used_by", {"sql": [], "report": [], "params": []})
+        if "input" in p:
+            t.update(input=p["input"], example=p["example"])
+    return {"params": trace, "problems": f["problems"], "ok": all(t["status"] == "ok" for t in trace)}
+
+
+@app.get("/api/params/functions")
+def params_functions_ep():
+    """Every function a computed parameter's formula can use, with an example and its result
+    (for people and agents writing rules; see docs/PARAMETERS.md)."""
+    from .formula import catalog
+
+    return {"functions": catalog(),
+            "frequencies": ["monthly", "quarterly", "semiannual", "annual"],
+            "notes": ["Dates are calendar dates; month-ends are calendar month-ends (no business-day shifting).",
+                      "There is no TODAY(): every date comes from a parameter, so a past period re-runs the same.",
+                      "Formulas are read, never run as code. Text compares ignoring case. date ± number moves by days."]}
 
 
 # ------------------------------------------------------------------ render

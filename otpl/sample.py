@@ -558,19 +558,29 @@ def sample_manifest(template: bytes | None = None, variant: str = "v1"):
 
 
 # ------------------------------------------------------------------ pull mode: a data workbook + SQL bindings
+BENCHMARK = {"GBP": "BM-BAL-7030", "GGP": "BM-GROWTH"}  # in force on the sample's report date
+
+
 def sample_data_workbook() -> bytes:
     from openpyxl import Workbook
 
     wb = Workbook()
     sheets = {name: wb.create_sheet(name) for name in
-              ("portfolios", "allocation", "transactions", "holdings", "performance", "returns", "funds", "commentary")}
+              ("portfolios", "allocation", "transactions", "holdings", "performance", "returns", "funds", "commentary",
+               "portfolio_benchmarks")}
     wb.remove(wb["Sheet"])
     sheets["portfolios"].append(["portfolio_id", "name", "client", "period_end", "market_value", "qtd_return", "ytd_return", "income"])
     sheets["allocation"].append(["portfolio_id", "asset_class", "market_value", "weight", "target", "sort"])
     sheets["transactions"].append(["portfolio_id", "date", "type", "security", "quantity", "price", "amount"])
     sheets["holdings"].append(["portfolio_id", "rank", "security", "sector", "market_value", "weight", "qtd_return"])
     sheets["performance"].append(["portfolio_id", "month_idx", "month", "series", "value"])
-    sheets["returns"].append(["portfolio_id", "sort", "period", "portfolio", "benchmark"])
+    sheets["returns"].append(["portfolio_id", "benchmark_id", "sort", "period", "portfolio", "benchmark"])
+    # which benchmark a portfolio is measured against, and from when: GBP changed benchmark on 1 July 2026, so a run
+    # as of 30 June uses the old one (the parameter step looks it up as of the report date)
+    sheets["portfolio_benchmarks"].append(["portfolio_id", "benchmark_id", "valid_from", "valid_to"])
+    for row in (("GBP", "BM-BAL-6040", dt.date(2020, 1, 1), dt.date(2026, 6, 30)), ("GBP", "BM-BAL-7030", dt.date(2026, 7, 1), None),
+                ("GGP", "BM-GROWTH", dt.date(2021, 1, 1), None)):
+        sheets["portfolio_benchmarks"].append(list(row))
     sheets["funds"].append(["portfolio_id", "fund", "asset_class", "class_sort", "market_value", "weight", "duration", "yield",
                             "one_year_return", "holdings"])
     sheets["commentary"].append(["portfolio_id", "key", "text"])
@@ -588,7 +598,7 @@ def sample_data_workbook() -> bytes:
             sheets["performance"].append([pid, k, m, "Portfolio", d["portfolio_growth"][k]])
             sheets["performance"].append([pid, k, m, "Benchmark", d["benchmark_growth"][k]])
         for k, r in enumerate(d["returns"]):
-            sheets["returns"].append([pid, k, r["period"], r["portfolio"], r["benchmark"]])
+            sheets["returns"].append([pid, BENCHMARK[pid], k, r["period"], r["portfolio"], r["benchmark"]])
         for f in d["funds"]:
             sheets["funds"].append([pid, f["fund"], f["asset_class"], CLASS_ORDER.index(f["asset_class"]), f["market_value"], f["weight"],
                                     f["duration"], f["yield"], f["one_year_return"], f["holdings"]])
@@ -602,8 +612,22 @@ def sample_data_workbook() -> bytes:
 SAMPLE_BINDINGS = """\
 # Pull-mode bindings for the sample investment report. Every query is SQL; each sheet of the uploaded workbook
 # is a table. Point `source` at Snowflake/Postgres later without touching the queries.
+#
+# Parameters are worked out before any query runs (otpl/params.py, docs/PARAMETERS.md): the run is configured with
+# portfolio_id, as_of and frequency; the benchmark is looked up as of the report date; the dates are computed.
 params:
-  portfolio_id: GBP
+  portfolio_id: {input: text, example: GBP, description: The portfolio the report is for}
+  as_of: {input: date, example: 2026-09-30, description: The report (value) date}
+  frequency: {input: [monthly, quarterly, semiannual, annual], example: quarterly, description: How often the report is produced}
+  start_date:
+    formula: PRIOR_PERIOD_END(as_of, frequency)
+    description: Where the period starts from (the previous calendar period end)
+  ytd_start:
+    formula: PRIOR_YEAR_END(as_of)
+    description: Where year-to-date starts from
+  benchmark_id:
+    lookup: {table: portfolio_benchmarks, match: {portfolio_id: portfolio_id}, in_force_on: as_of, column: benchmark_id}
+    description: The benchmark in force for this portfolio on the report date
 fields:
   portfolio:
     query: SELECT name FROM portfolios WHERE portfolio_id = :portfolio_id
@@ -611,9 +635,7 @@ fields:
   client:
     query: SELECT client AS name FROM portfolios WHERE portfolio_id = :portfolio_id
     shape: row
-  period:
-    query: SELECT period_end AS "end" FROM portfolios WHERE portfolio_id = :portfolio_id
-    shape: row
+  period.end: {param: as_of}           # a parameter shown in the report (start_date only feeds SQL)
   summary:
     query: SELECT market_value, qtd_return, ytd_return, income FROM portfolios WHERE portfolio_id = :portfolio_id
     shape: row
@@ -638,10 +660,10 @@ fields:
   transactions:
     query: |
       SELECT date, type, security, quantity, price, amount, 'detail' AS rt, 0 AS grp
-      FROM transactions WHERE portfolio_id = :portfolio_id
+      FROM transactions WHERE portfolio_id = :portfolio_id AND date > :start_date AND date <= :as_of
       UNION ALL
       SELECT NULL, NULL, NULL, NULL, NULL, ROUND(SUM(amount)), 'total', 1
-      FROM transactions WHERE portfolio_id = :portfolio_id
+      FROM transactions WHERE portfolio_id = :portfolio_id AND date > :start_date AND date <= :as_of
       HAVING COUNT(*) > 0
       ORDER BY grp, date
     shape: table
@@ -673,7 +695,7 @@ fields:
   returns:
     query: |
       SELECT period, portfolio, benchmark, ROUND(portfolio - benchmark, 4) AS excess
-      FROM returns WHERE portfolio_id = :portfolio_id ORDER BY sort
+      FROM returns WHERE portfolio_id = :portfolio_id AND benchmark_id = :benchmark_id ORDER BY sort
     shape: table
   # Grouped table with summary rows, all from one query. ROLLUP adds a subtotal row per asset class and a grand
   # total; GROUPING() tells them apart. Each column says how it summarises: market value and weight are summed,

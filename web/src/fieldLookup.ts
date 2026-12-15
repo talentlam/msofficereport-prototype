@@ -3,9 +3,9 @@
 // placeholder popover shows the right source the moment it opens instead of after a server round trip.
 // No imports: tests run this file directly under `node --test` (web/tests).
 
-export type Brief = { query?: string; shape?: string; value?: unknown; source?: string; plain?: boolean };
+export type Brief = { query?: string; shape?: string; value?: unknown; source?: string; param?: string; plain?: boolean };
 export type BindingIndex = Record<string, Brief>;
-export type Binding = { field: string; exact: boolean; query?: string; shape?: string; value?: unknown; source?: string };
+export type Binding = { field: string; exact: boolean; query?: string; shape?: string; value?: unknown; source?: string; param?: string };
 
 const out = (field: string, b: Brief, exact: boolean): Binding => {
   const { plain: _plain, ...rest } = b;

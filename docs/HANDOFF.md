@@ -88,6 +88,20 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
 - Emptied paragraphs keep their size via text.keep_empty_paragraph_size (else LibreOffice/PowerPoint use 18pt and
   rows with blank cells grow taller than estimated).
 
+## Parameters (configured, looked up, computed)
+- Decided with the product owner: start date = the previous **calendar** period end (Sep 30 monthly -> Aug 31);
+  calendar month-ends only, no business-day shifting; benchmarks from an effective-dated **table** for now (API
+  lookups have a hook: `resolve_params(..., apis=)`); rules are **developer/agent-owned** in the bindings, the UI is
+  read-only (Data -> Parameters). An editor may come later on the same rules; more likely agents add rules.
+- `otpl/params.py` runs before every query (`resolve_bindings`, `data_map`, batch runs); `otpl/formula.py` is the
+  formula language (parsed, never `eval`). Spec and agent guide: `docs/PARAMETERS.md`.
+- Gotcha: YAML 1.1 reads a bare `on:` key as `True`. The lookup key is `in_force_on` (bare `on` still accepted).
+- The sample now configures `as_of` + `frequency`, computes `start_date` / `ytd_start`, and looks up `benchmark_id`
+  from `portfolio_benchmarks` (GBP changes benchmark on 2026-07-01). `period.end` is `{param: as_of}`;
+  transactions are filtered to the period; returns to the benchmark in force. A batch run for an unknown
+  portfolio now stops at the parameter step ("benchmark_id: the lookup found nothing ...") instead of rendering
+  an empty deck.
+
 ## Where a value comes from (UI)
 - Three sources everywhere: **fixed value** (bindings `value:`; same in every report), **parameter** (no rule; supplied each run by the scheduler, an upload or the data form),
   **SQL** (bindings `query:`). The placeholder popover offers all three; the Data form tags fields `fixed` / `from SQL`

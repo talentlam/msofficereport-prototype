@@ -57,7 +57,7 @@ def binding_for(text: str, path: str) -> dict | None:
 def _brief(b: Any) -> dict:
     if not isinstance(b, dict):
         return {"value": b}
-    return {k: b[k] for k in ("query", "shape", "value", "source") if k in b}
+    return {k: b[k] for k in ("query", "shape", "value", "source", "param") if k in b}
 
 
 def _dump(spec: dict) -> str:

@@ -68,13 +68,20 @@ try {
     assert.ok(Date.now() - t0 < FAST, `${Date.now() - t0} ms`);
   });
 
+  await check("a placeholder filled from a parameter says so", async () => {
+    const name = page.getByLabel("Placeholder name");
+    await name.fill("period.end");
+    await page.waitForTimeout(300);
+    assert.match(await page.locator(".popover").innerText(), /Filled from the parameter as_of/);
+  });
+
   await check("renaming it re-checks the source without a server call", async () => {
     let asked = 0;
     page.on("request", (r) => { if (r.url().includes("/api/bindings/field")) asked++; });
     const name = page.getByLabel("Placeholder name");
-    await name.fill("period.end");
+    await name.fill("summary.income");
     await page.waitForTimeout(400);
-    assert.match(await page.locator(".popover").innerText(), /SQL binding period/);
+    assert.match(await page.locator(".popover").innerText(), /SQL binding summary/);
     assert.equal(asked, 0);
   });
 } finally {

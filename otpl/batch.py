@@ -45,9 +45,13 @@ def discover_params(bindings: str | dict, workbook: bytes | None) -> list[dict]:
     A parameter's values come from a sheet with a column of the same name. A sheet where each value appears
     once (a "master" list such as portfolios or clients) is preferred, and its `name` column, if any, labels them.
     """
+    from .params import define
+
     spec = _spec(bindings)
-    defaults = spec.get("params") or {}
-    names = list(dict.fromkeys([*defaults, *(m.group(1) for q in _queries(spec) for m in _PARAM.finditer(q))]))
+    defined = define(spec)
+    # only what a run is configured with: looked-up and computed parameters follow from these
+    defaults = {n: p.spec.get("example") for n, p in defined.items() if p.kind == "configured"}
+    names = list(dict.fromkeys([*defaults, *(m.group(1) for q in _queries(spec) for m in _PARAM.finditer(q) if m.group(1) not in defined)]))
     names = [n for n in names if not n.startswith("item_")]  # per-item params of `each` bindings
     src = DuckDBSource(workbook) if workbook else None
     out = []

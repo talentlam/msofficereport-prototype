@@ -300,17 +300,25 @@ class _SafeFormatter(string.Formatter):
 
 
 def resolve_bindings(spec: dict | str, workbook: bytes | None = None, params: dict | None = None,
-                     sources: dict[str, Source] | None = None) -> tuple[dict, list[dict]]:
-    """Run every binding and assemble the payload. Returns (payload, log)."""
+                     sources: dict[str, Source] | None = None, *, trace: list | None = None,
+                     apis: dict | None = None) -> tuple[dict, list[dict]]:
+    """Run every binding and assemble the payload. Returns (payload, log).
+
+    `params` is what the run is configured with; the parameter step (otpl/params.py) first works out every
+    parameter the queries need (looked up and computed ones too). Pass a list as `trace` to receive its record."""
+    from .params import needed_by_queries, resolve_params
+
     if isinstance(spec, str):
         spec = yaml.safe_load(spec) or {}
-    params = {**(spec.get("params") or {}), **(params or {})}
     srcs: dict[str, Source] = dict(sources or {})
     if "workbook" not in srcs:
         srcs["workbook"] = DuckDBSource(workbook)
     for name, cfg in (spec.get("sources") or {}).items():
         if name not in srcs and cfg.get("type") == "sqlalchemy":
             srcs[name] = SQLAlchemySource(cfg["url_env"])
+    params, tr = resolve_params(spec, params, srcs, apis=apis, only=needed_by_queries(spec))
+    if trace is not None:
+        trace.extend(tr)
     log: list[dict] = []
     payload: dict[str, Any] = {}
     for path, b in (spec.get("fields") or {}).items():
@@ -321,6 +329,12 @@ def resolve_bindings(spec: dict | str, workbook: bytes | None = None, params: di
 def _resolve(path: str, b: dict, params: dict, srcs: dict, log: list, item: dict | None) -> Any:
     if "value" in b:
         return b["value"]
+    if "param" in b:  # a parameter shown in the report (dates as YYYY-MM-DD)
+        from .params import plain
+
+        if b["param"] not in params:
+            raise ValueError(f"{path}: the parameter {b['param']} has no value")
+        return plain(params[b["param"]])
     if "template" in b:
         return _SafeFormatter().format(b["template"], **(item or {}))
     src = srcs.get(b.get("source", "workbook"))
