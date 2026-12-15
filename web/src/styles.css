@@ -78,7 +78,7 @@ table.grid th, table.grid td { border-bottom: 1px solid var(--line); padding: 6p
 table.grid th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
 table.grid.compact td { padding: 3px 6px; } table.grid input { padding: 4px 6px; }
 .tok { display: inline-block; background: #f1f5f9; border-radius: 6px; padding: 1px 6px; margin: 2px 4px 2px 0; }
-.tabs { display: flex; gap: 4px; background: #eceef1; padding: 3px; border-radius: var(--radius); }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; background: #eceef1; padding: 3px; border-radius: var(--radius); }
 .tab { background: transparent; color: var(--ink); border: none; padding: 5px 12px; border-radius: var(--radius-sm); }
 .tab.on { background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.08); font-weight: 600; }
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 6px 0 4px; }
@@ -433,3 +433,26 @@ h4.slot-part { margin: 18px 0 4px; padding-top: 10px; border-top: 1px solid var(
 .chart-contract table { width: auto; max-width: 100%; }
 .chart-contract td, .chart-contract th { font-size: 12px; padding: 2px 8px; }
 .chart-contract pre.code { max-height: 200px; font-size: 11px; }
+
+/* ---------- parameter flow (Data → Parameters) */
+.param-flow .pf-try { flex-wrap: wrap; gap: 12px; padding: 10px 12px; background: #f8fafc; border: 1px solid var(--line); border-radius: var(--radius); margin: 8px 0 12px; }
+.pf-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; align-items: start; }
+@media (max-width: 1100px) { .pf-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .pf-grid { grid-template-columns: minmax(0, 1fr); } }
+.pf-col h3 { margin: 4px 0 2px; }
+.pf-note { margin: 0 0 8px; min-height: 3.2em; }
+.pf-card { border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius); padding: 8px 10px; margin-bottom: 8px; background: #fff; transition: opacity .12s, box-shadow .12s; outline: none; }
+.pf-col:nth-child(2) .pf-card { border-left-color: #7c3aed; }
+.pf-col:nth-child(3) .pf-card { border-left-color: var(--good); }
+.pf-card.bad { border-left-color: var(--bad); background: #fffafa; }
+.pf-card.dim, .pf-row.dim { opacity: .35; }
+.pf-card.lit { box-shadow: 0 0 0 2px #c4d8fb; }
+.pf-name { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.pf-value { font-size: 16px; font-weight: 600; margin: 2px 0; overflow-wrap: anywhere; }
+.pf-how { display: block; background: #f6f7f9; border-radius: var(--radius-sm); padding: 3px 6px; margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 7.5em; overflow: auto; font-size: 11.5px; }
+.pf-uses { display: flex; gap: 6px; margin-top: 4px; }
+.pf-out { background: #f8fafc; border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; }
+.pf-dest { margin: 6px 0 10px; display: flex; flex-direction: column; gap: 4px; }
+.pf-row { overflow-wrap: anywhere; transition: opacity .12s; }
+.param-flow .pf-try select { width: auto; }
+.param-flow .pf-try label.inline { display: inline-flex; align-items: center; gap: 6px; }

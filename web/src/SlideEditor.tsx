@@ -646,6 +646,9 @@ function PlaceholderPopover({ pop, slide, slides, manifest, payload, bindings, b
         <label className={`source-opt ${source === "sql" ? "on" : ""}`}><input type="radio" checked={source === "sql"} onChange={() => setSource("sql")} />
           <span><b>From a SQL query</b><span className="muted"> looked up from the data each run</span></span></label>
       </div>
+      {binding?.exact && binding.param && source === "typed" && (
+        <div className="muted small">Filled from the parameter <code>{binding.param}</code>, worked out before the queries run (see <b>Data → Parameters</b>).</div>
+      )}
       {binding && !binding.exact && source === "typed" && (
         <div className="muted small">In production it already comes from the SQL binding <code>{binding.field}</code>: <code className="sql">{String(binding.query ?? "").split("\n")[0].slice(0, 90)}</code></div>
       )}

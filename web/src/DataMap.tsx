@@ -93,6 +93,7 @@ export function RuleCell({ row, edit, bindings, onSaved }: { row: Json; edit: ()
       {!r && <><Badge tone="neutral">parameter</Badge> <span className="muted">supplied each run</span></>}
       {r?.kind === "value" && <><Badge tone="warn">fixed</Badge> <code>{JSON.stringify(r.value).slice(0, 60)}</code></>}
       {r?.kind === "template" && <><Badge tone="info">template</Badge> <code>{r.template}</code></>}
+      {r?.kind === "param" && <><Badge tone="good">from parameter</Badge> <code>{r.param}</code> <span className="muted">worked out before the queries (Data → Parameters)</span></>}
       {r?.kind === "sql" && <>
         <Badge tone="info">SQL</Badge>{" "}
         {!r.exact && <span className="muted">column <code>{r.column}</code> of the <code>{r.field}</code> query </span>}
@@ -266,7 +267,8 @@ export function DataMap({ manifest, setManifest, analysis, template, payload, se
     : filter === "typed" ? !r.rule : r.rule?.kind === filter);
   const where = useMemo(() => Object.fromEntries(rows.map((r) => [r.path, usedIn(analysis, r.path, r.kind)])), [rows, analysis]);
   const c = map?.counts ?? {};
-  const testParams = plan.length ? plan : Object.keys(map?.params ?? {}).map((name) => ({ name, values: [] }));
+  // only what a run is configured with: looked-up and computed parameters follow from these
+  const testParams = plan.length ? plan : ((map?.param_trace ?? []) as Json[]).filter((t) => t.kind === "configured").map((t) => ({ name: t.name, values: [] }));
 
   return (
     <div className="datamap">
@@ -274,7 +276,7 @@ export function DataMap({ manifest, setManifest, analysis, template, payload, se
         <div className="stage">
           <div className="stage-n">1</div>
           <div><b>Rules</b> <span className="muted small">where each value comes from</span>
-            <div className="small">{c.sql ?? 0} from SQL · {c.value ?? 0} fixed · {c.typed ?? 0} parameters{c.template ? ` · ${c.template} built from a pattern` : ""}</div>
+            <div className="small">{c.sql ?? 0} from SQL · {c.value ?? 0} fixed{c.param ? ` · ${c.param} from computed or looked-up parameters` : ""} · {c.typed ?? 0} parameters{c.template ? ` · ${c.template} built from a pattern` : ""}</div>
             <div className="muted small">Saved with the template (the SQL bindings). {dev ? "Edit them as YAML on the SQL bindings tab." : ""}</div>
           </div>
         </div>

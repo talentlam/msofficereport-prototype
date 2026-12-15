@@ -369,6 +369,13 @@ The Render step's **Production run** panel mocks what a scheduler does in produc
 
 API: `POST /api/batch/plan` (bindings + data file → parameters and values) and `POST /api/batch` (template, manifest, bindings, data file, `param`, `values` → per-run results and the zip). Up to 50 decks per run. On Vercel a zip too big to return inline goes through the Blob store. In code: `otpl.batch.discover_params` and `otpl.batch.batch_render`.
 
+## 12a2. Parameters (configured → looked up → computed)
+Before any query runs, the run's configured values (portfolio, report date, frequency) become every parameter the
+report needs: some **looked up** (the benchmark in force on the report date, from a table), some **computed** by a
+formula (`PRIOR_PERIOD_END(as_of, frequency)`: Sep 30 monthly gives Aug 31). Each goes into the SQL as `:name`,
+into the report as a field (`period.end: {param: as_of}`), or both. **Data → Parameters** shows the whole flow
+read-only, with "Try with" for another configuration. Rules, functions and how to add them: `docs/PARAMETERS.md`.
+
 ## 12b. Rules → data (data map)
 
 The Data step's **Rules → data** tab (`POST /api/datamap`) lists every field of the contract with where it's used in

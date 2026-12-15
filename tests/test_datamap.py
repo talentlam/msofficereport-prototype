@@ -27,7 +27,8 @@ def test_every_field_has_its_rule_and_output():
     alloc = _row(dm, "allocation")
     assert alloc["rule"]["kind"] == "sql" and alloc["output"]["rows"] >= 2 and "asset_class" in alloc["output"]["columns"]
     assert _row(dm, "performance_chart")["output"]["series"]
-    assert dm["counts"]["sql"] == len(dm["fields"]) and not dm["errors"]
+    assert dm["counts"]["sql"] + dm["counts"]["param"] == len(dm["fields"]) and not dm["errors"]
+    assert _row(dm, "period.end")["rule"]["kind"] == "param" and _row(dm, "period.end")["output"] == "2026-09-30"
     assert dm["params"]["portfolio_id"] == "GBP"
 
 
@@ -43,7 +44,7 @@ def test_bad_rule_fixed_value_and_typed_fields():
     assert d["output"] == "Fixed disclosures text."
     mc = _row(dm, "market_commentary")
     assert mc["rule"] is None and mc["status"] == "typed" and dm["payload"]["market_commentary"] == "typed by hand"
-    assert dm["counts"] == {"sql": len(dm["fields"]) - 2, "value": 1, "template": 0, "typed": 1}
+    assert dm["counts"] == {"sql": len(dm["fields"]) - 3, "value": 1, "param": 1, "template": 0, "typed": 1}
 
 
 def test_unused_rules_and_missing_typed():

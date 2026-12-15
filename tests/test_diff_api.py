@@ -84,7 +84,8 @@ def test_batch_plan_and_run():
                     data={"manifest": json.dumps(s["manifest"]), "bindings": s["bindings"], "param": "portfolio_id",
                           "values": json.dumps(["GBP", "GGP", "MISSING"])}).json()
     assert [(x["value"], x["ok"], x["slides"]) for x in r["runs"]][:2] == [("GBP", True, 13), ("GGP", True, 14)]
-    assert r["runs"][2]["ok"] is False and r["runs"][2]["errors"]
+    # an unknown portfolio has no benchmark: the parameter step stops that run before any query, and says why
+    assert r["runs"][2]["ok"] is False and "benchmark_id" in r["runs"][2]["errors"][0] and "found nothing" in r["runs"][2]["errors"][0]
     names = zipfile.ZipFile(io.BytesIO(base64.b64decode(r["zip_b64"]))).namelist()
-    assert "quarterly-investment-report-GBP.pptx" in names and "failed/quarterly-investment-report-MISSING.pptx" in names
+    assert "quarterly-investment-report-GBP.pptx" in names and not any("MISSING" in n for n in names)
     assert "report.json" in names
