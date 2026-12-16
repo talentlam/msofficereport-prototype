@@ -44,7 +44,7 @@ def test_bad_rule_fixed_value_and_typed_fields():
     assert d["output"] == "Fixed disclosures text."
     mc = _row(dm, "market_commentary")
     assert mc["rule"] is None and mc["status"] == "typed" and dm["payload"]["market_commentary"] == "typed by hand"
-    assert dm["counts"] == {"sql": len(dm["fields"]) - 3, "value": 1, "param": 1, "template": 0, "typed": 1}
+    assert dm["counts"] == {"sql": len(dm["fields"]) - 4, "value": 1, "param": 2, "template": 0, "typed": 1}
 
 
 def test_unused_rules_and_missing_typed():

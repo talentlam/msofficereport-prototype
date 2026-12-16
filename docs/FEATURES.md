@@ -376,9 +376,19 @@ formula (`PRIOR_PERIOD_END(as_of, frequency)`: Sep 30 monthly gives Aug 31). Eac
 into the report as a field (`period.end: {param: as_of}`), or both. **Data → Parameters** shows the whole flow
 read-only, with "Try with" for another configuration. Rules, functions and how to add them: `docs/PARAMETERS.md`.
 
-## 12b. Rules → data (data map)
+## 12a3. Data journey (the whole pipeline, traced)
+**Data → Data journey** (the first tab when there are SQL bindings) shows how a run produces the report's data:
+**1 run settings** → **2 enrichment** (parameters looked up or computed, one column per round: the benchmark from the
+portfolio, then the benchmark's name from the benchmark) → **3 queries** (SQL with the parameters as `:name`) →
+**4 report data** (the JSON, each field marked by where it comes from) → **5 render**. Click any card to trace it
+from the run settings into the JSON; change a run setting to see another run; **Render this run** runs the same
+pipeline for real (`POST /api/run`). The Data tabs are grouped: *where the values come from* (Data journey,
+Parameters, Field by field, SQL bindings) and *the values going into the report* (Form, JSON, Excel workbook: see
+or change them before rendering). Spec: `docs/PARAMETERS.md`; API: `POST /api/journey` (dry run), `POST /api/run`.
 
-The Data step's **Rules → data** tab (`POST /api/datamap`) lists every field of the contract with where it's used in
+## 12b. Rules → data (data map, the "Field by field" tab)
+
+The Data step's **Field by field** tab (`POST /api/datamap`) lists every field of the contract with where it's used in
 the template, the rule that supplies it (a SQL binding, a column of a group binding such as `client` → `client.name`,
 a fixed `value:`, a `template:` pattern, or typed in the form) and what that rule returns for the test parameters
 against the data file. Each binding runs on its own, so a broken query is reported on its field and the others still
@@ -397,7 +407,7 @@ it) and a **reviewed** tick.
   (`|currency`, `|pct`, `|date`) or the name (`*_date`, `weight`, `market_value`), descriptions from the names
   ("Summary QTD return", "Weight, a column of the holdings table"), examples from this month's data. Suggestions are
   marked *suggested* until a person edits or ticks them; nothing goes stale, because only edits are stored.
-- **Edited** in 2 · Data → Rules → data → *about…* (tables show their JSON shape and a row per column), stored in
+- **Edited** in 2 · Data → Field by field → *about…* (tables show their JSON shape and a row per column), stored in
   `manifest.fields` (manifest op `set_field`). Renaming a placeholder or a table carries its metadata along, and so
   does re-uploading the deck.
 - **Impact:** the editor lists what depends on the field: where it's shown, its format, conditional formatting rules

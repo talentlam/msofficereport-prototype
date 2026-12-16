@@ -253,7 +253,7 @@ def build_template(variant: str = "v1") -> bytes:
         line.color.rgb = color
         line.width = Pt(2.5 if i == 0 else 2)
         gf.chart.plots[0].series[i].smooth = False
-    _tb(s, "returns_title", 8.3, 1.25, 4.5, 0.4, [[("Returns", True)]], 14)
+    _tb(s, "returns_title", 8.3, 1.25, 4.5, 0.4, [[("Returns vs {{benchmark.name}}", True)]], 14)
     _table(s, "slot:returns", 8.3, 1.7, [1.7, 1.0, 1.0, 0.9], ["Period", "Portfolio", "Benchmark", "Excess"],
            [(["{{.period}}", "{{.portfolio|signed_pct:1}}", "{{.benchmark|signed_pct:1}}", "{{.excess|signed_pct:1}}"], "detail")],
            row_h=0.42, size=12, accent=INK)
@@ -425,6 +425,10 @@ def portfolio_data(portfolio_id: str = "GBP", transactions: int | None = None, s
     }
 
 
+BENCHMARK = {"GBP": "BM-BAL-7030", "GGP": "BM-GROWTH"}  # in force on the sample's report date
+BENCHMARK_NAMES = {"BM-BAL-6040": "Balanced 60/40 Index", "BM-BAL-7030": "Balanced 70/30 Index", "BM-GROWTH": "Global Growth Index"}
+
+
 def payload_from_data(d: dict[str, Any]) -> dict[str, Any]:
     """Shape the records into the template's payload (the same shapes the SQL bindings produce)."""
     alloc_rows = [{"row_type": "detail", "cells": {k: a[k] for k in ("asset_class", "market_value", "weight", "target", "difference")}}
@@ -441,6 +445,7 @@ def payload_from_data(d: dict[str, Any]) -> dict[str, Any]:
                                                   "weight": round(sum(h["weight"] for h in d["holdings"]), 4)}})
     return {
         "portfolio": {"name": d["name"]}, "client": {"name": d["client"]}, "period": {"end": d["period_end"]},
+        "benchmark": {"name": BENCHMARK_NAMES[BENCHMARK.get(d.get("portfolio_id", "GBP"), "BM-BAL-7030")]},
         "summary": {"market_value": d["market_value"], "qtd_return": d["qtd_return"], "ytd_return": d["ytd_return"], "income": d["income"]},
         "activity": {"count": len(d["transactions"]), "net": net},
         "allocation": {"rows": alloc_rows},
@@ -558,7 +563,6 @@ def sample_manifest(template: bytes | None = None, variant: str = "v1"):
 
 
 # ------------------------------------------------------------------ pull mode: a data workbook + SQL bindings
-BENCHMARK = {"GBP": "BM-BAL-7030", "GGP": "BM-GROWTH"}  # in force on the sample's report date
 
 
 def sample_data_workbook() -> bytes:
@@ -567,7 +571,7 @@ def sample_data_workbook() -> bytes:
     wb = Workbook()
     sheets = {name: wb.create_sheet(name) for name in
               ("portfolios", "allocation", "transactions", "holdings", "performance", "returns", "funds", "commentary",
-               "portfolio_benchmarks")}
+               "portfolio_benchmarks", "benchmarks")}
     wb.remove(wb["Sheet"])
     sheets["portfolios"].append(["portfolio_id", "name", "client", "period_end", "market_value", "qtd_return", "ytd_return", "income"])
     sheets["allocation"].append(["portfolio_id", "asset_class", "market_value", "weight", "target", "sort"])
@@ -581,6 +585,10 @@ def sample_data_workbook() -> bytes:
     for row in (("GBP", "BM-BAL-6040", dt.date(2020, 1, 1), dt.date(2026, 6, 30)), ("GBP", "BM-BAL-7030", dt.date(2026, 7, 1), None),
                 ("GGP", "BM-GROWTH", dt.date(2021, 1, 1), None)):
         sheets["portfolio_benchmarks"].append(list(row))
+    # what each benchmark is called: a second lookup, from the benchmark the first one found
+    sheets["benchmarks"].append(["benchmark_id", "name"])
+    for bid, name in BENCHMARK_NAMES.items():
+        sheets["benchmarks"].append([bid, name])
     sheets["funds"].append(["portfolio_id", "fund", "asset_class", "class_sort", "market_value", "weight", "duration", "yield",
                             "one_year_return", "holdings"])
     sheets["commentary"].append(["portfolio_id", "key", "text"])
@@ -614,7 +622,8 @@ SAMPLE_BINDINGS = """\
 # is a table. Point `source` at Snowflake/Postgres later without touching the queries.
 #
 # Parameters are worked out before any query runs (otpl/params.py, docs/PARAMETERS.md): the run is configured with
-# portfolio_id, as_of and frequency; the benchmark is looked up as of the report date; the dates are computed.
+# portfolio_id, as_of and frequency; the benchmark is looked up as of the report date, then its name from the
+# benchmark (a second round); the dates are computed.
 params:
   portfolio_id: {input: text, example: GBP, description: The portfolio the report is for}
   as_of: {input: date, example: 2026-09-30, description: The report (value) date}
@@ -628,6 +637,9 @@ params:
   benchmark_id:
     lookup: {table: portfolio_benchmarks, match: {portfolio_id: portfolio_id}, in_force_on: as_of, column: benchmark_id}
     description: The benchmark in force for this portfolio on the report date
+  benchmark_name:
+    lookup: {query: "SELECT name FROM benchmarks WHERE benchmark_id = :benchmark_id"}
+    description: What the benchmark is called (a second lookup, from the benchmark the first one found)
 fields:
   portfolio:
     query: SELECT name FROM portfolios WHERE portfolio_id = :portfolio_id
@@ -636,6 +648,7 @@ fields:
     query: SELECT client AS name FROM portfolios WHERE portfolio_id = :portfolio_id
     shape: row
   period.end: {param: as_of}           # a parameter shown in the report (start_date only feeds SQL)
+  benchmark.name: {param: benchmark_name}
   summary:
     query: SELECT market_value, qtd_return, ytd_return, income FROM portfolios WHERE portfolio_id = :portfolio_id
     shape: row

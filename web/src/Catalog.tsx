@@ -63,7 +63,7 @@ export function CatalogStep({ manifest, analysis, bindings, name, setManifest, r
         {cat?.unmapped?.length > 0 && (
           <p className="small"><b>{cat.unmapped.length} field{cat.unmapped.length === 1 ? "" : "s"}</b> have no data model column yet
             ({cat.unmapped.slice(0, 6).join(", ")}{cat.unmapped.length > 6 ? "…" : ""}): they're parameters (supplied each run) or fixed values. Record where they come from under
-            <b> 2 · Data → Rules → data → about… → Comes from</b>, so the catalog can trace them.</p>
+            <b> 2 · Data → Field by field → about… → Comes from</b>, so the catalog can trace them.</p>
         )}
         {Object.keys(pending).length > 0 && manifest && (
           <p className="small">Sources for {Object.keys(pending).length} field(s) of the open template are worked out from its SQL rules.

@@ -24,6 +24,32 @@ config {portfolio_id, as_of, frequency}
 `resolve_bindings(spec, workbook, config, trace=[])` does 1 and 2 (the trace is filled in). The dry run
 `POST /api/params/resolve` does only 1, reports problems per parameter and carries on with the rest.
 
+The whole pipeline, one report end to end: `otpl.pipeline.run()` / `POST /api/run` (run settings in, deck out,
+plus the parameter trace, query log and the report data that was rendered; strict: the first problem stops it with
+a 400 naming the step). Its dry run is `otpl.pipeline.journey()` / `POST /api/journey`: every node (setting,
+parameter, query, report field) with its value, status and `from_settings` (the run settings it comes from), the
+edges between them, and the steps in words. The UI's **Data → Data journey** page draws it.
+
+### Rounds of enrichment (a lookup feeding the next one)
+
+A looked-up parameter may use another looked-up one, as many hops as needed; they run in dependency order. Each hop
+is a *round*: round 1 uses only run settings, round 2 also what round 1 found. The sample has two: the benchmark is
+looked up from the portfolio (round 1), then its name from the benchmark (round 2, an SQL lookup), and the returns
+query reads both the portfolio and the benchmark. The same pattern for a ticker:
+
+```yaml
+params:
+  ticker:    {input: text, example: ABC}
+  benchmark: {lookup: {query: "SELECT benchmark FROM tickers WHERE ticker = :ticker"}}   # round 1
+fields:
+  performance:
+    query: SELECT period, value FROM perf WHERE ticker = :ticker AND benchmark = :benchmark
+```
+
+A **lookup** returns one value that becomes a parameter (for later lookups, queries or the report); a **query**
+under `fields:` returns report data (values, rows & columns). Keep them apart: if the report needs a table, it is
+a field, not a parameter.
+
 ## Writing rules (SQL bindings, YAML)
 
 ```yaml
@@ -112,7 +138,15 @@ connection: a callable `(lookup spec, {argument: value}) -> value` passed to `re
 (and through `resolve_bindings(..., apis=...)`). The address and credentials stay in the platform's configuration
 (environment, Key Vault), never in the bindings. Until a connection is set up, the parameter says so by name.
 
-## What the UI shows (Data → Parameters)
+## What the UI shows (Data → Data journey, Data → Parameters)
+
+**Data journey** is the whole pipeline left to right: 1 run settings (editable, to try another run), 2 enrichment
+(one column per round), 3 queries (with the parameters each reads), 4 report data (each field edged by its source:
+query, parameter, fixed, typed in the Form), 5 render (runs it for real). Click anything for its trace: from the run
+settings, through every lookup and query, into the JSON. A problem shows where it happens and on everything
+downstream, in words.
+
+**Parameters** is step 2 in detail:
 
 Four columns: **Configured**, **Looked up**, **Computed**, **Goes to** (into the SQL, into the report, not used).
 Each parameter shows its value, where it came from (from the run, example value, lookup, formula), its rule and
