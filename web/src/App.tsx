@@ -9,6 +9,7 @@ import { ProductionRun } from "./ProductionRun";
 import { deletePath, getPath, setPath } from "./placeholders";
 import { type EditExtra, type EditOp, SlideEditor } from "./SlideEditor";
 import { ParamFlow } from "./ParamFlow";
+import { Journey } from "./Journey";
 import { DataMap, useDataMap } from "./DataMap";
 import { SetupStep } from "./Setup";
 import { ICONS } from "./NavIcons";
@@ -599,7 +600,7 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
           <div className="card-head"><h2>Data contract</h2><button className="link" onClick={() => setContract(null)}>close</button></div>
           <p className="muted small">What a data producer, citizen developer or agent must send. Generated from the manifest; agents fetch it via <code>POST /api/contract</code>.</p>
           <div className="row small"><button className="secondary" onClick={() => download(new Blob([dataDictionary(contract)], { type: "text/csv" }), `${manifest.template}-data-dictionary.csv`)}>Download data dictionary (.csv)</button>
-            <span className="muted">Descriptions and types are suggested from the template; edit them under <b>2 · Data → Rules → data → about…</b></span></div>
+            <span className="muted">Descriptions and types are suggested from the template; edit them under <b>2 · Data → Field by field → about…</b></span></div>
           <table className="grid">
             <thead><tr><th>Path</th><th>Type</th><th><span className="help" title={OPTIONAL_HELP}>Required</span></th><th>What it is · how to send it</th></tr></thead>
             <tbody>
@@ -958,7 +959,7 @@ function SlotEditor({ slot, update, ctx, part }: { slot: Json; update: (p: Json)
 
 // ====================================================================== 2. Data
 function DataStep({ focusField, manifest, setManifest, template, payload, setPayload, bindings, setBindings, dataWb, setDataWb, run, analysis, dev, contractTick }: Json) {
-  const [mode, setMode] = useState<"form" | "map" | "params" | "json" | "excel" | "pull">("form");
+  const [mode, setMode] = useState<"form" | "map" | "params" | "json" | "excel" | "pull" | "journey">(bindings ? "journey" : "form");
   useEffect(() => { if (contractTick) setMode("form"); }, [contractTick]);
   const [summary, setSummary] = useState<Json>(null);
   // The form is generated from the contract; refresh it whenever the manifest changes.
@@ -979,18 +980,26 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
   const formRules = useMemo(() => Object.fromEntries((ruleMap?.fields ?? []).filter((r: Json) => r.rule).map((r: Json) => [r.path, r.rule])), [ruleMap]);
 
   return (
-    <div className={`data-layout ${mode === "map" || mode === "params" ? "single" : ""}`}>
+    <div className={`data-layout ${mode === "map" || mode === "params" || mode === "journey" ? "single" : ""}`}>
     <section className="card">
       <div className="card-head"><h2>Data</h2>
-        <div className="tabs">
-          {([["form", "Form"], ["map", "Rules → data"], ["params", "Parameters"], ["json", "JSON"], ["excel", "Excel workbook"], ["pull", dev ? "SQL bindings (YAML)" : "SQL bindings"]] as const).map(([k, l]) => (
-            <button key={k} className={mode === k ? "tab on" : "tab"} onClick={() => setMode(k)}>{l}</button>
+        <div className="data-tabs">
+          {([
+            ["Where the values come from", [["journey", "Data journey"], ["params", "Parameters"], ["map", "Field by field"], ["pull", dev ? "SQL bindings (YAML)" : "SQL bindings"]]],
+            ["The values going into the report", [["form", "Form"], ["json", "JSON"], ["excel", "Excel workbook"]]],
+          ] as const).map(([label, tabs]) => (
+            <div key={label} className="tab-group" role="group" aria-label={label}>
+              <span className="tab-group-label">{label}</span>
+              <div className="tabs">{tabs.map(([k, l]) => (
+                <button key={k} className={mode === k ? "tab on" : "tab"} onClick={() => setMode(k)}>{l}</button>
+              ))}</div>
+            </div>
           ))}
         </div>
       </div>
 
       {mode === "form" && (<>
-        <p className="muted small">Type values, paste tables and chart data straight from Excel, and watch the preview. Everything here is the same data the JSON tab shows; agents and services send it as JSON.</p>
+        <p className="muted small">The values the template is filled with. Type values, paste tables and chart data straight from Excel, and watch the preview. Fields with a rule (see the <button className="link" onClick={() => setMode("journey")}>data journey</button>) are filled by it on a real run; everything here is the same data the JSON tab shows.</p>
         <div className="row small">
           <button className="secondary" onClick={() => run("Generating sample", async () => { setPayload(await postJson("/api/sample-payload", { manifest })); })}>Reset to example values</button>
           {payload && <button className="secondary" onClick={() => download(new Blob([JSON.stringify(payload, null, 2)]), "payload.json")}>Download as JSON</button>}
@@ -1003,12 +1012,17 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
       </>)}
 
       {mode === "map" && (<>
-        <p className="muted small">The data side of the <b>data contract</b>: each contract field's <b>rule</b> (a SQL query, a fixed value, or a parameter supplied each run), tried with <b>test parameters</b>, gives the <b>output data</b>. Change a rule with <b>change</b>; the output updates.</p>
+        <p className="muted small">Steps 3 and 4 of the <button className="link" onClick={() => setMode("journey")}>data journey</button>, one report field per line: the <b>rule</b> that fills it (a SQL query, a parameter, a fixed value, or typed in the Form) and what it gives for the example run. Change a rule with <b>change</b>; the output updates.</p>
         <DataMap manifest={manifest} setManifest={setManifest} analysis={analysis} template={template} payload={payload} setPayload={setPayload}
           bindings={bindings} setBindings={setBindings} dataWb={dataWb} setDataWb={setDataWb} dev={dev} />
       </>)}
 
-      {mode === "params" && <ParamFlow bindings={bindings} dataWb={dataWb} />}
+      {mode === "journey" && <Journey manifest={manifest} template={template} bindings={bindings ?? ""} dataWb={dataWb} payload={payload} setPayload={setPayload} goTo={setMode} />}
+
+      {mode === "params" && (<>
+        <p className="muted small">Step 2 of the <button className="link" onClick={() => setMode("journey")}>data journey</button> in detail: how the run settings become every parameter the queries and the report use.</p>
+        <ParamFlow bindings={bindings} dataWb={dataWb} />
+      </>)}
 
       {mode === "json" && (<>
         <p className="muted small">The payload agents and services send. Rich text accepts Markdown-lite (<code>**bold**</code>, <code>[link](url)</code>, emails, <code>- bullets</code>); table rows carry a <code>row_type</code>, cell values stay typed.</p>
@@ -1033,7 +1047,7 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
 
       {mode === "pull" && (<>
         <p className="small">Pull mode: every field is a SQL query. Here the sheets of the data workbook become tables (DuckDB); in production the same queries run on Snowflake/Postgres. Use <code>:param</code> placeholders.
-          The <code>fields:</code> section is the <b>rules</b>; <code>params:</code> only holds <b>test values</b> for trying them (a scheduler sets them per client). <b>Rules → data</b> shows the same rules field by field with their output.</p>
+          The <code>fields:</code> section is the <b>rules</b>; <code>params:</code> only holds <b>test values</b> for trying them (a scheduler sets them per client). <b>Field by field</b> shows the same rules field by field with their output.</p>
         <div className="row">
           <FilePick label={dataWb ? `Data workbook: ${dataWb.name}` : "Upload data workbook (.xlsx)"} accept=".xlsx" onFile={setDataWb} />
           <a className="button secondary" href="/api/sample/data.xlsx">Download sample data</a>
@@ -1056,7 +1070,7 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
       ) : <div className="banner good">Payload matches the contract.</div>)}
       {payload && (mode === "excel" || mode === "pull") && <details><summary>Resulting payload</summary><pre className="code">{JSON.stringify(payload, null, 2)}</pre></details>}
     </section>
-    {template && mode !== "map" && mode !== "params" && <LivePreview template={template} manifest={manifest} payload={payload} />}
+    {template && mode !== "map" && mode !== "params" && mode !== "journey" && <LivePreview template={template} manifest={manifest} payload={payload} />}
     </div>
   );
 }

@@ -186,7 +186,7 @@ function Configure({ comp, data, file, size, slide, manifest, bindings, apply, b
               <textarea rows={5} className="mono small" value={sql} onChange={(e) => setSql(e.target.value)} aria-label="SQL query" />
               <span className="muted small">{comp.kind === "table" ? <>Return one column per table column ({fields.join(", ")}); a <code>row_type</code> column marks total{comp.rows.includes("group0") ? ", group and subtotal" : ""} rows.</>
                 : comp.kind === "chart" ? "First column: the categories; one more column per series (its name is the column name)."
-                  : comp.kind === "kpi" ? "One row; a column per value." : "One value: the text (light Markdown)."} Test and refine it afterwards on 2 · Data → Rules → data.</span>
+                  : comp.kind === "kpi" ? "One row; a column per value." : "One value: the text (light Markdown)."} Test and refine it afterwards on 2 · Data → Field by field.</span>
             </>)}
           </>)}
 

@@ -100,7 +100,7 @@ When the server has a layout renderer (LibreOffice, or a Gotenberg service), the
 - The **template** decides **what** a slide needs: the placeholders, a table's columns, their formats and styles.
 - A **rule** decides **where** each value comes from: a SQL query, a fixed value, or typed in the data form.
 
-They're kept apart so the same template works with typed test data today and the database in production, but you see them together: click a table, chart or text box and the editor's **Data** section shows its rule, what it returns now, and which query column fills which table column. **change** switches the rule (typed, fixed, SQL); after switching away from a query, **↺ back to the SQL query** restores it. The same rules, for every field at once, are on **2 · Data → Rules → data**.
+They're kept apart so the same template works with typed test data today and the database in production, but you see them together: click a table, chart or text box and the editor's **Data** section shows its rule, what it returns now, and which query column fills which table column. **change** switches the rule (typed, fixed, SQL); after switching away from a query, **↺ back to the SQL query** restores it. The same rules, for every field at once, are on **2 · Data → Field by field**.
 
 Clicking a slide opens the editor in its place, under its row, so you don't scroll to the end of a long deck.
 
@@ -179,9 +179,11 @@ Go to **2 · Data**. The form already holds example values; replace them with yo
 
 If something's missing or wrong, the preview lists **What needs fixing** in plain words, for example "no data for required slot".
 
-### Where the data comes from: **Rules → data**
+### Where the data comes from: **Data journey** and **Field by field**
 
-The **Rules → data** tab answers "where does each number on the deck come from?" It reads left to right:
+The **Data journey** tab shows the whole pipeline at once: run settings → enrichment (looked-up and computed parameters, in rounds) → queries → report data (JSON) → render. Click anything to trace it from the run settings into the JSON.
+
+The **Field by field** tab answers "where does each number on the deck come from?" It reads left to right:
 
 1. **Rules:** for every field the template needs, its rule: a **SQL** query, a **fixed** value (the same in every deck), or **typed** in the form.
 2. **Test inputs:** which client or portfolio to try (in production a scheduler sets this for each client) and the data file standing in for the database.
@@ -222,7 +224,7 @@ changes a slide's footer in PowerPoint, the app lists it and offers **Make them 
 one that's changing and open **details**: each template (live, draft, or the one open here), the slides and
 components that use it, how (shown, formatted, a highlighting rule, a slide that only appears when it has data), and
 whether a change would break a report or only change its look. **Download (.csv)** for a full list. Where a field's
-source isn't known (typed or uploaded data), record it under **2 · Data → Rules → data → about… → Comes from**.
+source isn't known (typed or uploaded data), record it under **2 · Data → Field by field → about… → Comes from**.
 
 ### Add a table, chart or KPI tile
 
@@ -245,7 +247,7 @@ the charts.
 
 ### Say what each field is for
 
-On **2 · Data → Rules → data**, every field shows its type and a one-line description, suggested by the app (marked
+On **2 · Data → Field by field**, every field shows its type and a one-line description, suggested by the app (marked
 *suggested*). Click **about…** to tune it: what it is, the data type (with how to send it, e.g. "a ratio: 0.123 for
 12.3%"), an example, and notes such as the owner or source system. Tables show the exact JSON to send and a line per
 column. **If it changes** lists what depends on the field (slides, formats, highlighting rules, merges), so you know

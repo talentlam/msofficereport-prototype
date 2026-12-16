@@ -102,6 +102,21 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
   portfolio now stops at the parameter step ("benchmark_id: the lookup found nothing ...") instead of rendering
   an empty deck.
 
+## Data journey (UI) and the run pipeline
+- The Data step's tabs are in two groups: *where the values come from* (Data journey, Parameters, Field by field
+  [was "Rules → data"], SQL bindings) and *the values going into the report* (Form, JSON, Excel). The Form is the
+  place to change values before rendering; the journey is how a run produces them. Journey is the default tab
+  when there are bindings.
+- `otpl/pipeline.py`: `journey()` (dry run: nodes, edges, rounds, steps, lineage `from_settings` / `reaches`) on top
+  of `data_map()` (which now also returns `rules`: per-binding ok / rows / error); `run()` = parameters -> queries ->
+  report data (form values under rule values) -> `render()`. Endpoints `/api/journey`, `/api/run`.
+- UI: `web/src/Journey.tsx` (lines are SVG between card edges, only where the target column is to the right, so
+  stacked columns on phones draw none); pure logic in `web/src/journeyModel.ts` (unit-tested). A clicked card stays
+  selected over hover (hover replacing it was confusing); the trace sits in a sticky bar at the bottom so opening it
+  doesn't move the board. Report fields are ordered by the card that fills them, to keep lines short.
+- Sample: second-round lookup `benchmark_name` (SQL on the new `benchmarks` sheet) shown as `{{benchmark.name}}` in
+  the returns title ("Returns vs Balanced 70/30 Index").
+
 ## Where a value comes from (UI)
 - Three sources everywhere: **fixed value** (bindings `value:`; same in every report), **parameter** (no rule; supplied each run by the scheduler, an upload or the data form),
   **SQL** (bindings `query:`). The placeholder popover offers all three; the Data form tags fields `fixed` / `from SQL`

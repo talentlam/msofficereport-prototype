@@ -679,6 +679,51 @@ async def params_resolve_ep(bindings: str = Form(""), params: str = Form(""), da
     return {"params": trace, "problems": f["problems"], "ok": all(t["status"] == "ok" for t in trace)}
 
 
+# ------------------------------------------------------------------ the data journey (the whole pipeline)
+@app.post("/api/journey", dependencies=[Depends(require_key)])
+async def journey_ep(manifest: str = Form(...), bindings: str = Form(""), params: str = Form(""), payload: str = Form(""),
+                     data: UploadFile | None = File(None), data_blob: str = Form("")):
+    """The pipeline a run goes through, for these run settings (`params`, JSON): run settings -> enrichment
+    (looked-up and computed parameters, in rounds) -> queries -> report data (JSON) -> render. Returns nodes
+    (each with its value or output, status, and `from_settings`: the run settings it comes from), edges, the steps
+    in words, and the report data. A dry run: nothing is rendered, and a problem is reported where it happens."""
+    import yaml
+
+    from .params import ParamError
+    from .pipeline import journey
+
+    m = _manifest(manifest)
+    wb = await _read(data, "data workbook", required=False, blob_ref=data_blob)
+    try:
+        return journey(m, bindings, wb, _json(params, "params", {}), _json(payload, "payload", {}))
+    except (ParamError, ValueError, yaml.YAMLError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/run", dependencies=[Depends(require_key)])
+async def run_ep(template: UploadFile | None = File(None), manifest: str = Form(...), bindings: str = Form(...),
+                 params: str = Form(""), payload: str = Form(""), data: UploadFile | None = File(None),
+                 template_blob: str = Form(""), data_blob: str = Form(""),
+                 format: str = Query("json", pattern="^(json|pptx)$"), preview: bool = Query(True)):
+    """One report, end to end: run settings (`params`, JSON) -> parameters (looked up, computed) -> SQL queries ->
+    report data -> rendered deck. The first problem stops the run and is returned as a 400 naming its step.
+    `payload` holds values typed in the data form (rules replace them). The JSON response adds `run`: the
+    parameter trace, the query log, and the report data that was rendered."""
+    from .pipeline import run
+
+    m = _manifest(manifest)
+    tpl = await _read(template, "template", blob_ref=template_blob)
+    wb = await _read(data, "data workbook", required=False, blob_ref=data_blob)
+    try:
+        deck, rep, record = run(tpl, m, bindings, wb, _json(params, "params", {}), _json(payload, "payload", {}))
+    except Exception as exc:  # noqa: BLE001 - parameter, SQL and YAML problems go back to the caller
+        raise HTTPException(400, f"{type(exc).__name__}: {exc}") from exc
+    out = await render_response(deck, rep, m.template, format, preview)
+    if isinstance(out, dict):
+        out["run"] = record
+    return out
+
+
 @app.get("/api/params/functions")
 def params_functions_ep():
     """Every function a computed parameter's formula can use, with an example and its result

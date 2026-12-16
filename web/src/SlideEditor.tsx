@@ -831,7 +831,7 @@ function ChartContract({ slot }: { slot: Json }) {
 // ------------------------------------------------------------------ where the selected shape's data comes from
 /** The template says WHAT a component needs (columns, formats, styles); a rule says WHERE the values come from
  *  (a SQL query, a fixed value, or a parameter). This shows the rule next to the shape, the same rule
- *  as on the Data step's "Rules → data" tab, with its output for the test parameters. */
+ *  as on the Data step's "Field by field" tab, with its output for the test parameters. */
 function ShapeData({ shape, slot, manifest, payload, bindings, dataWb, apply }: {
   shape: Json; slot: Json | null; manifest: Json; payload: Json; bindings: string; dataWb: File | null; apply: Apply;
 }) {
@@ -855,7 +855,7 @@ function ShapeData({ shape, slot, manifest, payload, bindings, dataWb, apply }: 
   return (
     <div className="side-section shape-data">
       <h3>Data {slot ? "for this " + ({ table: "table", chart: "chart", rich_text: "text box", text: "text box", image: "picture", toc: "contents" } as Record<string, string>)[slot.type] : "in this text"}</h3>
-      <p className="muted small">The slide reads only from the <b>data contract</b>: the agreed name, kind{slot?.type === "table" ? " and columns" : ""} of the data. On the data side, a <b>rule</b> fills the contract: a SQL query, a fixed value, or a <b>parameter</b> supplied each run. The SQL is shown here for convenience; it's the same rule as on <b>2 · Data → Rules → data</b>, and swapping it (for an upload, another query) doesn't touch the slide as long as it still fills the contract.</p>
+      <p className="muted small">The slide reads only from the <b>data contract</b>: the agreed name, kind{slot?.type === "table" ? " and columns" : ""} of the data. On the data side, a <b>rule</b> fills the contract: a SQL query, a fixed value, or a <b>parameter</b> supplied each run. The SQL is shown here for convenience; it's the same rule as on <b>2 · Data → Field by field</b>, and swapping it (for an upload, another query) doesn't touch the slide as long as it still fills the contract.</p>
       {slot?.type === "toc" && <p className="small">Filled by the engine from the slides' sections and page numbers; no data needed.</p>}
       {busy && !map && <p className="muted small">Running the rules…</p>}
       {err && <p className="error-text small">{err}</p>}

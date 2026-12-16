@@ -1,0 +1,241 @@
+"""The data journey: the steps every run goes through, and where each value comes from.
+
+    1 run settings  ->  2 enrichment (looked up and computed parameters, in rounds)  ->  3 queries (SQL -> tables
+    and values)  ->  4 report data (the JSON the deck is filled with)  ->  5 render
+
+A parameter can be found from another parameter: the benchmark is looked up from the portfolio, then the benchmark's
+name from the benchmark. Each such hop is a *round* of enrichment: round 1 uses only run settings, round 2 also uses
+what round 1 found, and so on. Queries then read any parameter as `:name`, and report fields take their values from
+a query, a parameter, a fixed value, or the data form.
+
+`journey()` lays this out as nodes and edges for the Data journey page, with lineage: for every value, the run
+settings it ultimately comes from. `run()` is the same pipeline for real (strict: the first problem stops it), and
+hands the report data to the pure engine. Orchestration only; `engine.render()` stays pure.
+"""
+from __future__ import annotations
+
+import copy
+import re
+from typing import Any
+
+from .datamap import data_map
+from .models import Manifest
+from .params import SQL_PARAM, flow, load_spec, plain
+
+_EXC = re.compile(r"^(?:[A-Z]\w*(?:Error|Exception)): ")
+
+
+def _plain_error(msg: str | None) -> str | None:
+    """An error as a person reads it: without the exception's class name."""
+    return _EXC.sub("", msg) if msg else msg
+
+
+SOURCE_OF = {"sql": "query", "param": "parameter", "value": "fixed", "template": "template"}
+
+
+def _lookup_type(spec: dict, name: str) -> str | None:
+    d = (spec.get("params") or {}).get(name)
+    lk = d.get("lookup") if isinstance(d, dict) else None
+    if not isinstance(lk, dict):
+        return None
+    return "api" if "api" in lk else "sql" if "query" in lk else "table"
+
+
+def _reads(b: dict) -> list[str]:
+    """The parameters a field's query (and its per-row `each` queries) read."""
+    out: list[str] = []
+
+    def walk(x: Any) -> None:
+        if not isinstance(x, dict):
+            return
+        out.extend(m.group(1) for m in SQL_PARAM.finditer(str(x.get("query", ""))))
+        for sub in (x.get("each") or {}).values():
+            walk(sub)
+
+    walk(b)
+    return [n for n in dict.fromkeys(out) if not n.startswith("item_")]
+
+
+def journey(manifest: Manifest, bindings: str | dict | None, workbook: bytes | None = None,
+            params: dict | None = None, payload: dict | None = None) -> dict[str, Any]:
+    """Every node of the pipeline for these run settings, the edges between them, and the plan in words."""
+    spec = load_spec(bindings)
+    dm = data_map(manifest, spec, workbook, params, payload)
+    info = {p["name"]: p for p in flow(spec)["params"]}
+    trace = {t["name"]: t for t in dm["param_trace"]}
+    fields = spec.get("fields") or {}
+    nodes: dict[str, dict] = {}
+    edges: list[dict] = []
+
+    # ---- parameters: round 0 is the run settings; round n uses something found in round n-1
+    rounds: dict[str, int] = {}
+
+    def round_of(n: str, seen: tuple = ()) -> int:
+        if n in rounds:
+            return rounds[n]
+        t = trace.get(n)
+        if not t or t["kind"] == "configured" or n in seen:
+            rounds[n] = 0
+            return 0
+        rounds[n] = 1 + max([round_of(d, seen + (n,)) for d in t["depends"] if d in trace] or [0])
+        return rounds[n]
+
+    for n, t in trace.items():
+        r = round_of(n)
+        p = info.get(n, {})
+        node = {"id": f"p:{n}", "type": "param", "name": n, "kind": t["kind"], "round": r,
+                "stage": "settings" if r == 0 else "enrich", "value": t.get("value"), "origin": t.get("origin"),
+                "how": t.get("how"), "description": t.get("description", ""), "status": t["status"],
+                "error": t.get("error"), "note": t.get("note"), "depends": t.get("depends", []),
+                "lookup": _lookup_type(spec, n)}
+        if t.get("sql"):
+            node["sql"] = t["sql"]
+        if "input" in p:
+            node.update(input=p["input"], example=p["example"])
+        nodes[node["id"]] = node
+        for d in t.get("depends", []):
+            edges.append({"from": f"p:{d}", "to": node["id"]})
+
+    def need_param(n: str) -> str:
+        """The node of a parameter a query or field reads; one nobody defines is shown as a missing setting."""
+        pid = f"p:{n}"
+        if pid not in nodes:
+            nodes[pid] = {"id": pid, "type": "param", "name": n, "kind": "configured", "round": 0, "stage": "settings",
+                          "value": None, "origin": "missing", "how": "", "description": "", "status": "error",
+                          "error": f"{n} is used but isn't a parameter: define it under params, or the run must supply it",
+                          "depends": [], "lookup": None}
+        return pid
+
+    # ---- queries: SQL that returns the report's tables and values
+    for key, b in fields.items():
+        if not isinstance(b, dict) or "query" not in b:
+            continue
+        res = dm["rules"].get(key) or {}
+        qid = f"q:{key}"
+        nodes[qid] = {"id": qid, "type": "query", "name": key, "sql": b["query"], "shape": b.get("shape", "rows"),
+                      "source": b.get("source", "workbook"), "reads": _reads(b),
+                      "status": "ok" if res.get("ok") else "error" if res else "not_run",
+                      "rows": res.get("rows"), "error": _plain_error(res.get("error")), "feeds": []}
+        for n in nodes[qid]["reads"]:
+            edges.append({"from": need_param(n), "to": qid})
+
+    # ---- report data: one node per field of the contract
+    for row in dm["fields"]:
+        rule = row.get("rule")
+        fid = f"f:{row['path']}"
+        source = SOURCE_OF.get(rule["kind"], rule["kind"]) if rule else "form"
+        error = _plain_error(row.get("error"))
+        q = nodes.get(f"q:{rule['field']}") if rule and rule["kind"] == "sql" else None
+        if q and q["status"] == "ok" and q.get("rows") == 0 and row["status"] in ("empty", "missing"):
+            error = f"the {rule['field']} query found no rows for these settings"
+        node = {"id": fid, "type": "field", "name": row["path"], "kind": row["kind"], "required": row["required"],
+                "source": source, "status": row["status"], "output": row.get("output"), "error": error,
+                "format": row.get("format"), "rule": rule}
+        nodes[fid] = node
+        if rule and rule["kind"] == "sql" and f"q:{rule['field']}" in nodes:
+            edges.append({"from": f"q:{rule['field']}", "to": fid})
+            nodes[f"q:{rule['field']}"]["feeds"].append(row["path"])
+        elif rule and rule["kind"] == "param":
+            edges.append({"from": need_param(rule["param"]), "to": fid})
+
+    # ---- lineage: for every node, the run settings it ultimately comes from
+    ups: dict[str, list[str]] = {}
+    for e in edges:
+        ups.setdefault(e["to"], []).append(e["from"])
+    memo: dict[str, list[str]] = {}
+
+    def roots(i: str, seen: frozenset = frozenset()) -> list[str]:
+        if i in memo:
+            return memo[i]
+        n = nodes.get(i)
+        if n is None or i in seen:
+            return []
+        if n["type"] == "param" and n["round"] == 0:
+            out = [n["name"]]
+        else:
+            out = list(dict.fromkeys(r for u in ups.get(i, []) for r in roots(u, seen | {i})))
+        memo[i] = out
+        return out
+
+    for i, n in nodes.items():
+        n["from_settings"] = roots(i)
+    # what each node ends up in (downstream report fields)
+    downs: dict[str, list[str]] = {}
+    for e in edges:
+        downs.setdefault(e["from"], []).append(e["to"])
+
+    def reaches(i: str, seen: set) -> set[str]:
+        out: set[str] = set()
+        for d in downs.get(i, []):
+            if d in seen:
+                continue
+            seen.add(d)
+            if nodes.get(d, {}).get("type") == "field":
+                out.add(nodes[d]["name"])
+            out |= reaches(d, seen)
+        return out
+
+    for i, n in nodes.items():
+        if n["type"] != "field":
+            n["reaches"] = sorted(reaches(i, set()))
+
+    n_rounds = max([n["round"] for n in nodes.values() if n["type"] == "param"] or [0])
+    plist = [n for n in nodes.values() if n["type"] == "param"]
+    qlist = [n for n in nodes.values() if n["type"] == "query"]
+    flist = [n for n in nodes.values() if n["type"] == "field"]
+    counts = {s: sum(1 for f in flist if f["source"] == s) for s in ("query", "parameter", "fixed", "template", "form")}
+    bad = lambda xs: sum(1 for x in xs if x["status"] in ("error", "skipped", "missing", "empty"))  # noqa: E731
+    steps = [{"id": "settings", "title": "Run settings",
+              "text": "The run is configured with " + (", ".join(f"{n['name']} = {n['value']}" for n in plist if n["round"] == 0) or "nothing") + ".",
+              "count": sum(1 for n in plist if n["round"] == 0), "problems": bad([n for n in plist if n["round"] == 0])}]
+    for r in range(1, n_rounds + 1):
+        here = [n for n in plist if n["round"] == r]
+        steps.append({"id": f"enrich-{r}", "title": f"Enrichment, round {r}",
+                      "text": "; ".join(f"{'look up' if n['kind'] == 'looked_up' else 'compute'} {n['name']}" for n in here) + ".",
+                      "count": len(here), "problems": bad(here)})
+    steps.append({"id": "queries", "title": "Queries", "text": f"Run {len(qlist)} SQL quer{'y' if len(qlist) == 1 else 'ies'} with those parameters.",
+                  "count": len(qlist), "problems": bad(qlist)})
+    errs = dm["errors"]
+    steps.append({"id": "report", "title": "Report data (JSON)",
+                  "text": f"Assemble {len(flist)} fields ({counts['query']} from queries, {counts['parameter']} from parameters, "
+                          f"{counts['fixed']} fixed, {counts['form']} typed in the form) and check them against the template's contract"
+                          + (f": {len(errs)} problem{'s' if len(errs) != 1 else ''}." if errs else ": all good."),
+                  "count": len(flist), "problems": bad(flist) + len(errs)})
+    steps.append({"id": "render", "title": "Render", "text": "Fill the template with the report data and produce the deck.",
+                  "count": None, "problems": 0})
+    return {"nodes": list(nodes.values()), "edges": edges, "rounds": n_rounds, "steps": steps, "counts": counts,
+            "payload": dm["payload"], "errors": errs, "params": dm["params"], "unused": dm["unused"],
+            "ok": all(s["problems"] == 0 for s in steps)}
+
+
+def run(template: bytes, manifest: Manifest, bindings: str | dict, workbook: bytes | None = None,
+        params: dict | None = None, payload: dict | None = None, *, apis: dict | None = None, qa: bool = False):
+    """One report, the whole pipeline for real: run settings -> parameters -> queries -> report data -> render.
+
+    Strict: a parameter that can't be worked out or a query that fails stops the run with an error naming it.
+    `payload` holds values typed in the data form; fields with a rule replace them. Returns (deck, report, record)
+    where the record has the parameter trace, the query log and the report data that was rendered."""
+    from .contract import validate_payload
+    from .data import _put, resolve_bindings
+    from .engine import render
+
+    trace: list[dict] = []
+    produced, log = resolve_bindings(bindings, workbook, params, trace=trace, apis=apis)
+    data = copy.deepcopy(payload or {})
+    for k, v in _leaves(produced):
+        _put(data, k, v)
+    errors = validate_payload(manifest, data)
+    deck, rep = render(template, manifest, data, qa=qa, validate_ooxml=True)
+    return deck, rep, {"params": [{**t, "value": plain(t.get("value"))} for t in trace], "log": log, "payload": data, "errors": errors}
+
+
+def _leaves(produced: dict) -> list[tuple[str, Any]]:
+    """Paths of what the rules produced, a row of values split into its fields, so a rule for `client.name`
+    doesn't wipe a `client.code` typed in the form."""
+    out: list[tuple[str, Any]] = []
+    for k, v in produced.items():
+        if isinstance(v, dict) and v and all(not isinstance(x, (dict, list)) for x in v.values()):
+            out.extend((f"{k}.{kk}", vv) for kk, vv in v.items())
+        else:
+            out.append((k, v))
+    return out

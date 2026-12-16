@@ -191,6 +191,7 @@ def data_map(manifest: Manifest, bindings: str | dict | None, workbook: bytes | 
         "unused": unused,
         "params": {k: plain(v) for k, v in test_params.items()},
         "param_trace": param_trace,
+        "rules": results,
         "payload": out_payload,
         "errors": validate_payload(manifest, out_payload) if run else [],
         "counts": {k: sum(1 for r in rows if (r["rule"] or {}).get("kind", "typed") == k) for k in ("sql", "value", "param", "template", "typed")},
