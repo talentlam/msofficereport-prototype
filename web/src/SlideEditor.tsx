@@ -855,7 +855,7 @@ function ShapeData({ shape, slot, manifest, payload, bindings, dataWb, apply }: 
   return (
     <div className="side-section shape-data">
       <h3>Data {slot ? "for this " + ({ table: "table", chart: "chart", rich_text: "text box", text: "text box", image: "picture", toc: "contents" } as Record<string, string>)[slot.type] : "in this text"}</h3>
-      <p className="muted small">The slide reads only from the <b>data contract</b>: the agreed name, kind{slot?.type === "table" ? " and columns" : ""} of the data. On the data side, a <b>rule</b> fills the contract: a SQL query, a fixed value, or a <b>parameter</b> supplied each run. The SQL is shown here for convenience; it's the same rule as on <b>2 · Data → Field by field</b>, and swapping it (for an upload, another query) doesn't touch the slide as long as it still fills the contract.</p>
+      <p className="muted small">The slide reads only from the <b>data contract</b>: the agreed name, kind{slot?.type === "table" ? " and columns" : ""} of the data. On the data side, a <b>rule</b> fills the contract: a SQL query, a fixed value, or a <b>parameter</b> supplied each run. The SQL is shown here for convenience; it's the same rule as on <b>2 · Data → Field by field</b> and in the <b>Data journey</b>, which shows the whole chain from the run settings to this widget. Swapping it (for an upload, another query) doesn't touch the slide as long as it still fills the contract.</p>
       {slot?.type === "toc" && <p className="small">Filled by the engine from the slides' sections and page numbers; no data needed.</p>}
       {busy && !map && <p className="muted small">Running the rules…</p>}
       {err && <p className="error-text small">{err}</p>}
@@ -867,9 +867,9 @@ function ShapeData({ shape, slot, manifest, payload, bindings, dataWb, apply }: 
         return (
           <div key={r.path} className="data-row contract-flow">
             <div className="cf-box"><span className="cf-cap">On the slide</span>
-              <span className="small">{slot ? <>this {({ table: "table", chart: "chart", image: "picture" } as Record<string, string>)[slot.type] ?? "text box"}{cols.length ? <>, {cols.length} columns</> : null}</>
-                : <>the placeholder <span className="tok tok-val">{r.path}</span> in this text</>}</span></div>
-            <div className="cf-arrow">reads ↑</div>
+              <span className="small">{slot ? <>the {({ table: "table", chart: "chart", image: "picture" } as Record<string, string>)[slot.type] ?? "text box"} <b>“{String(shape.name ?? slot.id).replace(/^slot:/, "")}”</b>{cols.length ? <>, {cols.length} columns</> : null}</>
+                : <>the text box <b>“{shape.name}”</b>, through its placeholder <span className="tok tok-val">{r.path}</span></>}</span></div>
+            <div className="cf-arrow" title={slot ? "Set under More → Name in the data" : "The placeholder's name is the contract field"}>shows the contract field ↑</div>
             <div className="cf-box contract"><span className="cf-cap">Data contract</span>
               <div className="small"><code>{r.path}</code> {fi.type && <Badge tone="neutral">{TYPE_LABEL[fi.type] ?? fi.type}</Badge>} {r.required ? <span className="muted">required</span> : <>(<OptionalTag className="muted" />)</>}</div>
               {fi.description && <div className="muted small">{fi.description}</div>}

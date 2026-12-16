@@ -103,3 +103,61 @@ def set_field(text: str, path: str, binding: dict | None, rename_to: str | None 
     else:
         fields[path] = binding
     return _dump(spec)
+
+
+def set_mapping(text: str, path: str, *, column: str | None = None, param: str | None = None,
+                table_column: str | None = None, columns: list[str] | None = None) -> str:
+    """Point one contract field at the data that fills it, when the names don't match (a configuration issue).
+
+    - `param`: the field shows a parameter (`path: {param: name}`).
+    - `column` for a value under a group query (`summary.income` from the `summary` query): the group's
+      `map: {income: column}`; mapping a field to the column of its own name removes the entry (same name again).
+    - `column` + `table_column` for a table: the table binding's `map.cells` (or each row type's
+      `cells_by_type`) gets `table_column: column`. A table without a cells map passes columns through by name;
+      it gets one, listing `columns` (the contract's columns) by name, so the others keep working.
+    Only columns of the query that already supplies the field can be picked: to use another query, change its rule.
+    """
+    spec = _load(text)
+    fields = spec.get("fields")
+    if not isinstance(fields, dict):
+        raise ValueError("the bindings have no `fields:`")
+    if param:
+        fields[path] = {"param": param}
+        return _dump(spec)
+    if not column:
+        raise ValueError("say which column (or parameter) fills the field")
+    if table_column:
+        b = fields.get(path)
+        if not isinstance(b, dict) or "query" not in b:
+            raise ValueError(f"{path} isn't filled by a query")
+        m = b.setdefault("map", {})
+        by_type = m.get("cells_by_type")
+        if isinstance(by_type, dict) and by_type:
+            for cells in by_type.values():
+                if isinstance(cells, dict):
+                    cells[table_column] = column
+        else:
+            cells = m.get("cells")
+            if not isinstance(cells, dict):
+                cells = m["cells"] = {c: c for c in (columns or [])}
+            cells[table_column] = column
+        return _dump(spec)
+    parts = path.split(".")
+    for k in range(len(parts) - 1, 0, -1):
+        key = ".".join(parts[:k])
+        b = fields.get(key)
+        if isinstance(b, dict) and "query" in b:
+            leaf = ".".join(parts[k:])
+            m = b.get("map") if isinstance(b.get("map"), dict) else {}
+            if column == leaf:
+                m.pop(leaf, None)
+            else:
+                m[leaf] = column
+            if m:
+                b["map"] = m
+            else:
+                b.pop("map", None)
+            if path in fields and k < len(parts):
+                fields.pop(path, None)  # the group now fills it; drop a field-level rule
+            return _dump(spec)
+    raise ValueError(f"{path} isn't filled by a group query; change its rule instead")

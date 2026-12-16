@@ -33,7 +33,7 @@ test("selecting a run setting lights up everything it feeds, and nothing it does
 });
 
 test("columns follow the rounds of enrichment", () => {
-  assert.deepEqual(columns(2), ["settings", "enrich-1", "enrich-2", "queries", "report"]);
+  assert.deepEqual(columns(2), ["settings", "enrich-1", "enrich-2", "queries", "report", "slides"]);
   assert.equal(columnOf(nodes[2]), "enrich-1");
   assert.equal(columnOf(nodes[0]), "settings");
 });
@@ -53,4 +53,19 @@ test("the trace through a lookup runs from the run setting to the report field",
   assert.deepEqual(t.map((g) => [g.column, g.self, g.nodes.map((n) => n.name)]), [
     ["settings", false, ["ticker"]], ["enrich-1", true, ["benchmark"]], ["queries", false, ["performance"]], ["report", false, ["performance"]],
   ]);
+});
+
+test("widgets come from the deck: a footer repeated on every slide is one card, slots and placeholders both count", async () => {
+  const { widgetsFrom, slideList } = await import("../src/journeyModel.ts");
+  const footer = { name: "footer", kind: "text", slot_id: null, paragraphs: [{ text: "{{client.name}} · {{slide.number}}" }] };
+  const analysis = { slides: [
+    { index: 0, shapes: [footer, { name: "title", kind: "text", slot_id: null, paragraphs: [{ text: "Report as of {{period.end|date}}" }] }] },
+    { index: 1, shapes: [footer, { name: "slot:performance", kind: "table", slot_id: "performance", paragraphs: [{ text: "{{.period}}" }] }] },
+    { index: 2, shapes: [footer] },
+  ] };
+  const w = widgetsFrom(analysis, new Set(["client.name", "period.end", "performance"]));
+  assert.deepEqual(w.nodes.map((n) => [n.name, n.fields, slideList(n.slides!)]), [
+    ["footer", ["client.name"], "slides 1–3"], ["title", ["period.end"], "slide 1"], ["performance", ["performance"], "slide 2"],
+  ]);
+  assert.deepEqual(w.edges.map((e) => e.from), ["f:client.name", "f:period.end", "f:performance"]);
 });

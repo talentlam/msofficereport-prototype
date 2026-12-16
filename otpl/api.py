@@ -558,6 +558,31 @@ def bindings_field_ep(body: BindingFieldBody):
         raise HTTPException(400, str(exc)) from exc
 
 
+class BindingMapBody(BaseModel):
+    bindings: str = ""
+    path: str
+    column: str | None = None
+    param: str | None = None
+    table_column: str | None = None
+    columns: list[str] | None = None
+
+
+@app.post("/api/bindings/map")
+def bindings_map_ep(body: BindingMapBody):
+    """Fix a name mismatch between the data and the data contract: fill the contract field `path` (or one column of
+    it, `table_column`) from a column of the query that supplies it, or from a parameter. The contract's names
+    stay as they are; the bindings get a `map:`. Returns the new YAML."""
+    import yaml
+
+    from .bindings_edit import set_mapping
+
+    try:
+        return {"bindings": set_mapping(body.bindings, body.path, column=body.column, param=body.param,
+                                        table_column=body.table_column, columns=body.columns)}
+    except (ValueError, yaml.YAMLError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 class BindingIndexBody(BaseModel):
     bindings: str = ""
 

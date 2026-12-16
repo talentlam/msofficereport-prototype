@@ -23,7 +23,7 @@ try {
   await check("the journey opens first, with a column per step and per round of enrichment", async () => {
     const heads = await page.locator(".jr-col h3").allInnerTexts();
     assert.deepEqual(heads.map((h) => h.replace(/\s*\(\d+\)$/, "").replace(/^\d\s*/, "").trim()),
-      ["Run settings", "Enrichment, round 1", "Enrichment, round 2", "Queries", "Report data (JSON)"]);
+      ["Run settings", "Enrichment, round 1", "Enrichment, round 2", "Queries", "Data contract (JSON)", "On the slides"]);
   });
 
   await check("run settings show the values the run uses", async () => {
@@ -32,10 +32,29 @@ try {
   });
 
   await check("clicking a report field traces it back through both lookups to the run settings", async () => {
-    await card("benchmark.name").click();
+    await page.locator(".jr-node.jr-field", { hasText: "benchmark.name" }).first().click();
     const chain = await page.locator(".jr-trace").innerText();
     for (const s of ["portfolio_id", "as_of", "benchmark_id", "benchmark_name", "Balanced 70/30 Index"]) assert.ok(chain.includes(s), `trace lacks ${s}: ${chain}`);
     assert.ok(!(await card("frequency").getAttribute("class")).includes(" lit"), "frequency doesn't feed the benchmark name");
+  });
+
+  await check("a contract field says which query column fills it, and traces on to the widget on the slide", async () => {
+    assert.match(await card("summary.income").innerText(), /income\s+of\s+summary\s+same name/);
+    await card("summary.income").click();
+    const chain = await page.locator(".jr-trace").innerText();
+    assert.ok(chain.includes("On the slides") && /kpi_\d/.test(chain), chain);
+  });
+
+  await check("a query column that doesn't match a contract field is flagged, and picking the column fixes it", async () => {
+    await page.getByRole("button", { name: /^SQL bindings/ }).click();
+    const ta = page.getByLabel("Bindings YAML");
+    await ta.fill((await ta.inputValue()).replace("ytd_return, income FROM portfolios", "ytd_return, income AS total_income FROM portfolios"));
+    await page.getByRole("button", { name: "Data journey" }).click();
+    await page.waitForFunction(() => document.querySelector(".jr-steps")?.textContent?.includes("don't match"), null, { timeout: 15000 });
+    assert.match(await card("summary.income").innerText(), /no column 'income' in the summary query/);
+    await page.getByLabel("Fill summary.income from").first().selectOption("total_income");
+    await page.waitForFunction(() => !document.querySelector(".jr-steps")?.textContent?.includes("don't match"), null, { timeout: 15000 });
+    assert.match(await card("summary.income").innerText(), /total_income\s+of\s+summary\s+mapped/);
   });
 
   await check("another report date changes the lookups downstream", async () => {

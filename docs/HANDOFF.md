@@ -117,6 +117,20 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
 - Sample: second-round lookup `benchmark_name` (SQL on the new `benchmarks` sheet) shown as `{{benchmark.name}}` in
   the returns title ("Returns vs Balanced 70/30 Index").
 
+## The mapping: widget -> data contract <- data (decided with the product owner)
+- Three layers. **Widget -> contract field** is the template's side: a text box shows `{{period.end}}`, a table or
+  chart widget (shape `slot:...`) shows the field in its manifest `id` ("Name in the data"). **The data contract** is
+  the list of fields. **Contract field <- data** is the data's side: a query column fills the field of the **same
+  name** (ignoring case); the template's names lead. A name that doesn't match is a **configuration issue**: flagged,
+  and fixed by mapping a column to the field (a `map:` in the bindings), never by renaming the contract to suit the data.
+- Where the data side is written: a group query fills `group.field` from column `field`, or `map: {field: column}`
+  (shape row, new); a table's `map.cells` / `cells_by_type` (contract column: query column); a chart's `map.series`
+  / `pivot`; `{param: name}` for a parameter. `bindings_edit.set_mapping` + `POST /api/bindings/map` write them.
+- `journey()` gives each contract field a `mapping` (column, how: same name / mapped / first column / parameter /
+  missing, `issue`), each table field per-column mappings, and each query its `columns` and `unused` columns
+  (sources now record `last_columns`, so even a query with no rows has them). The Data journey shows a fifth column,
+  **On the slides** (widgets, from the deck's analysis in the browser), and a "Fill from" dropdown on every issue.
+
 ## Where a value comes from (UI)
 - Three sources everywhere: **fixed value** (bindings `value:`; same in every report), **parameter** (no rule; supplied each run by the scheduler, an upload or the data form),
   **SQL** (bindings `query:`). The placeholder popover offers all three; the Data form tags fields `fixed` / `from SQL`

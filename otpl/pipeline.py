@@ -18,6 +18,7 @@ import copy
 import re
 from typing import Any
 
+from .contract import contract_summary
 from .datamap import data_map
 from .models import Manifest
 from .params import SQL_PARAM, flow, load_spec, plain
@@ -54,6 +55,65 @@ def _reads(b: dict) -> list[str]:
 
     walk(b)
     return [n for n in dict.fromkeys(out) if not n.startswith("item_")]
+
+
+def _low(x: Any) -> str:
+    return str(x).lower()
+
+
+def _taken(mp: dict) -> list[str]:
+    """The query columns a field's mapping uses."""
+    out = [mp["column"]] if mp.get("column") else []
+    return out + [c["column"] for c in mp.get("columns") or [] if c.get("column")]
+
+
+def _mapping(row: dict, rule: dict | None, fields: dict, q: dict | None, info: dict) -> dict:
+    """How a contract field gets its value, name by name. The contract's names lead: a column fills the field of
+    the same name (ignoring case), or the one a `map:` points it at. A field no column fills is a configuration
+    issue, named here; the Data journey offers the query's columns to fix it (bindings_edit.set_mapping)."""
+    if not rule:
+        return {"from": "form", "how": "typed in the Form"}
+    if rule["kind"] == "param":
+        return {"from": "parameter", "param": rule["param"], "how": "parameter"}
+    if rule["kind"] in ("value", "template"):
+        return {"from": SOURCE_OF[rule["kind"]], "how": SOURCE_OF[rule["kind"]]}
+    b = fields.get(rule["field"]) or {}
+    m = b.get("map") if isinstance(b.get("map"), dict) else {}
+    qcols = (q or {}).get("columns") or []
+    low = {_low(c): c for c in qcols}
+    out: dict[str, Any] = {"from": "query", "query": rule["field"]}
+    if not qcols:  # the query didn't run (or returned no columns): nothing to compare
+        return {**out, "how": "not run"}
+    if not rule["exact"]:  # a value under a group query: summary.income <- column income of `summary`
+        leaf = rule["column"]
+        if leaf in m:
+            col = m[leaf]
+            ok = _low(col) in low
+            return {**out, "column": low.get(_low(col), col), "how": "mapped",
+                    **({} if ok else {"issue": f"the map points {row['path']} at column '{col}', which the {rule['field']} query doesn't return"})}
+        if _low(leaf) in low:
+            return {**out, "column": low[_low(leaf)], "how": "same name"}
+        return {**out, "column": None, "how": "missing",
+                "issue": f"no column '{leaf}' in the {rule['field']} query (it returns {', '.join(qcols)})"}
+    shape = b.get("shape", "rows")
+    if row["kind"] == "scalar" or shape == "value":
+        return {**out, "column": qcols[0], "how": "first column"}
+    if row["kind"] == "table" and shape in ("table", "rows") and info.get("columns") and "repeat_columns" not in info:
+        cells = m.get("cells") if isinstance(m.get("cells"), dict) else None
+        by_type = m.get("cells_by_type") if isinstance(m.get("cells_by_type"), dict) else {}
+        cols = []
+        for c in info["columns"]:
+            src = next((t[c] for t in [cells or {}, *by_type.values()] if isinstance(t, dict) and c in t), None)
+            if src is not None:
+                ok = _low(src) in low
+                cols.append({"name": c, "column": low.get(_low(src), src), "how": "same name" if _low(src) == _low(c) else "mapped",
+                             **({} if ok else {"issue": f"mapped to '{src}', which the query doesn't return"})})
+            elif cells is None and not by_type and _low(c) in low:
+                cols.append({"name": c, "column": low[_low(c)], "how": "same name"})
+            else:
+                cols.append({"name": c, "column": None, "how": "missing", "issue": f"no column '{c}' in the query"})
+        return {**out, "how": "columns", "columns": cols}
+    return {**out, "how": "shaped", "shape": shape}  # charts and other shapes: the binding arranges the columns
 
 
 def journey(manifest: Manifest, bindings: str | dict | None, workbook: bytes | None = None,
@@ -115,11 +175,13 @@ def journey(manifest: Manifest, bindings: str | dict | None, workbook: bytes | N
         nodes[qid] = {"id": qid, "type": "query", "name": key, "sql": b["query"], "shape": b.get("shape", "rows"),
                       "source": b.get("source", "workbook"), "reads": _reads(b),
                       "status": "ok" if res.get("ok") else "error" if res else "not_run",
-                      "rows": res.get("rows"), "error": _plain_error(res.get("error")), "feeds": []}
+                      "rows": res.get("rows"), "error": _plain_error(res.get("error")), "feeds": [],
+                      "columns": res.get("columns") or []}
         for n in nodes[qid]["reads"]:
             edges.append({"from": need_param(n), "to": qid})
 
-    # ---- report data: one node per field of the contract
+    # ---- report data: one node per field of the contract, with how the data's names meet the contract's
+    contract = contract_summary(manifest)
     for row in dm["fields"]:
         rule = row.get("rule")
         fid = f"f:{row['path']}"
@@ -128,15 +190,32 @@ def journey(manifest: Manifest, bindings: str | dict | None, workbook: bytes | N
         q = nodes.get(f"q:{rule['field']}") if rule and rule["kind"] == "sql" else None
         if q and q["status"] == "ok" and q.get("rows") == 0 and row["status"] in ("empty", "missing"):
             error = f"the {rule['field']} query found no rows for these settings"
+        mapping = _mapping(row, rule, fields, q, contract.get(row["path"], {}))
+        if mapping.get("issue") and q and q.get("rows"):
+            error = mapping["issue"]  # a name that doesn't match says more than "returned no value"
         node = {"id": fid, "type": "field", "name": row["path"], "kind": row["kind"], "required": row["required"],
                 "source": source, "status": row["status"], "output": row.get("output"), "error": error,
-                "format": row.get("format"), "rule": rule}
+                "format": row.get("format"), "rule": rule, "mapping": mapping}
         nodes[fid] = node
         if rule and rule["kind"] == "sql" and f"q:{rule['field']}" in nodes:
             edges.append({"from": f"q:{rule['field']}", "to": fid})
             nodes[f"q:{rule['field']}"]["feeds"].append(row["path"])
         elif rule and rule["kind"] == "param":
             edges.append({"from": need_param(rule["param"]), "to": fid})
+
+    # ---- query columns nothing in the contract takes (information, not a problem)
+    for q in (n for n in nodes.values() if n["type"] == "query"):
+        if q["shape"] in ("row", "table", "rows") and q["columns"]:
+            taken = {_low(c) for f in nodes.values() if f["type"] == "field" and (f["rule"] or {}).get("field") == q["name"]
+                     for c in _taken(f["mapping"])}
+            b = fields.get(q["name"]) or {}
+            m = b.get("map") if isinstance(b.get("map"), dict) else {}
+            rt = m.get("row_type")
+            taken |= {_low(x) for x in (rt.get("from") if isinstance(rt, dict) else rt, m.get("style"),
+                                        (m.get("group_header") or {}).get("by"), "row_type") if x}
+            q["unused"] = [c for c in q["columns"] if _low(c) not in taken]
+        q["mapping"] = [{"field": f["name"], **{k: v for k, v in f["mapping"].items() if k in ("column", "how", "issue", "columns")}}
+                        for f in nodes.values() if f["type"] == "field" and (f["rule"] or {}).get("field") == q["name"]]
 
     # ---- lineage: for every node, the run settings it ultimately comes from
     ups: dict[str, list[str]] = {}
@@ -196,11 +275,13 @@ def journey(manifest: Manifest, bindings: str | dict | None, workbook: bytes | N
     steps.append({"id": "queries", "title": "Queries", "text": f"Run {len(qlist)} SQL quer{'y' if len(qlist) == 1 else 'ies'} with those parameters.",
                   "count": len(qlist), "problems": bad(qlist)})
     errs = dm["errors"]
-    steps.append({"id": "report", "title": "Report data (JSON)",
+    issues = [f for f in flist if f["mapping"].get("issue") or any(c.get("issue") for c in f["mapping"].get("columns") or [])]
+    steps.append({"id": "report", "title": "Data contract (JSON)", "issues": len(issues),
                   "text": f"Assemble {len(flist)} fields ({counts['query']} from queries, {counts['parameter']} from parameters, "
                           f"{counts['fixed']} fixed, {counts['form']} typed in the form) and check them against the template's contract"
-                          + (f": {len(errs)} problem{'s' if len(errs) != 1 else ''}." if errs else ": all good."),
-                  "count": len(flist), "problems": bad(flist) + len(errs)})
+                          + (f": {len(errs)} problem{'s' if len(errs) != 1 else ''}." if errs else ": all good.")
+                          + (f" {len(issues)} field{'s' if len(issues) != 1 else ''} with names that don't match the data (a configuration issue)." if issues else ""),
+                  "count": len(flist), "problems": max(bad(flist) + len(errs), len(issues))})
     steps.append({"id": "render", "title": "Render", "text": "Fill the template with the report data and produce the deck.",
                   "count": None, "problems": 0})
     return {"nodes": list(nodes.values()), "edges": edges, "rounds": n_rounds, "steps": steps, "counts": counts,
