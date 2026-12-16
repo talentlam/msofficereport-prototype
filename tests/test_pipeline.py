@@ -130,3 +130,56 @@ def test_journey_and_run_endpoints():
     bad = c.post("/api/run", data={**form, "params": json.dumps({"portfolio_id": "NOPE"})},
                  files={"data": ("d.xlsx", WB), "template": ("t.pptx", TPL)})
     assert bad.status_code == 400 and "benchmark_id" in bad.json()["detail"] and "found nothing" in bad.json()["detail"]
+
+
+# ------------------------------------------------------------------ the data side of the mapping: query columns -> contract
+def test_every_contract_field_says_which_column_fills_it():
+    n = nodes(journey(M, SAMPLE_BINDINGS, WB))
+    assert n["f:summary.income"]["mapping"] == {"from": "query", "query": "summary", "column": "income", "how": "same name"}
+    assert n["f:period.end"]["mapping"] == {"from": "parameter", "param": "as_of", "how": "parameter"}
+    assert n["f:market_commentary"]["mapping"]["how"] == "first column"
+    cols = {c["name"]: c for c in n["f:returns"]["mapping"]["columns"]}
+    assert set(cols) == {"period", "portfolio", "benchmark", "excess"} and all(c["how"] == "same name" for c in cols.values())
+    assert n["q:summary"]["columns"] == ["market_value", "qtd_return", "ytd_return", "income"] and n["q:summary"]["unused"] == []
+    assert n["q:transactions"]["unused"] == ["grp"]  # a sorting column: shown, not a problem
+
+
+def test_a_name_that_does_not_match_is_a_configuration_issue_and_a_map_fixes_it():
+    from otpl.bindings_edit import set_mapping
+
+    b = SAMPLE_BINDINGS.replace("ytd_return, income FROM portfolios", "ytd_return, income AS total_income FROM portfolios")
+    b = b.replace("SELECT period, portfolio, benchmark, ROUND", "SELECT period AS horizon, portfolio, benchmark, ROUND")
+    j = journey(M, b, WB)
+    n = nodes(j)
+    assert not j["ok"] and [s for s in j["steps"] if s["id"] == "report"][0]["issues"] == 2
+    assert n["f:summary.income"]["mapping"]["issue"].startswith("no column 'income' in the summary query (it returns")
+    assert n["f:summary.income"]["error"] == n["f:summary.income"]["mapping"]["issue"]
+    assert {c["name"]: c.get("issue") for c in n["f:returns"]["mapping"]["columns"]}["period"] == "no column 'period' in the query"
+    assert n["q:summary"]["unused"] == ["total_income"] and n["q:returns"]["unused"] == ["horizon"]
+
+    b = set_mapping(b, "summary.income", column="total_income")
+    b = set_mapping(b, "returns", column="horizon", table_column="period", columns=["period", "portfolio", "benchmark", "excess"])
+    j = journey(M, b, WB)
+    n = nodes(j)
+    assert j["ok"], [x.get("error") for x in j["nodes"] if x.get("error")]
+    assert n["f:summary.income"]["mapping"]["how"] == "mapped" and n["f:summary.income"]["output"] == 67757
+    payload, _ = resolve_bindings(b, WB, {})
+    assert payload["summary"]["income"] == 67757 and payload["returns"][0]["period"] == "Quarter to date"
+    # mapping a field back to the column of its own name removes the map entry
+    assert "map" not in (yaml_fields(set_mapping(b, "summary.income", column="income"))["summary"])
+
+
+def yaml_fields(text):
+    import yaml
+
+    return yaml.safe_load(text)["fields"]
+
+
+def test_mapping_a_field_to_a_parameter_and_the_endpoint():
+    from otpl.bindings_edit import set_mapping
+
+    assert yaml_fields(set_mapping(SAMPLE_BINDINGS, "client.name", param="portfolio_id"))["client.name"] == {"param": "portfolio_id"}
+    r = c.post("/api/bindings/map", json={"bindings": SAMPLE_BINDINGS, "path": "summary.income", "column": "market_value"})
+    assert r.status_code == 200 and yaml_fields(r.json()["bindings"])["summary"]["map"] == {"income": "market_value"}
+    bad = c.post("/api/bindings/map", json={"bindings": SAMPLE_BINDINGS, "path": "nowhere.x", "column": "a"})
+    assert bad.status_code == 400

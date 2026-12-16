@@ -386,6 +386,13 @@ pipeline for real (`POST /api/run`). The Data tabs are grouped: *where the value
 Parameters, Field by field, SQL bindings) and *the values going into the report* (Form, JSON, Excel workbook: see
 or change them before rendering). Spec: `docs/PARAMETERS.md`; API: `POST /api/journey` (dry run), `POST /api/run`.
 
+**How query columns meet the data contract.** The template's names are the contract (a text box's `{{period.end}}`,
+a table widget's "Name in the data"), and the data must provide them: each query column fills the contract field of
+the same name. The Data journey's **Data contract** column says, for every field, which column fills it ("← income of
+summary · same name") or that none does ("⚠ no column 'income' in the summary query"): a configuration issue, fixed
+with the **Fill from** dropdown (it writes a `map:` into the bindings). Click a query to see each of its columns and
+the field it fills; **On the slides** lists the widgets that show each field.
+
 ## 12b. Rules → data (data map, the "Field by field" tab)
 
 The Data step's **Field by field** tab (`POST /api/datamap`) lists every field of the contract with where it's used in

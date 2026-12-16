@@ -144,7 +144,8 @@ def data_map(manifest: Manifest, bindings: str | dict | None, workbook: bytes | 
                     raise ValueError(f"needs the parameter {bad[0]}: {failed[bad[0]]}")
                 v = _resolve(key, b, test_params, srcs, log, None)
                 _put(produced, key, copy.deepcopy(v))
-                results[key] = {"ok": True, "rows": sum(e["rows"] for e in log) if log else None}
+                results[key] = {"ok": True, "rows": sum(e["rows"] for e in log) if log else None,
+                                "columns": next((e.get("columns") for e in log if e["field"] == key), None)}
             except Exception as exc:  # noqa: BLE001 - one bad rule must not hide the others
                 results[key] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 

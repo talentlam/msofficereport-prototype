@@ -46,6 +46,11 @@ fields:
     query: SELECT period, value FROM perf WHERE ticker = :ticker AND benchmark = :benchmark
 ```
 
+Report fields take their values **by name**: a query column fills the contract field of the same name (the
+template's names lead). When they differ, map them rather than renaming the contract: `map: {income: total_income}`
+on a group query (shape row), `map.cells` on a table, `map.series` on a chart, or `{param: name}` for a parameter.
+The Data journey flags every field no column fills and offers the columns to pick from (`POST /api/bindings/map`).
+
 A **lookup** returns one value that becomes a parameter (for later lookups, queries or the report); a **query**
 under `fields:` returns report data (values, rows & columns). Keep them apart: if the report needs a table, it is
 a field, not a parameter.

@@ -268,6 +268,7 @@ class DuckDBSource:
         q = _PARAM.sub(lambda m: "$" + m.group(1), sql)
         cur = self.con.execute(q, {k: params[k] for k in used})
         cols = [c[0] for c in cur.description]
+        self.last_columns = cols  # the query's columns, even when it returns no rows (the mapping view uses them)
         return [{c: _clean(v) for c, v in zip(cols, row)} for row in cur.fetchall()]
 
 
@@ -288,6 +289,7 @@ class SQLAlchemySource:
         used = {m.group(1) for m in _PARAM.finditer(sql)}
         with self.engine.connect() as c:
             res = c.execute(text(sql), {k: params[k] for k in used})
+            self.last_columns = list(res.keys())
             return [{k: _clean(v) for k, v in r._mapping.items()} for r in res]
 
 
@@ -341,12 +343,17 @@ def _resolve(path: str, b: dict, params: dict, srcs: dict, log: list, item: dict
     if src is None:
         raise ValueError(f"{path}: unknown source '{b.get('source')}'")
     rows = src.run(b["query"], params)
-    log.append({"field": path, "rows": len(rows), "source": b.get("source", "workbook")})
+    cols = list(rows[0]) if rows else list(getattr(src, "last_columns", None) or [])
+    log.append({"field": path, "rows": len(rows), "source": b.get("source", "workbook"), "columns": cols})
     shape = b.get("shape", "rows")
     if shape == "value":
         return next(iter(rows[0].values())) if rows else None
     if shape == "row":
-        return rows[0] if rows else {}
+        # each column fills the field of the same name; `map: {field: column}` fills a field from another column
+        row = dict(rows[0]) if rows else {}
+        if rows and isinstance(b.get("map"), dict):
+            row.update({k: _col(rows[0], v) for k, v in b["map"].items()})
+        return row
     if shape == "rows":
         if "each" in b:
             for it in rows:

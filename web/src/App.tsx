@@ -1017,7 +1017,7 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
           bindings={bindings} setBindings={setBindings} dataWb={dataWb} setDataWb={setDataWb} dev={dev} />
       </>)}
 
-      {mode === "journey" && <Journey manifest={manifest} template={template} bindings={bindings ?? ""} dataWb={dataWb} payload={payload} setPayload={setPayload} goTo={setMode} />}
+      {mode === "journey" && <Journey manifest={manifest} template={template} bindings={bindings ?? ""} setBindings={setBindings} dataWb={dataWb} payload={payload} setPayload={setPayload} analysis={analysis} goTo={setMode} />}
 
       {mode === "params" && (<>
         <p className="muted small">Step 2 of the <button className="link" onClick={() => setMode("journey")}>data journey</button> in detail: how the run settings become every parameter the queries and the report use.</p>

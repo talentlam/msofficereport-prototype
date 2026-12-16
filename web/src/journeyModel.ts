@@ -2,7 +2,10 @@
 // which nodes are connected to a selected one, the trace back to the run settings, and short value summaries.
 
 export type JNode = {
-  id: string; type: "param" | "query" | "field"; name: string; kind?: string; round?: number; stage?: string;
+  id: string; type: "param" | "query" | "field" | "widget"; name: string; slides?: number[]; fields?: string[];
+  mapping?: { from: string; query?: string; column?: string | null; how: string; issue?: string; param?: string;
+    columns?: { name: string; column: string | null; how: string; issue?: string }[] };
+  columns?: string[]; unused?: string[]; kind?: string; round?: number; stage?: string;
   value?: unknown; origin?: string; how?: string; sql?: string; status: string; error?: string | null; note?: string | null;
   depends?: string[]; lookup?: string | null; reads?: string[]; rows?: number | null; feeds?: string[]; source?: string;
   output?: unknown; required?: boolean; from_settings?: string[]; reaches?: string[]; description?: string;
@@ -36,12 +39,13 @@ export function connected(edges: JEdge[], id: string): { up: Set<string>; down: 
 export function columnOf(n: JNode): string {
   if (n.type === "query") return "queries";
   if (n.type === "field") return "report";
+  if (n.type === "widget") return "slides";
   return n.round ? `enrich-${n.round}` : "settings";
 }
 
 /** The columns in pipeline order, for the rounds this journey has. */
 export function columns(rounds: number): string[] {
-  return ["settings", ...Array.from({ length: rounds }, (_, i) => `enrich-${i + 1}`), "queries", "report"];
+  return ["settings", ...Array.from({ length: rounds }, (_, i) => `enrich-${i + 1}`), "queries", "report", "slides"];
 }
 
 /** The nodes a selected one comes from, grouped by column in pipeline order (the "trace" read left to right). */
@@ -90,4 +94,39 @@ export function how(n: JNode): string {
   if (n.origin === "run") return "set by the run";
   if (n.origin === "example") return "example value";
   return "not set";
+}
+
+const TOKEN = /\{\{\s*([@.]?[A-Za-z_][\w.\[\]-]*|\.)\s*((?:\|[^|}]*)*)\}\}/g;
+
+/** The template's side of the mapping: each widget on the slides (a text box, table or chart, by its shape name) and
+ *  the contract fields it shows. A widget repeated on several slides with the same fields (a footer) is one card. */
+export function widgetsFrom(analysis: any, fields: Set<string>): { nodes: JNode[]; edges: JEdge[] } { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const byKey = new Map<string, JNode>();
+  for (const s of analysis?.slides ?? []) {
+    for (const sh of s.shapes ?? []) {
+      const shown = new Set<string>();
+      if (sh.slot_id && fields.has(sh.slot_id)) shown.add(sh.slot_id);
+      if (!sh.slot_id) for (const p of sh.paragraphs ?? []) for (const m of String(p.text).matchAll(TOKEN)) {
+        const path = m[1].trim();
+        if (fields.has(path)) shown.add(path);
+      }
+      if (!shown.size) continue;
+      const name = String(sh.name).replace(/^slot:/, "");
+      const list = [...shown].sort();
+      const key = `${name}|${list.join(",")}`;
+      const w: JNode = byKey.get(key) ?? { id: `w:${key}`, type: "widget", name, kind: sh.kind, status: "ok", slides: [] as number[], fields: list };
+      w.slides!.push(s.index + 1);
+      byKey.set(key, w);
+    }
+  }
+  const nodes = [...byKey.values()];
+  return { nodes, edges: nodes.flatMap((w) => w.fields!.map((f) => ({ from: `f:${f}`, to: w.id }))) };
+}
+
+/** "slide 3", "slides 2–8", "slides 1, 4". */
+export function slideList(xs: number[]): string {
+  const v = [...new Set(xs)].sort((a, b) => a - b);
+  if (v.length === 1) return `slide ${v[0]}`;
+  const run = v.every((x, i) => i === 0 || x === v[i - 1] + 1);
+  return `slides ${run ? `${v[0]}–${v[v.length - 1]}` : v.join(", ")}`;
 }
