@@ -49,7 +49,7 @@ try {
     await page.getByRole("button", { name: /^SQL bindings/ }).click();
     const ta = page.getByLabel("Bindings YAML");
     await ta.fill((await ta.inputValue()).replace("ytd_return, income FROM portfolios", "ytd_return, income AS total_income FROM portfolios"));
-    await page.getByRole("button", { name: "Data journey" }).click();
+    await page.getByRole("button", { name: "Data journey", exact: true }).click();
     await page.waitForFunction(() => document.querySelector(".jr-steps")?.textContent?.includes("don't match"), null, { timeout: 15000 });
     assert.match(await card("summary.income").innerText(), /no column 'income' in the summary query/);
     await page.getByLabel("Fill summary.income from").first().selectOption("total_income");

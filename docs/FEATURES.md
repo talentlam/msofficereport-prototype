@@ -393,6 +393,29 @@ summary · same name") or that none does ("⚠ no column 'income' in the summary
 with the **Fill from** dropdown (it writes a `map:` into the bindings). Click a query to see each of its columns and
 the field it fills; **On the slides** lists the widgets that show each field.
 
+## 12a4. Data journey prototypes 1, 2, 3 (for review: the journey as a graph of steps)
+Three ways to show and build the same thing, under **Data → Prototypes to review**. In all three every value is a
+**step**: given by the run (✎ input), looked up with SQL (⛁ query: a lookup that returns one value and a query that
+fills a table are the same kind of step), or worked out (ƒ formula). A step reads other steps by name (`:as_of` in
+SQL, `as_of` in a formula), so the steps form a graph, and the **layers** follow from it: inputs are layer 0, a
+step is one layer after the latest step it reads. A step doesn't have to reach the data contract: `benchmark_id`
+exists only to feed `benchmark_name` and the returns query.
+- **1 · graph**: every step on one canvas, laid out in layers, lines for "reads" and "fills"; flip it to put the
+  contract on the left. **+** on a step: look something up with it, work something out from it, show it in the report.
+- **2 · work backwards**: start from a contract field and its chain opens step by step back to the inputs ("benchmark_name
+  needs benchmark_id"; "benchmark_id needs portfolio_id and as_of"). Filters: needs attention, steps not in the report.
+- **3 · recipe**: the steps as a list in the order a run works them out, a map of the graph beside it, and a **to do**
+  list of what the system found (a name nothing gives, a field with no source, a name that doesn't match) with fixes.
+
+**Adding a step, and what the system offers.** A name a step reads that nothing gives (`:benchmark_id`) shows as a
+dashed "?" step; **Define…** offers ready-made ways, best first: a lookup in a table of the data source that has that
+column, keyed on the steps the run already has and, for an effective-dated table, in force on `as_of`; then "the run
+gives it" or a formula. A contract field with no source is offered, best first: a step of the same name, a column a
+query already returns, a new lookup of a matching column, a new input. Saving a step that reads another undefined name
+asks for that one next. Steps are written to the bindings' `params:` (`POST /api/bindings/param`); a step shown in
+the report gets `{param: name}` (`POST /api/bindings/map`). `POST /api/journey` now also returns `catalog` (the
+tables a query can read, with their columns, and the formula functions) and each step's `definition`.
+
 ## 12b. Rules → data (data map, the "Field by field" tab)
 
 The Data step's **Field by field** tab (`POST /api/datamap`) lists every field of the contract with where it's used in

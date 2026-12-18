@@ -57,6 +57,15 @@ def _reads(b: dict) -> list[str]:
     return [n for n in dict.fromkeys(out) if not n.startswith("item_")]
 
 
+def _plain_deep(x: Any) -> Any:
+    """A YAML definition as JSON: dates as ISO text, keys as text."""
+    if isinstance(x, dict):
+        return {str(k): _plain_deep(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_plain_deep(v) for v in x]
+    return plain(x)
+
+
 def _low(x: Any) -> str:
     return str(x).lower()
 
@@ -150,6 +159,8 @@ def journey(manifest: Manifest, bindings: str | dict | None, workbook: bytes | N
                 "lookup": _lookup_type(spec, n)}
         if t.get("sql"):
             node["sql"] = t["sql"]
+        d = (spec.get("params") or {}).get(n)
+        node["definition"] = _plain_deep(d if isinstance(d, dict) else {"input": "text", "example": d})
         if "input" in p:
             node.update(input=p["input"], example=p["example"])
         nodes[node["id"]] = node
@@ -165,6 +176,10 @@ def journey(manifest: Manifest, bindings: str | dict | None, workbook: bytes | N
                           "error": f"{n} is used but isn't a parameter: define it under params, or the run must supply it",
                           "depends": [], "lookup": None}
         return pid
+
+    for e in list(edges):  # a formula or lookup that uses a name nothing defines: shown as a missing setting
+        if e["from"] not in nodes:
+            need_param(e["from"][2:])
 
     # ---- queries: SQL that returns the report's tables and values
     for key, b in fields.items():
@@ -285,8 +300,28 @@ def journey(manifest: Manifest, bindings: str | dict | None, workbook: bytes | N
     steps.append({"id": "render", "title": "Render", "text": "Fill the template with the report data and produce the deck.",
                   "count": None, "problems": 0})
     return {"nodes": list(nodes.values()), "edges": edges, "rounds": n_rounds, "steps": steps, "counts": counts,
+            "catalog": catalog(workbook),
             "payload": dm["payload"], "errors": errs, "params": dm["params"], "unused": dm["unused"],
             "ok": all(s["problems"] == 0 for s in steps)}
+
+
+def catalog(workbook: bytes | None) -> dict[str, Any]:
+    """What a new step can be built from: the tables a query can read (with their columns) and the functions a
+    formula can use. The Data journey uses it to offer ready-made steps ("look benchmark_id up in
+    portfolio_benchmarks"); the tables are the uploaded workbook's sheets (a warehouse source lists its own)."""
+    from .data import DuckDBSource
+    from .formula import catalog as functions
+
+    tables = []
+    if workbook:
+        try:
+            src = DuckDBSource(workbook)
+            for t in src.tables:
+                cols = [r[0] for r in src.con.execute(f'DESCRIBE "{t}"').fetchall()]
+                tables.append({"name": t, "columns": cols})
+        except Exception:  # noqa: BLE001 - an unreadable workbook already shows up as failed queries
+            tables = []
+    return {"tables": tables, "functions": [{k: f[k] for k in ("name", "signature", "doc", "example", "group")} for f in functions()]}
 
 
 def run(template: bytes, manifest: Manifest, bindings: str | dict, workbook: bytes | None = None,

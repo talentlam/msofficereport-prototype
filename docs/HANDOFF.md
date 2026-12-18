@@ -131,6 +131,26 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
   (sources now record `last_columns`, so even a query with no rows has them). The Data journey shows a fifth column,
   **On the slides** (widgets, from the deck's analysis in the browser), and a "Fill from" dropdown on every issue.
 
+## Data journey as a graph: prototypes 1, 2, 3 (for the product owner's review)
+- Ask: the user wanted the column layout (settings → enrichment rounds → queries → contract) to become a DAG: a SQL
+  lookup that finds `benchmark_id` is the same kind of thing as a query that fills a table, inputs can pass straight
+  into the contract, and new steps can be inserted anywhere (including ones that never reach the contract). Three
+  prototypes were built side by side, as Data tabs "Data journey 1 · graph / 2 · work backwards / 3 · recipe", after
+  ten review iterations (findings in the PR). The original Data journey tab is unchanged.
+- Model: `web/src/dagModel.ts` (pure, unit-tested): `toGraph` turns `/api/journey` nodes into **steps** (input,
+  query, formula, api; `gives` value or rows) and **targets** (contract fields); layer = 1 + the latest layer read;
+  `draftsFor` (ways to define a missing step, from the catalog), `optionsFor` (sources for a contract field: the
+  whole name, then the group's name as a column, then the last word; generic words such as "name" rank low alone),
+  `layout`, `lineage`. Shared UI: `web/src/DagShared.tsx` (step editor, fill picker); views `DagGraph.tsx`,
+  `DagPull.tsx`, `DagRecipe.tsx`.
+- Backend: `bindings_edit.set_param` + `POST /api/bindings/param` (add, change, rename or remove a step before the
+  queries; refuses a formula that can't be read or a loop; a name not defined yet is allowed, it is the next step).
+  `journey()` returns `catalog` (workbook tables + columns, formula functions) and each parameter's `definition`;
+  a formula or lookup that uses an undefined name now also shows it as a missing step.
+- Limits found: a query that fills a report table can't be read by another step (only value steps are readable);
+  a value lookup returns one value (no multi-column lookups yet); a table query's SQL is still edited under
+  Field by field. Open: pick one prototype (or merge ideas) and replace the original Data journey with it.
+
 ## Where a value comes from (UI)
 - Three sources everywhere: **fixed value** (bindings `value:`; same in every report), **parameter** (no rule; supplied each run by the scheduler, an upload or the data form),
   **SQL** (bindings `query:`). The placeholder popover offers all three; the Data form tags fields `fixed` / `from SQL`
