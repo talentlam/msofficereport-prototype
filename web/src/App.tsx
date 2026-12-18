@@ -10,6 +10,9 @@ import { deletePath, getPath, setPath } from "./placeholders";
 import { type EditExtra, type EditOp, SlideEditor } from "./SlideEditor";
 import { ParamFlow } from "./ParamFlow";
 import { Journey } from "./Journey";
+import { DagGraph } from "./DagGraph";
+import { DagPull } from "./DagPull";
+import { DagRecipe } from "./DagRecipe";
 import { DataMap, useDataMap } from "./DataMap";
 import { SetupStep } from "./Setup";
 import { ICONS } from "./NavIcons";
@@ -959,7 +962,7 @@ function SlotEditor({ slot, update, ctx, part }: { slot: Json; update: (p: Json)
 
 // ====================================================================== 2. Data
 function DataStep({ focusField, manifest, setManifest, template, payload, setPayload, bindings, setBindings, dataWb, setDataWb, run, analysis, dev, contractTick }: Json) {
-  const [mode, setMode] = useState<"form" | "map" | "params" | "json" | "excel" | "pull" | "journey">(bindings ? "journey" : "form");
+  const [mode, setMode] = useState<"form" | "map" | "params" | "json" | "excel" | "pull" | "journey" | "dag1" | "dag2" | "dag3">(bindings ? "journey" : "form");
   useEffect(() => { if (contractTick) setMode("form"); }, [contractTick]);
   const [summary, setSummary] = useState<Json>(null);
   // The form is generated from the contract; refresh it whenever the manifest changes.
@@ -980,13 +983,14 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
   const formRules = useMemo(() => Object.fromEntries((ruleMap?.fields ?? []).filter((r: Json) => r.rule).map((r: Json) => [r.path, r.rule])), [ruleMap]);
 
   return (
-    <div className={`data-layout ${mode === "map" || mode === "params" || mode === "journey" ? "single" : ""}`}>
+    <div className={`data-layout ${mode === "map" || mode === "params" || mode === "journey" || mode.startsWith("dag") ? "single" : ""}`}>
     <section className="card">
       <div className="card-head"><h2>Data</h2>
         <div className="data-tabs">
           {([
             ["Where the values come from", [["journey", "Data journey"], ["params", "Parameters"], ["map", "Field by field"], ["pull", dev ? "SQL bindings (YAML)" : "SQL bindings"]]],
             ["The values going into the report", [["form", "Form"], ["json", "JSON"], ["excel", "Excel workbook"]]],
+            ["Prototypes to review", [["dag1", "Data journey 1 · graph"], ["dag2", "Data journey 2 · work backwards"], ["dag3", "Data journey 3 · recipe"]]],
           ] as const).map(([label, tabs]) => (
             <div key={label} className="tab-group" role="group" aria-label={label}>
               <span className="tab-group-label">{label}</span>
@@ -1018,6 +1022,10 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
       </>)}
 
       {mode === "journey" && <Journey manifest={manifest} template={template} bindings={bindings ?? ""} setBindings={setBindings} dataWb={dataWb} payload={payload} setPayload={setPayload} analysis={analysis} goTo={setMode} />}
+
+      {mode === "dag1" && <DagGraph manifest={manifest} bindings={bindings ?? ""} setBindings={setBindings} dataWb={dataWb} payload={payload} />}
+      {mode === "dag2" && <DagPull manifest={manifest} bindings={bindings ?? ""} setBindings={setBindings} dataWb={dataWb} payload={payload} />}
+      {mode === "dag3" && <DagRecipe manifest={manifest} bindings={bindings ?? ""} setBindings={setBindings} dataWb={dataWb} payload={payload} />}
 
       {mode === "params" && (<>
         <p className="muted small">Step 2 of the <button className="link" onClick={() => setMode("journey")}>data journey</button> in detail: how the run settings become every parameter the queries and the report use.</p>
@@ -1070,7 +1078,7 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
       ) : <div className="banner good">Payload matches the contract.</div>)}
       {payload && (mode === "excel" || mode === "pull") && <details><summary>Resulting payload</summary><pre className="code">{JSON.stringify(payload, null, 2)}</pre></details>}
     </section>
-    {template && mode !== "map" && mode !== "params" && mode !== "journey" && <LivePreview template={template} manifest={manifest} payload={payload} />}
+    {template && mode !== "map" && mode !== "params" && mode !== "journey" && !mode.startsWith("dag") && <LivePreview template={template} manifest={manifest} payload={payload} />}
     </div>
   );
 }

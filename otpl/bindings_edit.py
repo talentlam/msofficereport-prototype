@@ -161,3 +161,76 @@ def set_mapping(text: str, path: str, *, column: str | None = None, param: str |
                 fields.pop(path, None)  # the group now fills it; drop a field-level rule
             return _dump(spec)
     raise ValueError(f"{path} isn't filled by a group query; change its rule instead")
+
+
+STEP_KINDS = ("input", "query", "formula")
+
+
+def set_param(text: str, name: str, step: dict | None, *, rename_to: str | None = None) -> str:
+    """Add, change or remove one step before the queries: a value the run is given, looked up, or worked out.
+
+    - `{"kind": "input", "input": "date"|"text"|"number"|"bool"|[choices], "example": ...}`: the run gives it.
+    - `{"kind": "query", "query": "SELECT benchmark_id FROM ... WHERE portfolio_id = :portfolio_id"}`: looked up
+      with SQL (one value: the first column of the one row it finds). A table lookup (`{"kind": "query",
+      "lookup": {table, match, in_force_on, column}}`) is kept as it is.
+    - `{"kind": "formula", "formula": "PRIOR_PERIOD_END(as_of, frequency)"}`: computed.
+    `description` is kept with any kind. `None` removes it. A step doesn't have to reach the report: it can exist
+    only to feed other steps (the benchmark the second lookup reads). The result is checked: a step that can't
+    be read (a formula with a typo, a loop) is refused with the reason.
+    """
+    from .params import NAME, ParamError, define, order
+
+    spec = _load(text)
+    params = spec.get("params")
+    if params is None:
+        params = {}
+        spec = {"params": params, **spec}  # params first: they are worked out before anything else
+    if not isinstance(params, dict):
+        raise ValueError("`params` must be a mapping")
+    if step is None:
+        if name not in params:
+            return text
+        params.pop(name)
+        return _dump(spec)
+    new = rename_to or name
+    if not NAME.match(new):
+        raise ValueError(f"'{new}' can't be a step name: use letters, digits and _ (SQL reads it as :{new})")
+    kind = step.get("kind")
+    if kind not in STEP_KINDS:
+        raise ValueError(f"a step is one of {', '.join(STEP_KINDS)}")
+    if kind == "input":
+        d: dict[str, Any] = {"input": step.get("input") or "text"}
+        if step.get("example") not in (None, ""):
+            d["example"] = step["example"]
+    elif kind == "query":
+        if isinstance(step.get("lookup"), dict):
+            d = {"lookup": step["lookup"]}
+        else:
+            q = str(step.get("query") or "").strip()
+            if not q:
+                raise ValueError("the query is empty")
+            d = {"lookup": {"query": q}}
+        for k in ("on_missing", "default"):
+            if k in step:
+                d[k] = step[k]
+    else:
+        f = str(step.get("formula") or "").strip()
+        if not f:
+            raise ValueError("the formula is empty")
+        d = {"formula": f}
+    if step.get("description"):
+        d["description"] = str(step["description"])
+    if rename_to and rename_to != name:
+        if rename_to in params:
+            raise ValueError(f"there is already a step called {rename_to}")
+        params = {(rename_to if k == name else k): v for k, v in params.items()}
+        spec["params"] = params
+    params[new] = d
+    p = define(spec)[new]
+    if p.error and "which isn't a parameter" not in p.error:  # a name not defined yet is fine: it is the next step
+        raise ValueError(f"{new}: {p.error}")
+    try:
+        order({k: v for k, v in define(spec).items() if not v.error})
+    except ParamError as exc:
+        raise ValueError(str(exc)) from exc
+    return _dump(spec)

@@ -583,6 +583,28 @@ def bindings_map_ep(body: BindingMapBody):
         raise HTTPException(400, str(exc)) from exc
 
 
+class BindingParamBody(BaseModel):
+    bindings: str = ""
+    name: str
+    step: dict | None = None
+    rename_to: str | None = None
+
+
+@app.post("/api/bindings/param")
+def bindings_param_ep(body: BindingParamBody):
+    """Add, change or remove a step before the queries (`step`: {kind: input|query|formula, ...}, or null to
+    remove; see `bindings_edit.set_param`). Such a step can feed other steps without reaching the report.
+    Returns the new YAML; a step that can't be read (a typo in a formula, a loop) is refused with the reason."""
+    import yaml
+
+    from .bindings_edit import set_param
+
+    try:
+        return {"bindings": set_param(body.bindings, body.name, body.step, rename_to=body.rename_to)}
+    except (ValueError, yaml.YAMLError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 class BindingIndexBody(BaseModel):
     bindings: str = ""
 

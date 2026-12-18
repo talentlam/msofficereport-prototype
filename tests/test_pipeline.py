@@ -183,3 +183,61 @@ def test_mapping_a_field_to_a_parameter_and_the_endpoint():
     assert r.status_code == 200 and yaml_fields(r.json()["bindings"])["summary"]["map"] == {"income": "market_value"}
     bad = c.post("/api/bindings/map", json={"bindings": SAMPLE_BINDINGS, "path": "nowhere.x", "column": "a"})
     assert bad.status_code == 400
+
+
+# ---- steps added from the Data journey prototypes (bindings_edit.set_param, POST /api/bindings/param)
+DROP_BENCHMARK = SAMPLE_BINDINGS.replace(
+    "  benchmark_id:\n    lookup: {table: portfolio_benchmarks, match: {portfolio_id: portfolio_id}, in_force_on: as_of, column: benchmark_id}\n"
+    "    description: The benchmark in force for this portfolio on the report date\n", "")
+
+
+def test_a_step_that_feeds_other_steps_but_not_the_report_can_be_added():
+    from otpl.bindings_edit import set_param
+
+    assert "benchmark_id:" not in DROP_BENCHMARK.split("fields:")[0]
+    j = journey(sample_manifest(), DROP_BENCHMARK, sample_data_workbook())
+    gap = next(n for n in j["nodes"] if n["id"] == "p:benchmark_id")
+    assert gap["origin"] == "missing"  # read by benchmark_name and returns, given by nothing
+    text = set_param(DROP_BENCHMARK, "benchmark_id", {
+        "kind": "query", "description": "The benchmark in force",
+        "query": "SELECT benchmark_id FROM portfolio_benchmarks WHERE portfolio_id = :portfolio_id "
+                 "AND :as_of BETWEEN valid_from AND COALESCE(valid_to, :as_of)"})
+    j = journey(sample_manifest(), text, sample_data_workbook())
+    nodes = {n["id"]: n for n in j["nodes"]}
+    assert nodes["p:benchmark_id"]["status"] == "ok" and nodes["p:benchmark_id"]["value"] == "BM-BAL-7030"
+    assert nodes["p:benchmark_name"]["round"] == 2
+    assert "benchmark.name" in nodes["p:benchmark_id"]["reaches"]  # through benchmark_name, without a field of its own
+    assert not any(f["name"] == "benchmark_id" for f in j["nodes"] if f["type"] == "field")
+
+
+def test_set_param_kinds_rename_remove_and_refusals():
+    import pytest
+
+    from otpl.bindings_edit import set_param
+
+    t = set_param(SAMPLE_BINDINGS, "fx_lag_days", {"kind": "input", "input": "number", "example": 2})
+    t = set_param(t, "fx_date", {"kind": "formula", "formula": "as_of - fx_lag_days"})
+    j = journey(sample_manifest(), t, sample_data_workbook(), {"fx_lag_days": 3})
+    assert next(n for n in j["nodes"] if n["id"] == "p:fx_date")["value"] == "2026-09-27"
+    t2 = set_param(t, "fx_date", {"kind": "formula", "formula": "as_of - fx_lag_days"}, rename_to="fx_on")
+    assert "fx_on:" in t2 and "fx_date:" not in t2
+    assert "fx_on:" not in set_param(t2, "fx_on", None)
+    with pytest.raises(ValueError, match="loop"):
+        set_param(SAMPLE_BINDINGS, "as_of", {"kind": "formula", "formula": "start_date + 1"})
+    with pytest.raises(ValueError, match="expected"):
+        set_param(SAMPLE_BINDINGS, "x", {"kind": "formula", "formula": "EOMONTH(as_of"})
+    with pytest.raises(ValueError, match="letters"):
+        set_param(SAMPLE_BINDINGS, "bad name", {"kind": "input"})
+    # a name that isn't a step yet is allowed: it is the next step to define
+    assert "needs_later" in set_param(SAMPLE_BINDINGS, "y", {"kind": "formula", "formula": "needs_later + 1"})
+
+
+def test_bindings_param_endpoint_and_the_catalog():
+    c = TestClient(app)
+    r = c.post("/api/bindings/param", json={"bindings": SAMPLE_BINDINGS, "name": "z", "step": {"kind": "formula", "formula": "PRIOR_YEAR_END(as_of)"}})
+    assert r.status_code == 200 and "z:" in r.json()["bindings"]
+    assert c.post("/api/bindings/param", json={"bindings": SAMPLE_BINDINGS, "name": "z", "step": {"kind": "magic"}}).status_code == 400
+    j = journey(sample_manifest(), SAMPLE_BINDINGS, sample_data_workbook())
+    tables = {t["name"]: t["columns"] for t in j["catalog"]["tables"]}
+    assert "benchmark_id" in tables["portfolio_benchmarks"] and any(f["name"] == "EOMONTH" for f in j["catalog"]["functions"])
+    assert next(n for n in j["nodes"] if n["id"] == "p:as_of")["definition"]["example"] == "2026-09-30"
