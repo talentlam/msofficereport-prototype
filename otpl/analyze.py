@@ -28,6 +28,17 @@ def _auto_field(sh) -> bool:
                                      for f in sh.text_frame._txBody.iter("{http://schemas.openxmlformats.org/drawingml/2006/main}fld"))
 
 
+def _field_kind(sh) -> str | None:
+    """'slide_number' or 'date' when the text box holds PowerPoint's own field (kept up to date by PowerPoint)."""
+    for f in sh.text_frame._txBody.iter("{http://schemas.openxmlformats.org/drawingml/2006/main}fld"):
+        t = f.get("type", "")
+        if t == "slidenum":
+            return "slide_number"
+        if t.startswith("datetime"):
+            return "date"
+    return None
+
+
 _DATAISH = re.compile(r"(\d[\d,.]*\s*%?|\$\s?\d|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\bq[1-4]\b|\b20\d\d\b)", re.I)
 
 
@@ -292,7 +303,8 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
                     "title": _title_like(sh) if kind == "text" else False,
                     "rows": len(sh.table._tbl.tr_lst) if kind == "table" else None,
                     "row_looks": row_looks(sh, resolver, theme) if kind == "table" else None,
-                    "paragraphs": paragraphs(sh, fonts=resolver) if kind in ("text", "table") else [], "fixed": False}
+                    "paragraphs": paragraphs(sh, fonts=resolver) if kind in ("text", "table") else [], "fixed": False,
+                    "field": _field_kind(sh) if kind == "text" else None}
             # inline tokens
             frames = []
             if kind == "text":
@@ -516,5 +528,7 @@ def carry_over(base: Manifest, cand: Manifest, cand_slides: list[dict], table_ro
         "slots": out_slots, "slides": slides, "version": base.version + 1, "template": base.template,
         "locale": base.locale, "style_map": base.style_map, "fields": _carry_fields(base.fields, renamed),
         "header_footer": base.header_footer,
+        "token_defaults": {k: v for k, v in base.token_defaults.items() if k in cand.tokens},
+        "optional_tokens": sorted({*cand.optional_tokens, *(k for k in base.token_defaults if k in cand.tokens)}),
     })
     return merged_manifest, {"matched": matched, "renamed": renamed, "new": new, "missing": missing}

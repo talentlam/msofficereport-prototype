@@ -6,6 +6,7 @@
     {"op": "replace_all",   "find": "Acme Corp", "replace": "{{client.name}}", "shapes": [[256, 6], [257, 4]]}  # whole deck if no shapes
     {"op": "retoken",       "path": "client.name", "to": "client.legal_name"}   # every {{client.name|...}}, filters kept
     {"op": "set_format",    "path": ".market_value", "format": "currency", "shapes": [[258, 15]]}  # every occurrence
+    {"op": "make_field",    "slide_id": 256, "shape_id": 9, "field": "slide_number", "before": "Page ", "after": " of {{slide.count}}"}
 
 `frame` is the shape's text frame: 0 for a text box, row-major cell index for a table (as `analyze()` lists
 them in each shape's `paragraphs`). Offsets count the characters of the paragraph's runs. A replacement takes
@@ -144,6 +145,12 @@ def apply_edit(prs, op: dict[str, Any]) -> None:
         set_page_numbers(prs, str(op.get("style") or "n_of_m"), bool(op.get("skip_first", True)))
         return
     kind = op.get("op")
+    if kind == "make_field":  # a text box -> PowerPoint's own slide number field
+        from .headerfooter import make_field
+
+        make_field(_shape(prs, op["slide_id"], op["shape_id"]), str(op.get("field") or "slide_number"),
+                   str(op.get("before") or ""), str(op.get("after") or ""))
+        return
     if kind == "replace_all":
         find = str(op.get("find") or "")
         if not find:
@@ -334,6 +341,9 @@ def edit_and_analyze(template: bytes, manifest, ops: list[dict[str, Any]], name:
                     sh._element.find(".//" + qn("p:cNvPr")).set("name", f"slot:{slot_id}")
         else:
             apply_edit(prs, op)
+            if kind == "make_field" and base is not None:  # the box is PowerPoint's now, not a data component
+                at = (int(op["slide_id"]), int(op["shape_id"]))
+                base.slots = [s for s in base.slots if (s.locator.slide_id, s.locator.shape_id) != at]
             if op.get("op") == "retoken" and base is not None and op.get("to"):
                 from .fieldinfo import rename
 

@@ -10,6 +10,7 @@
     {"op": "remove_style", "key": "best"}
     {"op": "set_slide", "slide_id": 258, "repeat": "regions", "include_if": null, "section": "Regions"}
     {"op": "rename_slot", "from": "rev_chart", "to": "revenue_chart"}    # also records a migration
+    {"op": "set_token_default", "path": "client.name", "text": "n/a"}     # shown when the data has no value; null removes it
     {"op": "set_field", "path": "client.name", "info": {"description": "...", "type": "text", "notes": "..."}}  # null clears
 
 Pure: (manifest dict, op) -> (new manifest dict, migrations dict). The result is validated as a Manifest,
@@ -117,6 +118,18 @@ def apply_op(manifest: dict, op: dict, migrations: dict[str, str] | None = None)
         mig[origin] = new
         if origin == new:
             mig.pop(origin)
+    elif kind == "set_token_default":
+        path = str(op.get("path") or "").strip()
+        if path not in m.get("tokens", []):
+            raise ValueError(f"'{path}' isn't a placeholder in this template")
+        defaults = m.setdefault("token_defaults", {})
+        opt = m.setdefault("optional_tokens", [])
+        if op.get("text") is None:  # back to "required" or "blank": optional says which
+            defaults.pop(path, None)
+            if op.get("optional") is False and path in opt:
+                opt.remove(path)
+        else:
+            defaults[path] = str(op["text"])
     elif kind == "set_field":
         path = str(op.get("path") or "").strip()
         if not path:

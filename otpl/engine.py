@@ -87,8 +87,9 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
     global_styles = manifest.style_map
     table_jobs = []
     missing_tokens: set[str] = set()
+    defaulted_tokens: set[str] = set()
     for slide, src_id, scope in work:
-        ctx = T.FillContext(scope, manifest.locale)
+        ctx = T.FillContext(scope, manifest.locale, defaults=manifest.token_defaults)
         for _sh, tf in T.iter_text_frames(slide.shapes):
             for p in tf.paragraphs:
                 T.replace_tokens_in_paragraph(p, ctx.resolve)
@@ -101,6 +102,7 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
                 for p in title_paragraphs(gf.chart_part._element):
                     T.replace_tokens_in_paragraph(_Paragraph(p, None), ctx.resolve)
         missing_tokens.update(ctx.missing)
+        defaulted_tokens.update(ctx.defaulted)
         for e in ctx.errors:
             report.add("warning", "format_error", e, slide=src_id)
         overrides = scope.get(_OVERRIDES) or {}
@@ -118,6 +120,10 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
                 value = overrides["values"][slot.id]
             else:
                 value = _slot_value(scope, slot)
+            if (isinstance(slot, TextSlot) and slot.optional and slot.missing_text is not None
+                    and (value is T.MISSING or value is None or value == "")):
+                value = slot.missing_text  # no value in the data: the set text, filled (and fitted) like any other
+                report.add("info", "slot_default_text", f"no data: shows its set text “{slot.missing_text}”", slot.id, src_id)
             if value is T.MISSING:
                 if not slot.optional:
                     report.add("error", "slot_missing", "no data for required slot", slot.id, src_id)
@@ -142,6 +148,8 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
                 report.add("error", "slot_failed", f"{type(exc).__name__}: {exc}", slot.id, src_id)
                 sr = SlotReport(slot=slot.id, type=slot.type, status="error")
             report.slots.append(sr)
+    for path in sorted(defaulted_tokens):
+        report.add("info", "token_default_used", f"no value for {{{{{path}}}}}: shows its set text “{manifest.token_defaults[path]}”")
     optional_tokens = set(manifest.optional_tokens)
     for path in sorted(missing_tokens):
         if path in optional_tokens:  # optional: shown blank, by design
@@ -175,7 +183,7 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
     from .headerfooter import fill_master_tokens, refresh_slide_numbers
 
     refresh_slide_numbers(prs)  # PowerPoint slide-number fields: cached text = the final slide number
-    for problem in fill_master_tokens(prs, payload, manifest.locale, len(prs.slides)):
+    for problem in fill_master_tokens(prs, payload, manifest.locale, len(prs.slides), manifest.token_defaults):
         report.add("warning", "master_text", problem)
 
     from .ooxml import fix_duplicate_shape_ids

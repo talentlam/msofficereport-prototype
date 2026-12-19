@@ -247,6 +247,27 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
 - Still to do: calibrate the rules against a PowerPoint PDF export of the chart deck. The marker sizes, the
   radar-axis step and the colour variants for series 7+ are best guesses until then.
 
+## Missing values, rich text from the data, PowerPoint fields
+- **Missing values:** a text box or `{{placeholder}}` is *required* (error), *optional, empty*, or *optional, shows a
+  set text*. Text box: `TextSlot.missing_text`, used only when the slot is optional, for an absent key, null or "".
+  Placeholder: `Manifest.token_defaults`; a validator adds those paths to `optional_tokens`, so the contract and
+  catalog treat them as optional without changes elsewhere. Re-upload carries `token_defaults` for placeholders that
+  still exist. The set text skips formatters on purpose (it isn't a number or date). An optional text slot's
+  contract also accepts null.
+- **Rich text:** `Run` gained colour, size, font, strike, baseline and highlight; `Para` gained align and numbered.
+  HTML is read with the stdlib `HTMLParser` (allow-list, nothing executed, link schemes as for Markdown).
+  `options.markup` = auto | html | markdown | plain. *Auto* needs a real tag from the allow-list, so "< 5%" stays
+  text. Numbered lists come only from HTML `<ol>` or JSON `numbered: true`, never from "1. " in plain text: PowerPoint
+  restarts numbering at 1, so "3. Outlook" would silently become "1.". Highlight is written as `a:highlight`, in
+  schema order.
+- **PowerPoint fields:** template edit `make_field` turns a text box into the slide-number field (`a:fld
+  type="slidenum"`, the same helper page numbers use). It drops any slot on that shape. The slide editor shows such
+  boxes read-only: the in-place editor works on runs and would lose the field. PowerPoint itself has only two kinds
+  of text field on slides: slide number, and date & time (`datetime`, `datetime1`-`datetime13`, formats set by the
+  viewer's language). Slide count, section, file name and author aren't PowerPoint fields: use `{{slide.count}}`,
+  `{{slide.section}}` or data. The date field isn't offered yet: it shows the date the deck is *opened*, which is
+  rarely what a report wants (use `{{period.end|date:...}}`).
+
 ## Open items / next steps
 0. ON HOLD (Tal is fleshing out the contract first): repeated slides from keyed tables. Today a repeated slide's
    tables are nested in each item (`funds: [{fund_name, top_holdings: [...]}]`), the one non-flat part of the

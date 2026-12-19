@@ -13,10 +13,25 @@ SCALAR = {"type": ["string", "number", "integer", "boolean", "null"]}
 RUN = {
     "type": "object", "required": ["text"], "additionalProperties": False,
     "properties": {"text": {"type": "string"}, "bold": {"type": "boolean"}, "italic": {"type": "boolean"},
-                   "underline": {"type": "boolean"}, "link": {"type": "string"}, "style": {"type": "string"}},
+                   "underline": {"type": "boolean"}, "strike": {"type": "boolean"}, "link": {"type": "string"},
+                   "style": {"type": "string"},
+                   "color": {"type": "string", "description": "#RRGGBB, #RGB, rgb(r,g,b), a CSS name or a theme name (accent1, tx1, ...)"},
+                   "highlight": {"type": "string", "description": "background colour behind the text, as for color"},
+                   "size": {"type": ["number", "string"], "description": "font size in points"},
+                   "font": {"type": "string", "description": "typeface name"},
+                   "superscript": {"type": "boolean"}, "subscript": {"type": "boolean"}},
 }
+PARA_MARKS = {"align": {"enum": ["left", "center", "centre", "right", "justify"]}, "bullet": {"type": "boolean"},
+              "numbered": {"type": "boolean"}, "level": {"type": "integer", "minimum": 0, "maximum": 4}}
+PARAGRAPH = {"anyOf": [{"type": ["string", "number"]}, {"type": "array", "items": RUN},
+                       {"type": "object", "required": ["runs"], "additionalProperties": False,
+                        "properties": {"runs": {"type": "array", "items": RUN}, **PARA_MARKS}},
+                       {"type": "object", "required": ["text"], "additionalProperties": False,
+                        "properties": {**RUN["properties"], **PARA_MARKS}}]}
+# text with styling: a string (plain, Markdown-lite or HTML), a list of runs, or paragraphs with their own alignment
 RICH_TEXT = {"anyOf": [{"type": ["string", "number"]}, {"type": "array", "items": RUN},
-                       {"type": "object", "required": ["paragraphs"], "properties": {"paragraphs": {"type": "array"}}}]}
+                       {"type": "object", "required": ["paragraphs"], "properties": {"paragraphs": {"type": "array", "items": PARAGRAPH}}},
+                       PARAGRAPH["anyOf"][2], PARAGRAPH["anyOf"][3]]}
 
 
 def repeat_slide_ids(m: Manifest) -> dict[int, str]:
@@ -25,7 +40,10 @@ def repeat_slide_ids(m: Manifest) -> dict[int, str]:
 
 def _slot_schema(slot, m: Manifest) -> dict:
     if isinstance(slot, TextSlot):
-        return {"type": ["string", "number"]} if slot.type == "text" else RICH_TEXT
+        schema = {"type": ["string", "number"]} if slot.type == "text" else RICH_TEXT
+        if slot.optional:  # optional: the data may also say "nothing" (null), like leaving the key out
+            schema = {"anyOf": [schema, {"type": "null"}]}
+        return schema
     if isinstance(slot, TableSlot):
         # a table: a list of rows, each row's keys are the columns (what SELECT ... returns; a spreadsheet's rows)
         style_keys = sorted({*slot.style_map, *m.style_map})

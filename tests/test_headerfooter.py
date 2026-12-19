@@ -143,3 +143,35 @@ def test_one_header_footer_definition_with_opt_outs_and_drift_check():
     out2 = edit_and_analyze(out["template"], Manifest.model_validate(man),
                             [{"op": "add_component", "slide_id": man["slides"][2]["slide_id"], "component": "kpi_row", "slot_id": "kpis", "new_slide": True}])
     assert out2["header_footer"]["check"] == [] and len(out2["manifest"]["slides"]) == 11
+
+
+def test_a_text_box_becomes_a_slide_number_field():
+    """Any text box, even a data component, can be turned into PowerPoint's own slide-number field."""
+    import pytest
+
+    tpl, m = build_template(), sample_manifest()
+    outlook = m.slot("outlook")
+    out = edit_and_analyze(tpl, m, [{"op": "make_field", "slide_id": outlook.locator.slide_id, "shape_id": outlook.locator.shape_id,
+                                     "field": "slide_number", "before": "Page ", "after": " of {{slide.count}}"}])
+    m2 = Manifest.model_validate(out["manifest"])
+    assert m2.slot("outlook") is None  # no longer filled from the data
+    p = sample_payload()
+    p.pop("outlook")
+    deck, rep = render(out["template"], m2, p)
+    assert rep.ok, [f.message for f in rep.findings if f.level == "error"]
+    assert structural_check(deck) == []
+    prs = Presentation(io.BytesIO(deck))
+    for i, s in enumerate(prs.slides, start=1):
+        for sh in s.shapes:
+            flds = list(sh._element.iter(qn("a:fld")))
+            if sh.name == "Page number" and flds:
+                assert flds[0].get("type") == "slidenum"
+                assert sh.text_frame.text == f"Page {i} of {len(prs.slides)}"
+                break
+        else:
+            continue
+        break
+    else:
+        raise AssertionError("no page number field in the deck")
+    with pytest.raises(ValueError):
+        edit_and_analyze(tpl, m, [{"op": "make_field", "slide_id": outlook.locator.slide_id, "shape_id": outlook.locator.shape_id, "field": "nope"}])

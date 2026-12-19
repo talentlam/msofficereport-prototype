@@ -7,7 +7,9 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import re
+import dataclasses
 from dataclasses import dataclass, field
+from html.parser import HTMLParser
 from typing import Any
 
 TOKEN_RE = re.compile(r"\{\{\s*([@.]?[A-Za-z_][\w.\[\]-]*|\.)\s*((?:\|[^|}]*)*)\}\}")
@@ -170,12 +172,17 @@ class FillContext:
     missing: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     defer_reserved: bool = True
+    defaults: dict[str, str] = field(default_factory=dict)   # path -> text shown when the data has no value
+    defaulted: list[str] = field(default_factory=list)
 
     def resolve(self, path: str, filters: str) -> str:
         if self.defer_reserved and is_reserved(path):
             return "{{" + path + filters + "}}"  # filled after pagination (page numbers)
         value = lookup(self.data, path)
         flist = parse_filters(filters)
+        if path in self.defaults and (value is MISSING or value is None or value == ""):
+            self.defaulted.append(path)
+            return self.defaults[path]  # the set text, as written (no formatter: it isn't a number or date)
         if value is MISSING and not any(n == "default" for n, _ in flist):
             self.missing.append(path)
         try:
@@ -275,6 +282,12 @@ class Run:
     underline: bool = False
     link: str | None = None
     style: str | None = None
+    color: str | None = None        # '#RRGGBB' or a theme name (accent1, tx1, ...)
+    size: float | None = None       # points
+    font: str | None = None         # typeface name
+    strike: bool = False
+    baseline: str | None = None     # "super" or "sub"
+    highlight: str | None = None    # '#RRGGBB' or a theme name
 
 
 @dataclass
@@ -282,6 +295,17 @@ class Para:
     runs: list[Run]
     level: int = 0
     bullet: bool = False
+    align: str | None = None        # left, center, right, justify
+    numbered: bool = False
+
+
+RUN_MARKS = ("color", "size", "font", "strike", "baseline", "highlight")
+ALIGNS = {"left": "l", "center": "ctr", "centre": "ctr", "right": "r", "justify": "just"}
+
+
+def _with(r: Run, text: str, link: str | None = None) -> Run:
+    """A copy of run `r` (all its marks) holding other text."""
+    return dataclasses.replace(r, text=text, link=link)
 
 
 _INLINE = re.compile(
@@ -304,12 +328,12 @@ def _autolink(runs: list[Run]) -> list[Run]:
         pos = 0
         for m in _AUTOLINK.finditer(r.text):
             if m.start() > pos:
-                out.append(Run(r.text[pos:m.start()], r.bold, r.italic, r.underline, None, r.style))
+                out.append(_with(r, r.text[pos:m.start()]))
             target = ("mailto:" + m.group("email")) if m.group("email") else m.group("url")
-            out.append(Run(m.group(0), r.bold, r.italic, r.underline, target, r.style))
+            out.append(_with(r, m.group(0), target))
             pos = m.end()
         if pos < len(r.text):
-            out.append(Run(r.text[pos:], r.bold, r.italic, r.underline, None, r.style))
+            out.append(_with(r, r.text[pos:]))
     return out
 
 
@@ -331,15 +355,58 @@ def parse_inline(text: str, autolink: bool = True) -> list[Run]:
     return _autolink(runs) if autolink else runs
 
 
-def to_paragraphs(value: Any, autolink: bool = True) -> list[Para]:
-    """Normalise the three accepted rich-text inputs (string / markdown-lite / run list) into the IR."""
+def _run_from(x: dict, autolink: bool) -> list[Run]:
+    """One run object from the data: {text, bold, italic, underline, strike, link, style, color, size, font,
+    superscript / subscript, highlight}. Unknown keys are ignored."""
+    size = x.get("size")
+    try:
+        size = float(size) if size not in (None, "") else None
+    except (TypeError, ValueError):
+        size = None
+    base = "super" if x.get("superscript") else "sub" if x.get("subscript") else None
+    r = Run(str(x.get("text", "")), bool(x.get("bold")), bool(x.get("italic")), bool(x.get("underline")),
+            _safe_link(str(x["link"])) if x.get("link") else None, x.get("style"),
+            (css_color(str(x["color"])) or str(x["color"])) if x.get("color") else None, size,
+            str(x["font"]) if x.get("font") else None, bool(x.get("strike")), base,
+            (css_color(str(x["highlight"])) or str(x["highlight"])) if x.get("highlight") else None)
+    return _autolink([r]) if autolink else [r]
+
+
+def _para_marks(p: Para, x: dict) -> Para:
+    if x.get("align") and str(x["align"]).lower() in ALIGNS:
+        p.align = str(x["align"]).lower()
+    if x.get("bullet"):
+        p.bullet = True
+    if x.get("numbered"):
+        p.numbered = True
+    if isinstance(x.get("level"), int):
+        p.level = max(0, min(int(x["level"]), 4))
+    return p
+
+
+HTML_TAG = re.compile(r"</?(?:b|strong|i|em|u|s|strike|del|a|br|p|div|ul|ol|li|span|font|sup|sub|mark|h[1-6])\b[^>]*>", re.I)
+
+
+def looks_like_html(text: str) -> bool:
+    return bool(HTML_TAG.search(text))
+
+
+def to_paragraphs(value: Any, autolink: bool = True, markup: str = "auto") -> list[Para]:
+    """Normalise the accepted rich-text inputs into the IR: plain text, Markdown-lite, a safe subset of HTML,
+    a list of run objects, or {paragraphs: [...]} (items: text, run lists or {text|runs, align, bullet, numbered, level}).
+    `markup` decides how a string is read: auto (HTML when it has HTML tags, else Markdown-lite), html, markdown, plain."""
     if value is None:
         return [Para([Run("")])]
     if isinstance(value, (int, float)):
         value = str(value)
     if isinstance(value, str):
+        if markup == "html" or (markup == "auto" and looks_like_html(value)):
+            return parse_html(value, autolink)
         paras = []
         for line in value.split("\n"):
+            if markup == "plain":
+                paras.append(Para([Run(line)]))
+                continue
             bullet = False
             level = 0
             m = re.match(r"^(\s*)[-*•]\s+(.*)$", line)
@@ -348,22 +415,214 @@ def to_paragraphs(value: Any, autolink: bool = True) -> list[Para]:
             paras.append(Para(parse_inline(line, autolink), level, bullet))
         return paras
     if isinstance(value, dict) and "paragraphs" in value:
-        return [p for item in value["paragraphs"] for p in to_paragraphs(item, autolink)]
+        return [p for item in value["paragraphs"] for p in to_paragraphs(item, autolink, markup)]
+    if isinstance(value, dict) and ("runs" in value or "text" in value):  # one paragraph with its own marks
+        if "runs" in value:
+            runs = [r for x in (value.get("runs") or []) if isinstance(x, dict) for r in _run_from(x, autolink)]
+            paras = [Para(runs)]
+        elif any(k in value for k in (*RUN_MARKS, "bold", "italic", "underline", "link", "style", "superscript", "subscript")):
+            paras = [Para(_run_from(value, autolink))]
+        else:
+            paras = to_paragraphs(str(value.get("text", "")), autolink, markup)
+        return [_para_marks(p, value) for p in paras]
     if isinstance(value, list):
-        if value and all(isinstance(x, dict) and "text" in x for x in value):
-            runs = [Run(str(x["text"]), bool(x.get("bold")), bool(x.get("italic")), bool(x.get("underline")),
-                        _safe_link(x["link"]) if x.get("link") else None, x.get("style")) for x in value]
-            return [Para(_autolink(runs) if autolink else runs)]
-        return [p for item in value for p in to_paragraphs(item, autolink)]
+        if value and all(isinstance(x, dict) and "text" in x and "runs" not in x for x in value) \
+                and not any(k in x for x in value for k in ("align", "bullet", "numbered", "level")):
+            return [Para([r for x in value for r in _run_from(x, autolink)])]
+        return [p for item in value for p in to_paragraphs(item, autolink, markup)]
     return [Para([Run(str(value))])]
+
+
+# ------------------------------------------------------------------ HTML (a safe subset, nothing is executed)
+_CSS_NAMES = {"black": "#000000", "white": "#FFFFFF", "red": "#FF0000", "green": "#008000", "blue": "#0000FF",
+              "gray": "#808080", "grey": "#808080", "orange": "#FFA500", "yellow": "#FFFF00", "purple": "#800080",
+              "navy": "#000080", "teal": "#008080", "maroon": "#800000", "silver": "#C0C0C0"}
+_RGB = re.compile(r"rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)")
+
+
+def css_color(v: str) -> str | None:
+    """#RGB, #RRGGBB, rgb(r,g,b), a few CSS names, or a theme name (accent1, tx1, ...): '#RRGGBB' or the theme name."""
+    v = v.strip().strip("'\"").lower()
+    if re.fullmatch(r"#[0-9a-f]{6}", v):
+        return v.upper()
+    if re.fullmatch(r"#[0-9a-f]{3}", v):
+        return "#" + "".join(c * 2 for c in v[1:]).upper()
+    m = _RGB.match(v)
+    if m:
+        return "#" + "".join(f"{min(int(x), 255):02X}" for x in m.groups())
+    if v in _CSS_NAMES:
+        return _CSS_NAMES[v]
+    if re.fullmatch(r"(accent[1-6]|tx[12]|bg[12]|dk[12]|lt[12]|hlink|folhlink)", v):
+        return v
+    return None
+
+
+def _css_size(v: str) -> float | None:
+    m = re.fullmatch(r"\s*([\d.]+)\s*(pt|px)?\s*", v)
+    if not m:
+        return None
+    n = float(m.group(1))
+    return round(n * 0.75, 1) if m.group(2) == "px" else n
+
+
+def _style_marks(style: str) -> dict:
+    out: dict = {}
+    for decl in style.split(";"):
+        if ":" not in decl:
+            continue
+        k, raw = (x.strip() for x in decl.split(":", 1))
+        k, v = k.lower(), raw.lower()
+        if k == "color" and css_color(v):
+            out["color"] = css_color(v)
+        elif k in ("background-color", "background") and css_color(v):
+            out["highlight"] = css_color(v)
+        elif k == "font-size" and _css_size(v):
+            out["size"] = _css_size(v)
+        elif k == "font-family":
+            out["font"] = raw.split(",")[0].strip().strip("'\"")
+        elif k == "font-weight":
+            out["bold"] = v in ("bold", "bolder") or (v.isdigit() and int(v) >= 600)
+        elif k == "font-style":
+            out["italic"] = v in ("italic", "oblique")
+        elif k == "text-decoration" or k == "text-decoration-line":
+            if "underline" in v:
+                out["underline"] = True
+            if "line-through" in v:
+                out["strike"] = True
+        elif k == "vertical-align" and v in ("super", "sub"):
+            out["baseline"] = v
+        elif k == "text-align" and v in ALIGNS:
+            out["align"] = v
+    return out
+
+
+class _HTMLReader(HTMLParser):
+    BLOCK = {"p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6"}
+    TAG_MARKS = {"b": {"bold": True}, "strong": {"bold": True}, "i": {"italic": True}, "em": {"italic": True},
+                 "u": {"underline": True}, "s": {"strike": True}, "strike": {"strike": True}, "del": {"strike": True},
+                 "sup": {"baseline": "super"}, "sub": {"baseline": "sub"}, "mark": {"highlight": "#FFFF00"},
+                 **{f"h{n}": {"bold": True} for n in range(1, 7)}}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.paras: list[Para] = []
+        self.cur: Para | None = None
+        self.stack: list[tuple[str, dict]] = []   # open inline/block tags and the marks they add
+        self.lists: list[str] = []                # ul / ol nesting
+        self.skip = 0                             # inside <script> / <style>: dropped
+
+    def _marks(self) -> dict:
+        m: dict = {}
+        for _, d in self.stack:
+            m.update(d)
+        return m
+
+    def _para(self) -> Para:
+        if self.cur is None:
+            self.cur = Para([])
+            self.paras.append(self.cur)
+        return self.cur
+
+    def _break(self) -> None:
+        self.cur = None
+
+    def handle_starttag(self, tag, attrs):
+        a = {k: (v or "") for k, v in attrs}
+        if tag in ("script", "style"):
+            self.skip += 1
+            return
+        if tag == "br":
+            if self.cur is None:
+                self._para()
+            self._break()
+            return
+        if tag in ("ul", "ol"):
+            self.lists.append(tag)
+            self._break()
+            return
+        marks = dict(self.TAG_MARKS.get(tag, {}))
+        if tag == "a" and a.get("href"):
+            marks["link"] = _safe_link(a["href"])
+        if tag == "font":
+            if a.get("color") and css_color(a["color"]):
+                marks["color"] = css_color(a["color"])
+            if a.get("face"):
+                marks["font"] = a["face"].split(",")[0].strip()
+        marks.update(_style_marks(a.get("style", "")))
+        if tag in self.BLOCK:
+            self._break()
+            p = self._para()
+            align = marks.pop("align", None) or (a.get("align", "").lower() if a.get("align", "").lower() in ALIGNS else None)
+            if align:
+                p.align = align
+            if tag == "li" and self.lists:
+                p.level = min(len(self.lists) - 1, 4)
+                p.numbered = self.lists[-1] == "ol"
+                p.bullet = not p.numbered
+        else:
+            marks.pop("align", None)
+        self.stack.append((tag, marks))
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style"):
+            self.skip = max(0, self.skip - 1)
+            return
+        if tag in ("ul", "ol"):
+            if self.lists:
+                self.lists.pop()
+            self._break()
+            return
+        for i in range(len(self.stack) - 1, -1, -1):  # close the nearest matching tag (forgiving of bad nesting)
+            if self.stack[i][0] == tag:
+                del self.stack[i:]
+                break
+        if tag in self.BLOCK:
+            self._break()
+
+    def handle_data(self, data):
+        if self.skip:
+            return
+        if self.cur is None and not data.strip():
+            return  # whitespace between blocks
+        text = re.sub(r"\s+", " ", data)
+        m = self._marks()
+        p = self._para()
+        if not p.runs:
+            text = text.lstrip()
+        if text:
+            p.runs.append(Run(text, bool(m.get("bold")), bool(m.get("italic")), bool(m.get("underline")), m.get("link"),
+                              None, m.get("color"), m.get("size"), m.get("font"), bool(m.get("strike")),
+                              m.get("baseline"), m.get("highlight")))
+
+
+def parse_html(text: str, autolink: bool = True) -> list[Para]:
+    """A safe subset of HTML as rich text: b/strong, i/em, u, s/del, sup/sub, mark, a href (http, https, mailto,
+    tel), br, p/div/h1-h6 (with text-align), ul/ol/li, span/font with color, background-color, font-size (pt/px),
+    font-family, font-weight, font-style, text-decoration. Other tags are dropped and their text kept;
+    script and style are dropped with their content. Nothing is executed."""
+    reader = _HTMLReader()
+    reader.feed(text)
+    reader.close()
+    paras = []
+    for p in reader.paras:
+        if p.runs:
+            p.runs[-1] = _with(p.runs[-1], p.runs[-1].text.rstrip(), p.runs[-1].link)
+            p.runs = [r for r in p.runs if r.text]
+            if autolink:
+                p.runs = _autolink(p.runs)
+        paras.append(p)
+    while paras and not paras[-1].runs and len(paras) > 1:
+        paras.pop()
+    return paras or [Para([Run("")])]
 
 
 def plain_text(paras: list[Para]) -> str:
     return "\n".join("".join(r.text for r in p.runs) for p in paras)
 
 
-def fill_rich_text(text_frame, paras: list[Para], style_lookup=None) -> None:
-    """Rewrite a text frame from IR paragraphs, inheriting the template's first paragraph/run style."""
+def fill_rich_text(text_frame, paras: list[Para], style_lookup=None, warn=None) -> None:
+    """Rewrite a text frame from IR paragraphs, inheriting the template's first paragraph/run style.
+    Marks from the data (bold, colour, size, ...) are applied over it; `warn(msg)` hears about ones that can't be."""
     from pptx.oxml.ns import qn
 
     txBody = text_frame._txBody
@@ -382,21 +641,24 @@ def fill_rich_text(text_frame, paras: list[Para], style_lookup=None) -> None:
         if proto_pPr is not None:
             pPr = copy.deepcopy(proto_pPr)
             p_el.append(pPr)
-        if para.level or para.bullet:
+        if para.level or para.bullet or para.numbered or para.align:
             pPr = p_el.find(qn("a:pPr"))
             if pPr is None:
                 pPr = p_el.makeelement(qn("a:pPr"), {})
                 p_el.insert(0, pPr)
             if para.level:
                 pPr.set("lvl", str(para.level))
-            if para.bullet and pPr.find(qn("a:buChar")) is None and pPr.find(qn("a:buAutoNum")) is None:
-                indent = 228600
+            if para.align:
+                pPr.set("algn", ALIGNS[para.align])
+            if (para.bullet or para.numbered) and pPr.find(qn("a:buChar")) is None and pPr.find(qn("a:buAutoNum")) is None:
+                indent = 228600 if para.bullet else 342900
                 pPr.set("marL", str(indent * (para.level + 1)))
                 pPr.set("indent", str(-indent))
                 for tag in ("a:buNone",):
                     for el in pPr.findall(qn(tag)):
                         pPr.remove(el)
-                bu = pPr.makeelement(qn("a:buChar"), {"char": "•"})
+                bu = (pPr.makeelement(qn("a:buChar"), {"char": "•"}) if para.bullet
+                      else pPr.makeelement(qn("a:buAutoNum"), {"type": "arabicPeriod"}))
                 # buChar must come after lnSpc/spcBef/spcAft/buClr/buSzX/buFont and before tabLst/defRPr/extLst
                 tail = next((ch for ch in pPr if ch.tag in (qn("a:tabLst"), qn("a:defRPr"), qn("a:extLst"))), None)
                 if tail is not None:
@@ -433,7 +695,59 @@ def fill_rich_text(text_frame, paras: list[Para], style_lookup=None) -> None:
                 rw.hyperlink.address = run.link
             if run.style and style_lookup:
                 style_lookup(run.style, rw.font)
+            _apply_marks(run, rw, warn)
         if not para.runs and proto_rPr is not None:
             end = copy.deepcopy(proto_rPr)
             end.tag = qn("a:endParaRPr")
             p_el.append(end)
+
+
+_RPR_AFTER_HIGHLIGHT = ("a:uLnTx", "a:uLn", "a:uFillTx", "a:uFill", "a:latin", "a:ea", "a:cs", "a:sym",
+                        "a:hlinkClick", "a:hlinkMouseOver", "a:rtl", "a:extLst")
+
+
+def _apply_marks(run: Run, rw, warn=None) -> None:
+    """Colour, size, font, strike, super/subscript and highlight from the data, on a python-pptx run."""
+    from pptx.oxml.ns import qn
+    from pptx.util import Pt
+
+    from .styles import set_color
+
+    def bad(what, v):
+        if warn:
+            warn(f"{what} '{v}' isn't a colour (use #RRGGBB or a theme name like accent1): left as the template has it")
+
+    if run.color:
+        try:
+            set_color(rw.font.color, run.color)
+        except ValueError:
+            bad("colour", run.color)
+    if run.size and 1 <= run.size <= 400:
+        rw.font.size = Pt(run.size)
+    if run.font:
+        rw.font.name = run.font
+    rPr = rw._r.get_or_add_rPr()
+    if run.strike:
+        rPr.set("strike", "sngStrike")
+    if run.baseline:
+        rPr.set("baseline", "30000" if run.baseline == "super" else "-25000")
+    if run.highlight:
+        from .styles import _HEX
+        m = _HEX.match(run.highlight.strip())
+        if m:
+            clr = rPr.makeelement(qn("a:srgbClr"), {"val": m.group(1).upper()})
+        elif run.highlight.strip().lower() in ("accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
+                                               "tx1", "tx2", "bg1", "bg2", "dk1", "dk2", "lt1", "lt2", "hlink", "folhlink"):
+            clr = rPr.makeelement(qn("a:schemeClr"), {"val": run.highlight.strip().lower()})
+        else:
+            bad("highlight", run.highlight)
+            return
+        for old in rPr.findall(qn("a:highlight")):
+            rPr.remove(old)
+        hl = rPr.makeelement(qn("a:highlight"), {})
+        hl.append(clr)
+        nxt = next((ch for ch in rPr if ch.tag in {qn(t) for t in _RPR_AFTER_HIGHLIGHT}), None)
+        if nxt is not None:
+            nxt.addprevious(hl)
+        else:
+            rPr.append(hl)
