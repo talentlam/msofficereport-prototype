@@ -820,6 +820,10 @@ function SlotEditor({ slot, update, ctx, part }: { slot: Json; update: (p: Json)
         <label>Kind<select value={slot.type} onChange={(e) => update({ type: e.target.value })}><option value="rich_text">rich text (Markdown-lite, links)</option><option value="text">plain text</option></select></label>
         <label>If the text doesn't fit<select value={o.overflow} onChange={(e) => setOpt({ overflow: e.target.value })}><option value="shrink">shrink the font</option><option value="truncate">truncate with …</option><option value="none">leave it</option></select></label>
         <label>Minimum font (pt)<input type="number" value={o.min_font_pt} onChange={(e) => setOpt({ min_font_pt: Number(e.target.value) })} /></label>
+        {slot.type === "rich_text" && <label>Styling in the data<select value={o.markup ?? "auto"} onChange={(e) => setOpt({ markup: e.target.value })}>
+          <option value="auto">auto (HTML when it has tags, else Markdown-lite)</option><option value="html">HTML</option><option value="markdown">Markdown-lite</option><option value="plain">plain (shown as typed)</option></select></label>}
+        {slot.optional && <label>Text when the data has none <span className="muted small">(empty: leave the box empty)</span>
+          <input value={slot.missing_text ?? ""} placeholder="e.g. n/a" onChange={(e) => update({ missing_text: e.target.value === "" ? null : e.target.value })} /></label>}
       </>)}
       {table && (<>
         {show("columns") && (<>

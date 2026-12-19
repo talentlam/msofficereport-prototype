@@ -34,7 +34,7 @@ ROW_MARKER = re.compile(r"\{\{\s*@row\s+[\w-]+\s*\}\}")
 # ================================================================== text slots
 def fill_text_slot(shape, slot: TextSlot, value: Any, style_map: dict[str, StyleSpec], resolver: FontResolver,
                    report: RenderReport) -> SlotReport:
-    paras = T.to_paragraphs(value, autolink=slot.options.autolink)
+    paras = T.to_paragraphs(value, autolink=slot.options.autolink, markup=slot.options.markup)
     if slot.type == "text":
         paras = [T.Para([T.Run(T.plain_text(paras))])]
 
@@ -44,7 +44,7 @@ def fill_text_slot(shape, slot: TextSlot, value: Any, style_map: dict[str, Style
         else:
             report.add("warning", "unknown_style", f"style key '{key}' is not in the style map", slot.id)
 
-    T.fill_rich_text(shape.text_frame, paras, style_lookup)
+    T.fill_rich_text(shape.text_frame, paras, style_lookup, warn=lambda msg: report.add("warning", "text_style", msg, slot.id))
     sr = SlotReport(slot=slot.id, type=slot.type)
     need, avail = text_frame_height_pt(shape, resolver)
     if need > avail + 0.5 and slot.options.overflow != "none":

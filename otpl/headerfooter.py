@@ -218,8 +218,8 @@ def reference_text(prs, text: str, token: str, places: list[dict]) -> int:
     return n
 
 
-def _fld(rpr) -> etree._Element:
-    f = etree.Element(qn("a:fld"), id="{" + str(uuid.uuid4()).upper() + "}", type="slidenum")
+def _fld(rpr, kind: str = "slidenum") -> etree._Element:
+    f = etree.Element(qn("a:fld"), id="{" + str(uuid.uuid4()).upper() + "}", type=kind)
     if rpr is not None:
         f.append(deepcopy(rpr))
     etree.SubElement(f, qn("a:t")).text = "‹#›"
@@ -311,6 +311,41 @@ def set_page_numbers(prs, style: str = "n_of_m", skip_first: bool = True) -> int
     return count
 
 
+FIELDS = {"slide_number": "slidenum"}  # PowerPoint's own text fields this app can write (more can be added here)
+
+
+def make_field(sh, field: str = "slide_number", before: str = "", after: str = "") -> None:
+    """Turn a text box into a PowerPoint field: one paragraph `before` + <field> + `after`, in the box's existing
+    text style. PowerPoint keeps the field up to date (a slide number stays right when slides move); the engine
+    also refreshes its cached text for previews. `before` / `after` may hold {{placeholders}} ({{slide.count}})."""
+    if field not in FIELDS:
+        raise ValueError(f"unknown field '{field}' (one of: {', '.join(FIELDS)})")
+    if not (getattr(sh, "has_text_frame", False) and sh.has_text_frame):
+        raise ValueError(f"shape '{sh.name}' has no text to turn into a field")
+    tf = sh.text_frame
+    p = tf.paragraphs[0]._p
+    rpr = next((el.find(qn("a:rPr")) for el in p.iter(qn("a:r"), qn("a:fld")) if el.find(qn("a:rPr")) is not None), None)
+    if rpr is None:
+        rpr = p.find(qn("a:endParaRPr"))
+    rpr = deepcopy(rpr) if rpr is not None else None
+    if rpr is not None:
+        rpr.tag = qn("a:rPr")
+    for extra in tf.paragraphs[1:]:
+        extra._p.getparent().remove(extra._p)
+    for el in list(p):
+        if el.tag in (qn("a:r"), qn("a:fld"), qn("a:br")):
+            p.remove(el)
+    parts = ([_run(before, rpr)] if before else []) + [_fld(rpr, FIELDS[field])] + ([_run(after, rpr)] if after else [])
+    end = p.find(qn("a:endParaRPr"))
+    for el in parts:
+        if end is not None:
+            end.addprevious(el)
+        else:
+            p.append(el)
+    if sh.name.startswith("slot:"):  # no longer filled from the data
+        sh._element.find(".//" + qn("p:cNvPr")).set("name", "Page number" if field == "slide_number" else field)
+
+
 # ------------------------------------------------------------------ engine helpers (render time)
 def refresh_slide_numbers(prs) -> None:
     """Set each slide-number field's cached text to its slide's number: PowerPoint recalculates it anyway, but
@@ -323,12 +358,12 @@ def refresh_slide_numbers(prs) -> None:
                     t.text = str(i)
 
 
-def fill_master_tokens(prs, payload: dict, locale: str, n_slides: int) -> list[str]:
+def fill_master_tokens(prs, payload: dict, locale: str, n_slides: int, defaults: dict[str, str] | None = None) -> list[str]:
     """Fill {{tokens}} in text on the slide masters and layouts (shown on every slide using them) with deck-level
     values: the payload's top-level fields and {{slide.count}}. {{slide.number}} can't vary there: it's left as is and
     reported (use page numbers instead). Returns problems to report."""
     problems: list[str] = []
-    ctx = T.FillContext({**payload, "slide": {"count": n_slides}}, locale, defer_reserved=False)
+    ctx = T.FillContext({**payload, "slide": {"count": n_slides}}, locale, defer_reserved=False, defaults=dict(defaults or {}))
     for master in prs.slide_masters:
         layers = [master] + list(master.slide_layouts)
         for layer in layers:

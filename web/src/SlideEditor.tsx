@@ -349,11 +349,11 @@ export function SlideEditor({ slides, size, file, manifest, payload, bindings, d
             <div key={sh.shape_id} className={`hot ${sid ? "is-slot" : ""} ${on ? "on" : ""}`} title={sid ? `${sid} (component)` : `${sh.name}: click to edit`}
               style={{ ...b, borderColor: sid ? SLOT_COLORS[slotById[sid]?.type] : undefined }}
               onClick={(e) => { e.stopPropagation(); if (!dirty.length) setPicked({ slide: slide.slide_id, shape: sh.shape_id }); }}>
-              {!images?.[slide.index] && <span className="wire">{(sh.paragraphs ?? []).map((p: Json) => p.text).join(" ").slice(0, 80) || sh.name}</span>}
+              {!images?.[slide.index] && <span className="wire">{(sh.field ? sh.text : (sh.paragraphs ?? []).map((p: Json) => p.text).join(" ")).slice(0, 80) || sh.name}</span>}
             </div>
           );
         })}
-        {shape && shape.kind === "text" && (() => {
+        {shape && shape.kind === "text" && !shape.field && (() => {
           const b = shapeBox(shape);
           const w = Math.min(width - 8, Math.max(b.width, 240));
           return (
@@ -764,13 +764,37 @@ function FindValues({ slides, slide, payload, tokens, apply }: { slides: Json[];
 }
 
 // ------------------------------------------------------------------ fixed <-> component
+/** PowerPoint's own fields a text box can become. PowerPoint keeps them up to date itself. */
+const FIELD_STYLES: [string, string, string, string][] = [
+  ["n", "3", "", ""], ["page_n", "Page 3", "Page ", ""], ["n_of_m", "3 of 12", "", " of {{slide.count}}"],
+  ["page_n_of_m", "Page 3 of 12", "Page ", " of {{slide.count}}"], ["n_slash_m", "3 / 12", "", " / {{slide.count}}"],
+];
+
+function FieldButton({ shape, base, apply }: { shape: Json; base: { slide_id: number; shape_id: number }; apply: Apply }) {
+  const [open, setOpen] = useState(false);
+  const [style, setStyle] = useState("page_n");
+  if (shape.field) return <><Badge tone="info">PowerPoint field: {shape.field === "slide_number" ? "slide number" : "date"}</Badge>
+    <span className="muted">PowerPoint fills the number on each slide and keeps it right when slides move. To change the words around it, use Undo or edit the box in PowerPoint.</span></>;
+  if (!open) return <button className="secondary" onClick={() => setOpen(true)} title="Turn this box into PowerPoint's own slide number, which stays right when slides are added or moved">Make it a page number…</button>;
+  const pick = FIELD_STYLES.find((f) => f[0] === style)!;
+  return (
+    <span className="row">
+      <label className="inline">Shown as <select aria-label="Page number style" value={style} onChange={(e) => setStyle(e.target.value)}>
+        {FIELD_STYLES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select></label>
+      <button onClick={() => { setOpen(false); apply("Made it a page number", [{ op: "make_field", ...base, field: "slide_number", before: pick[2], after: pick[3] }]); }}>Make page number</button>
+      <button className="link" onClick={() => setOpen(false)}>cancel</button>
+    </span>
+  );
+}
+
 function ComponentBar({ shape, slot, base, apply, payload }: { shape: Json; slot: Json | null; base: { slide_id: number; shape_id: number }; apply: Apply; payload: Json }) {
   const [slotId, setSlotId] = useState(slug(shape.name.replace(/^slot:/, "")) || "component");
   const text = (shape.paragraphs ?? []).map((p: Json) => p.text).join("\n");
   return (
     <div className="row small component-bar">
       <b>{shape.name}</b>
-      {slot ? <>
+      {shape.kind === "text" && <FieldButton shape={shape} base={base} apply={apply} />}
+      {shape.field ? null : slot ? <>
         <Badge tone="info">component <span style={{ color: SLOT_COLORS[slot.type] }}>{slot.id}</span> ({slot.type})</Badge>
         <button className="secondary" onClick={() => {
           if (window.confirm(`Make "${slot.id}" fixed? It will show exactly as designed in the template, and its data is no longer needed.`))

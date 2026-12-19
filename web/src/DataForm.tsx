@@ -597,7 +597,9 @@ function DataShape({ manifest, setManifest, summary, payload, setPayload, rules 
                   <button onClick={() => rename(id, renaming.to)}>Rename</button><button className="link" onClick={() => setRenaming(null)}>cancel</button></span>
               ) : (path.startsWith("item.") && repeatList ? `${repeatList}[].${path.slice(5)}` : path)}</td>
               <td>{KIND[info.kind] ?? info.kind}</td>
-              <td><label className="inline" title={OPTIONAL_HELP}><input type="checkbox" checked={!!info.required} onChange={() => toggleOptional(path, info)} /> <OptionalTag required={!!info.required} className="" /></label></td>
+              <td>{info.kind === "scalar" || info.kind === "text" || info.kind === "rich_text"
+                ? <WhenMissing path={path} info={info} slot={slot} manifest={manifest} setManifest={setManifest} />
+                : <label className="inline" title={OPTIONAL_HELP}><input type="checkbox" checked={!!info.required} onChange={() => toggleOptional(path, info)} /> <OptionalTag required={!!info.required} className="" /></label>}</td>
               <td>{info.kind === "table" ? <>columns: {info.columns.join(", ")}<br />row types: {info.row_types.join(", ")}</>
                 : info.kind === "chart" ? <ChartShapeNote slot={slot} />
                 : info.kind === "scalar" && manifest.token_formats?.[path] ? <>shown as <code>{manifest.token_formats[path]}</code></> : ""}</td>
@@ -609,5 +611,35 @@ function DataShape({ manifest, setManifest, summary, payload, setPayload, rules 
         })}</tbody>
       </table>
     </>
+  );
+}
+
+
+/** A placeholder or text box with no value in the data: report a problem, leave it empty, or show a set text. */
+function WhenMissing({ path, info, slot, manifest, setManifest }: { path: string; info: Json; slot: Json | undefined; manifest: Json; setManifest: (m: Json) => void }) {
+  const dflt: string | undefined = slot ? slot.missing_text ?? undefined : manifest.token_defaults?.[path];
+  const choice = info.required ? "fail" : dflt != null ? "text" : "skip";
+  const set = (v: string, text?: string) => {
+    if (slot) {
+      const patch = v === "fail" ? { optional: false, missing_text: null } : v === "skip" ? { optional: true, missing_text: null } : { optional: true, missing_text: text ?? dflt ?? "n/a" };
+      setManifest({ ...manifest, slots: manifest.slots.map((s: Json) => (s.id === slot.id ? { ...s, ...patch } : s)) });
+      return;
+    }
+    const opt = new Set<string>(manifest.optional_tokens ?? []);
+    const defs: Record<string, string> = { ...(manifest.token_defaults ?? {}) };
+    if (v === "fail") { opt.delete(path); delete defs[path]; }
+    else if (v === "skip") { opt.add(path); delete defs[path]; }
+    else { opt.add(path); defs[path] = text ?? dflt ?? "n/a"; }
+    setManifest({ ...manifest, optional_tokens: [...opt], token_defaults: defs });
+  };
+  return (
+    <span className="row" title={`${OPTIONAL_HELP} “Shows…”: a text of your choice (such as n/a) appears instead.`}>
+      <select aria-label={`When ${path} has no value`} value={choice} onChange={(e) => set(e.target.value)}>
+        <option value="fail">required</option>
+        <option value="skip">optional, empty</option>
+        <option value="text">optional, shows…</option>
+      </select>
+      {choice === "text" && <input aria-label={`Text shown when ${path} has no value`} value={dflt ?? ""} style={{ width: 110 }} onChange={(e) => set("text", e.target.value)} />}
+    </span>
   );
 }

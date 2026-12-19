@@ -76,6 +76,11 @@ export function TableSentences({ slot, update }: { slot: Json; update: (p: Json)
 }
 
 // ------------------------------------------------------------------ B. text boxes, charts
+/** What a text box (or placeholder) does when the data has no value for it. */
+export const MISSING_CHOICES: [string, string][] = [
+  ["fail", "reports a problem (required)"], ["skip", "leaves it empty (optional)"], ["text", "shows this text instead:"]];
+export const missingChoice = (slot: Json) => (!slot.optional ? "fail" : slot.missing_text != null ? "text" : "skip");
+
 export function TextSentences({ slot, update }: { slot: Json; update: (p: Json) => void }) {
   const o = slot.options ?? {};
   return (
@@ -86,8 +91,15 @@ export function TextSentences({ slot, update }: { slot: Json; update: (p: Json) 
         <Pick label="If the text is too long" value={o.overflow ?? "shrink"} onChange={(v) => update({ options: { ...o, overflow: v } })}
           options={[["shrink", "shrink the text"], ["truncate", "cut it off with “…”"], ["none", "leave it"]]} />
         {(o.overflow ?? "shrink") === "shrink" && <>, but not below <Num label="Smallest font" value={o.min_font_pt} min={4} step={0.5} onChange={(v) => update({ options: { ...o, min_font_pt: v ?? 9 } })} /> pt</>}.
-        {" "}<span className="help" title={OPTIONAL_HELP}>When there's no text</span>, the deck <Pick label="When there's no text" value={slot.optional ? "skip" : "fail"} onChange={(v) => update({ optional: v === "skip" })}
-          options={[["fail", "reports a problem (required)"], ["skip", "leaves the box empty (optional)"]]} />.
+        {" "}<span className="help" title={OPTIONAL_HELP}>When there's no text</span>, the deck <Pick label="When there's no text" value={missingChoice(slot)}
+          onChange={(v) => update(v === "fail" ? { optional: false, missing_text: null } : v === "skip" ? { optional: true, missing_text: null } : { optional: true, missing_text: slot.missing_text ?? "n/a" })}
+          options={MISSING_CHOICES} />
+        {missingChoice(slot) === "text" && <> <input className="inline-input" aria-label="Text shown when there's no text" value={slot.missing_text ?? ""}
+          onChange={(e) => update({ missing_text: e.target.value })} style={{ width: 180 }} /></>}.
+        {slot.type === "rich_text" && <>
+          {" "}Styling in the data (bold, colours, sizes, alignment) is <Pick label="How styling in the data is read" value={o.markup ?? "auto"} onChange={(v) => update({ options: { ...o, markup: v } })}
+            options={[["auto", "read automatically (HTML or Markdown)"], ["html", "read as HTML"], ["markdown", "read as Markdown (**bold**, _italic_)"], ["plain", "ignored: text shown as typed"]]} />.
+        </>}
       </p>
     </div>
   );

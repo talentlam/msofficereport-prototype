@@ -58,3 +58,17 @@ def test_unsafe_link_scheme_is_dropped():
 def test_run_list_input():
     paras = T.to_paragraphs([{"text": "a"}, {"text": "b", "bold": True, "link": "mailto:x@y.z"}])
     assert [(r.text, r.bold, r.link) for r in paras[0].runs] == [("a", False, None), ("b", True, "mailto:x@y.z")]
+
+
+def test_html_subset_is_read_safely():
+    paras = T.to_paragraphs('<div>A <a href="javascript:alert(1)">x</a> <a href="https://e.com">e</a><script>bad()</script></div>'
+                            '<ul><li>one<ul><li>nested</li></ul></li></ul>')
+    assert [r.link for r in paras[0].runs if r.text in ("x", "e")] == [None, "https://e.com"]
+    assert "bad" not in T.plain_text(paras)
+    assert [(p.bullet, p.level, T.plain_text([p])) for p in paras[1:]] == [(True, 0, "one"), (True, 1, "nested")]
+    # a string that only mentions < and > stays text; markup="plain" shows tags as typed
+    assert T.plain_text(T.to_paragraphs("Return < 5% and > 2%")) == "Return < 5% and > 2%"
+    assert T.plain_text(T.to_paragraphs("<b>x</b>", markup="plain")) == "<b>x</b>"
+    assert T.plain_text(T.to_paragraphs("**b**", markup="html")) == "**b**"
+    assert T.css_color("#abc") == "#AABBCC" and T.css_color("rgb(255, 0, 16)") == "#FF0010" and T.css_color("accent1") == "accent1"
+    assert T.css_color("nope") is None

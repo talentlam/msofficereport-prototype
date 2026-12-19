@@ -77,3 +77,67 @@ def test_a_style_named_after_a_row_type_restyles_those_rows():
     tc = sh.table._tbl.tr_lst[-1].findall(qn("a:tc"))[3]
     assert tc.find(qn("a:tcPr")).find(qn("a:solidFill"))[0].get("val") == "FFCC00"
     assert str(sh.table.cell(len(sh.table.rows) - 1, 3).text_frame.paragraphs[0].runs[0].font.color.rgb) == "C00000"
+
+
+def test_text_box_and_placeholder_with_a_set_text_for_missing_data():
+    """Missing data in a text box or a {{placeholder}}: required (error), optional (blank) or a set text such as 'n/a'."""
+    from otpl.contract import validate_payload
+    from otpl.manifest_ops import apply_op
+    from otpl.models import Manifest
+
+    d = sample_manifest().model_dump(mode="json")
+    d, _ = apply_op(d, {"op": "set", "slot": "outlook", "path": "optional", "value": True})
+    d, _ = apply_op(d, {"op": "set", "slot": "outlook", "path": "missing_text", "value": "No outlook this quarter."})
+    d, _ = apply_op(d, {"op": "set_token_default", "path": "client.name", "text": "n/a"})
+    m = Manifest.model_validate(d)
+    assert "client.name" in m.optional_tokens  # a set text makes the placeholder optional
+    p = sample_payload()
+    p.pop("outlook")
+    p["client"].pop("name")
+    assert not [e for e in validate_payload(m, p)]
+    out, rep = render(build_template(), m, p)
+    assert rep.ok, [f.message for f in rep.findings if f.level == "error"]
+    codes = {f.code for f in rep.findings}
+    assert {"slot_default_text", "token_default_used"} <= codes and "optional_token_blank" not in codes
+    texts = {sh.name: sh.text_frame.text for sl in Presentation(io.BytesIO(out)).slides for sh in sl.shapes if sh.has_text_frame}
+    assert texts["slot:outlook"] == "No outlook this quarter."
+    assert any("n/a" in t for t in texts.values())
+    # null counts as "no value" too, and is valid for an optional box
+    p["outlook"] = None
+    assert not validate_payload(m, p)
+    out, rep = render(build_template(), m, p)
+    assert any(f.code == "slot_default_text" for f in rep.findings)
+    # removing the set text: back to blank (optional) or required
+    d, _ = apply_op(d, {"op": "set_token_default", "path": "client.name", "text": None, "optional": False})
+    assert "client.name" not in d["token_defaults"] and "client.name" not in d["optional_tokens"]
+    import pytest
+    with pytest.raises(ValueError):
+        apply_op(d, {"op": "set_token_default", "path": "no.such", "text": "x"})
+
+
+def test_styling_from_the_data_reaches_the_slide():
+    """Rich text in the data: HTML or run objects carry colour, size, font, strike, superscript, highlight, alignment."""
+    from pptx.oxml.ns import qn
+
+    m = sample_manifest()
+    p = sample_payload()
+    p["outlook"] = ('<p style="text-align:center"><b>Up</b> <span style="color:#C00000;font-size:20pt;font-family:Georgia">3.2%</span>'
+                    ' <s>old</s> x<sup>2</sup> <mark>key</mark></p><ol><li>first</li><li>second</li></ol>')
+    out, rep = render(build_template(), m, p)
+    assert rep.ok, [f.message for f in rep.findings if f.level == "error"]
+    sh = next(sh for sl in Presentation(io.BytesIO(out)).slides for sh in sl.shapes if sh.name == "slot:outlook")
+    p0, p1, p2 = sh.text_frame.paragraphs
+    assert p0._p.find(qn("a:pPr")).get("algn") == "ctr"
+    runs = {r.text: r for r in p0.runs}
+    assert runs["Up"].font.bold and str(runs["3.2%"].font.color.rgb) == "C00000" and runs["3.2%"].font.name == "Georgia"
+    assert runs["3.2%"].font.size.pt <= 20  # may be shrunk to fit, never larger
+    assert runs["old"]._r.find(qn("a:rPr")).get("strike") == "sngStrike"
+    assert runs["2"]._r.find(qn("a:rPr")).get("baseline") == "30000"
+    assert runs["key"]._r.find(qn("a:rPr")).find(qn("a:highlight")) is not None
+    assert p1._p.find(qn("a:pPr")).find(qn("a:buAutoNum")) is not None and p1.text == "first"
+    assert structural_check(out) == []
+    # run objects in JSON; a colour that isn't one is reported, not fatal
+    p["outlook"] = {"paragraphs": [{"runs": [{"text": "Note", "color": "accent2", "size": 12}, {"text": " bad", "color": "blurple"}],
+                                    "align": "right"}]}
+    out, rep = render(build_template(), m, p)
+    assert rep.ok and any(f.code == "text_style" and "blurple" in f.message for f in rep.findings)

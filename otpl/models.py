@@ -125,6 +125,8 @@ class TextOptions(_Model):
     overflow: Literal["shrink", "truncate", "none"] = "shrink"
     min_font_pt: float = 9.0
     autolink: bool = True
+    markup: Literal["auto", "html", "markdown", "plain"] = Field(
+        "auto", description="How styling in the data's text is read: auto (HTML when it has HTML tags, else Markdown-lite), html, markdown, or plain (shown as typed)")
 
 
 class _SlotBase(_Model):
@@ -137,6 +139,7 @@ class _SlotBase(_Model):
 class TextSlot(_SlotBase):
     type: Literal["text", "rich_text"] = "rich_text"
     options: TextOptions = Field(default_factory=TextOptions)
+    missing_text: Optional[str] = Field(None, description="Optional text box with no value in the data (key absent, null or empty): show this text instead of leaving it empty")
 
 
 class RepeatColumns(_Model):
@@ -257,6 +260,7 @@ class Manifest(_Model):
     locale: str = "en-US"
     tokens: list[str] = Field(default_factory=list, description="Inline token paths found in the template (derived)")
     optional_tokens: list[str] = Field(default_factory=list)
+    token_defaults: dict[str, str] = Field(default_factory=dict, description="Placeholder path -> text shown when the data has no value for it (absent, null or empty); a placeholder with a set text is optional")
     token_formats: dict[str, str] = Field(default_factory=dict, description="token path -> first formatter used (type hint for samples)")
     slides: list[SlideSpec] = Field(default_factory=list)
     slots: list[Slot] = Field(default_factory=list)
@@ -265,6 +269,14 @@ class Manifest(_Model):
     static_shapes: list[Locator] = Field(default_factory=list, description="Shapes the author marked fixed: the analyzer makes no slot of them (kept across re-uploads by slide position and shape id)")
     header_footer: Optional[HeaderFooterSpec] = Field(None, description="The deck's header & footer, applied to every slide that doesn't opt out")
     fields: dict[str, FieldInfo] = Field(default_factory=dict, description="Per data field (contract path; table columns as `slot[].column`): description, type, example, notes. Missing entries are suggested")
+
+    @model_validator(mode="after")
+    def _defaults_are_optional(self):
+        """A placeholder with a set text for missing data is optional: the data may leave it out."""
+        extra = [k for k in self.token_defaults if k not in self.optional_tokens]
+        if extra:
+            self.optional_tokens = [*self.optional_tokens, *extra]
+        return self
 
     def slot(self, slot_id: str):
         for s in self.slots:

@@ -293,6 +293,23 @@ A text slot accepts three forms, all styled with the template's font:
 - **Plain:** `"Revenue grew 12%"`.
 - **Markdown-lite:** `**bold**`, `_italic_`, `[text](url)`, `- bullets` (which use the template's indents), and line breaks. Bare emails and URLs become links unless the slot sets `autolink: false`.
 - **Run list:** `[{"text": "12%", "bold": true}, {"text": "ops@acme.com", "link": "mailto:ops@acme.com"}]`.
+  A run may also carry `color` and `highlight` (`#RRGGBB`, `#RGB`, `rgb(r,g,b)`, a CSS name like `red`, or a theme
+  name like `accent2`), `size` (points), `font`, `strike`, `superscript` / `subscript`, `underline` and `style` (a
+  style key).
+- **Paragraphs with their own layout:** `{"paragraphs": [{"text": "Centred", "align": "center"},
+  {"runs": [...], "numbered": true, "level": 1}]}`: `align` (left, center, right, justify), `bullet`, `numbered`,
+  `level` (0-4).
+- **HTML (a safe subset)**, so styled text can come straight from a database column: `b`/`strong`, `i`/`em`, `u`,
+  `s`/`del`, `sup`/`sub`, `mark`, `a href` (http, https, mailto, tel only), `br`, `p`/`div`/`h1`-`h6` (with
+  `text-align`), `ul`/`ol`/`li`, and `span`/`font` with `color`, `background-color`, `font-size` (pt or px),
+  `font-family`, `font-weight`, `font-style`, `text-decoration`. Other tags are dropped and their text kept;
+  `script` and `style` are dropped with their content. Nothing is executed.
+
+How a string is read is the slot's `options.markup`: `auto` (default: HTML when it contains HTML tags, else
+Markdown-lite), `html`, `markdown`, or `plain` (shown exactly as typed). In the app: the text box's sentence
+"Styling in the data is …". Styling from the data is layered over the template's look: whatever the data doesn't set
+(font, size, colour) stays as designed. A colour that isn't one is reported (`text_style` warning) and left as the
+template has it. Shrink-to-fit still applies, so a size from the data can be scaled down to fit, never up.
 
 ## 9. Charts
 
@@ -341,6 +358,13 @@ Slide numbers are only known once the deck is laid out: conditional slides drop 
 
   A section whose slides were all dropped doesn't appear.
 - **Page numbers anywhere:** `{{slide.number}}`, `{{slide.count}}` and `{{slide.section}}` in any text, e.g. a footer "{{slide.number}} / {{slide.count}}". These are reserved: they're not part of the data contract and can't be sent in the payload.
+- **A text box as PowerPoint's own page number:** in step 1 → *Edit text on the slides*, select a text box and choose
+  **Make it a page number…** ("3", "Page 3", "3 of 12", "Page 3 of 12", "3 / 12"). The box becomes PowerPoint's
+  slide-number field in its existing font, so PowerPoint keeps it right when slides are added or moved after the deck
+  is made; the "of 12" part is `{{slide.count}}`, filled at render. A data component turned into a page number stops
+  being filled from the data. API: template edit `{"op": "make_field", "slide_id", "shape_id", "field":
+  "slide_number", "before": "Page ", "after": " of {{slide.count}}"}`. The analysis marks such boxes
+  (`shapes[].field`: `slide_number` or `date`) and they're never treated as data.
 - **The render report** lists the computed sections (`slots[type=toc].details.sections`).
 
 In the sample, 24 transactions fill slides 4–5, so the contents read "Transactions 4–5" and every later section shifts by one. With no transactions the slide disappears and the contents close the gap. With 70 transactions they span four slides.
@@ -518,6 +542,17 @@ cleared so nothing from the template shows through: a table keeps only its heade
 a text box is emptied (keeping its font size), a chart or picture is removed, and an optional `{{placeholder}}` is
 left blank. The report notes each as info (`slot_absent`, `optional_token_blank`). Before, an optional table kept its
 example rows with raw `{{.field}}` tokens. The UI explains this on hover wherever "optional" appears.
+
+**A set text instead of empty.** A text box or `{{placeholder}}` can show a text of your choice (such as "n/a" or
+"No commentary this quarter") when the data has no value for it: the key is absent, null or an empty string. Text
+box: the slot's `missing_text` (it must be optional), or the sentence "When there's no text, the deck shows this text
+instead: …". Placeholder: the manifest's `token_defaults` (`{"client.name": "n/a"}`; a placeholder with a set text is
+optional), the manifest edit `{"op": "set_token_default", "path": "client.name", "text": "n/a"}` (`null` removes it),
+or step 2 → Form → *Data contract*, where each placeholder and text box has *required / optional, empty / optional,
+shows…*. The report notes `slot_default_text` and `token_default_used` as info. The set text is shown as written (a
+text box reads it like any other text, so it may hold Markdown or HTML). A `|default:...` written in the template
+itself still works; the setting here doesn't need PowerPoint. Table cells already fall back to empty for a missing
+column, as before.
 
 ## 13. Template changes and regression
 
