@@ -268,6 +268,16 @@ the same data. Users: report designers, PMs/clients tweaking templates, data eng
   `{{slide.section}}` or data. The date field isn't offered yet: it shows the date the deck is *opened*, which is
   rarely what a report wants (use `{{period.end|date:...}}`).
 
+## Example data of an uploaded deck
+`sample_payload()` uses the deck's own content wherever it has some:
+- **Charts:** `ChartSlot.sample`.
+- **Tables:** `TableSlot.sample`, the example rows when no data row holds a `{{.field}}`.
+- **Text boxes:** `TextSlot.sample`, the box's text when it has no `{{token}}`.
+
+Before this, tables and text boxes showed generic "Sample security" or "Revenue grew 12%" text, so an uploaded deck's preview didn't look like the deck. Placeholders still get made-up examples: the deck has no value for them.
+
+Detection fix: a table whose data rows all look the same is one "detail" kind, even when one row says "Total". It used to type every row "total".
+
 ## Open items / next steps
 0. ON HOLD (Tal is fleshing out the contract first): repeated slides from keyed tables. Today a repeated slide's
    tables are nested in each item (`funds: [{fund_name, top_holdings: [...]}]`), the one non-flat part of the

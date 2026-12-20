@@ -209,8 +209,8 @@ def analyze_table(gframe, slot_id: str, locator: Locator) -> tuple[TableSlot, li
     if sig_rows and not row_types:
         total_sig = None
         for sig, idxs in sig_rows.items():
-            if any("total" in _cell_text(trs[i].findall(qn("a:tc"))[0]).lower() for i in idxs):
-                total_sig = sig
+            if len(sig_rows) > 1 and any("total" in _cell_text(trs[i].findall(qn("a:tc"))[0]).lower() for i in idxs):
+                total_sig = sig  # a total row only counts as its own kind when it's formatted apart from the others
         rest = [s for s in sig_rows if s != total_sig]
         detail_sig = max(rest, key=lambda s: (len(sig_rows[s]), (s[0] is None) + (s[1] not in ("1", "true")), -list(sig_rows).index(s))) if rest else None
         g = 0
@@ -236,10 +236,29 @@ def analyze_table(gframe, slot_id: str, locator: Locator) -> tuple[TableSlot, li
                 break
     order = ["group0", "group1", "group2", "detail", "total"]
     ordered = OrderedDict(sorted(row_types.items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else 99))
+    sample = _table_sample(data_rows, columns, row_types, trs)
     slot = TableSlot(id=slot_id, locator=locator, columns=columns, header_rows=header_rows, row_types=dict(ordered),
                      column_formats=column_formats, repeat_columns=repeat, fields=[f for f in all_fields if f not in columns],
-                     style_map={"negative": {"font_color": "#C00000"}, "highlight": {"fill": "#FFF2CC", "bold": True}})
+                     sample=sample, style_map={"negative": {"font_color": "#C00000"}, "highlight": {"fill": "#FFF2CC", "bold": True}})
     return slot, notes
+
+
+def _table_sample(data_rows, columns: list[str], row_types, trs) -> dict | None:
+    """The table's own example rows as data (row type + one value per column), so the preview shows what the designer
+    typed. Only when no data row holds a placeholder: a row of {{.field}} tokens is a pattern, not an example."""
+    if not data_rows or any(T.find_tokens(_cell_text(tc)) for tr in data_rows for tc in tr.findall(qn("a:tc"))):
+        return None
+    by_row = {spec.proto_row: name for name, spec in row_types.items()}
+    sig_type = {_row_signature(trs[spec.proto_row]): name for name, spec in row_types.items()}
+    rows = []
+    for tr in data_rows:
+        i = trs.index(tr)
+        rt = by_row.get(i) or sig_type.get(_row_signature(tr)) or next(iter(row_types), "detail")
+        tcs = [tc for tc in tr.findall(qn("a:tc")) if tc.get("hMerge") not in ("1", "true")]
+        cells = {c: _cell_text(tcs[k]).strip() for k, c in enumerate(columns) if k < len(tcs)}
+        if any(cells.values()):
+            rows.append({"row_type": rt, "cells": cells})
+    return {"rows": rows} if rows else None
 
 
 def _title_like(shape) -> bool:
@@ -379,7 +398,9 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
                 slots.append(ImageSlot(id=sid, locator=loc))
             elif kind == "text" and explicit:
                 sid = unique(slugify(base_name))
-                slots.append(TextSlot(id=sid, locator=loc, type="rich_text"))
+                own = sh.text_frame.text.replace("\x0b", "\n").strip()
+                slots.append(TextSlot(id=sid, locator=loc, type="rich_text",
+                                      sample=own if own and not T.find_tokens(own) else None))
             elif kind == "text" and not T.find_tokens(sh.text_frame.text) and _DATAISH.search(sh.text_frame.text or "") and not info["title"] \
                     and not _auto_field(sh):
                 candidates.append({"slide": idx + 1, "shape_id": sh.shape_id, "name": sh.name, "kind": "text",

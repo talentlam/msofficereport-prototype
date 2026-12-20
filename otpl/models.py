@@ -139,6 +139,7 @@ class _SlotBase(_Model):
 class TextSlot(_SlotBase):
     type: Literal["text", "rich_text"] = "rich_text"
     options: TextOptions = Field(default_factory=TextOptions)
+    sample: Optional[str] = Field(None, description="the template text box's own text: the example and preview data, so a preview looks like the design")
     missing_text: Optional[str] = Field(None, description="Optional text box with no value in the data (key absent, null or empty): show this text instead of leaving it empty")
 
 
@@ -163,6 +164,7 @@ class TableSlot(_SlotBase):
     columns: list[str]
     fields: list[str] = Field(default_factory=list, description="Other fields the example rows read (e.g. a group header row's {{.asset_class}}), besides the columns")
     column_formats: dict[str, str] = Field(default_factory=dict, description="column -> formatter chain, e.g. {'revenue': 'currency'}")
+    sample: Optional[dict] = Field(None, description="the template table's own example rows (payload shape), when they hold no placeholders: the example and preview data, so a preview looks like the design")
     header_rows: int = 1
     row_types: dict[str, RowTypeSpec]
     style_map: dict[str, StyleSpec] = Field(default_factory=dict)
