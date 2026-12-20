@@ -13,6 +13,7 @@ import { Journey } from "./Journey";
 import { DagGraph } from "./DagGraph";
 import { DagPull } from "./DagPull";
 import { DagRecipe } from "./DagRecipe";
+import { GuidedStep } from "./Guided";
 import { DataMap, useDataMap } from "./DataMap";
 import { SetupStep } from "./Setup";
 import { ICONS } from "./NavIcons";
@@ -42,7 +43,7 @@ function formatsOf(analysis: Json, path: string, shapes?: [number, number][]): s
   return out;
 }
 
-type Step = "template" | "data" | "render" | "compare" | "library" | "catalog" | "setup";
+type Step = "template" | "data" | "render" | "compare" | "library" | "catalog" | "setup" | "guided";
 const STEPS: { id: Step; n?: number; label: string; hint: string }[] = [
   { id: "template", n: 1, label: "Template", hint: "Upload a deck, confirm its slots" },
   { id: "data", n: 2, label: "Data", hint: "JSON, Excel or SQL bindings" },
@@ -51,6 +52,7 @@ const STEPS: { id: Step; n?: number; label: string; hint: string }[] = [
   { id: "library", n: 5, label: "Library", hint: "Save versions, test, publish" },
   { id: "catalog", label: "Data catalog", hint: "Which reports a data point touches" },
   { id: "setup", label: "Setup", hint: "Fonts and the preview renderer" },
+  { id: "guided", label: "Guided journeys", hint: "Report → data, three ways" },
 ];
 /** Bottom-left: when this version of the app was built and which commit the server runs, so testers can say
  *  exactly what they tested. */
@@ -87,6 +89,8 @@ export default function App() {
   useEffect(() => { setThemeColors(analysis?.theme_colors); }, [analysis]);
   const [manifest, setManifest] = useState<Json>(null);
   const [contractTick, setContractTick] = useState(0); // bumped to open the Data contract view
+  const [guidedPrefer, setGuidedPrefer] = useState<{ start: "report" | "client"; n: number } | null>(null);
+  const [dataJump, setDataJump] = useState<{ mode: string; n: number } | null>(null); // opens a tab of the Data step
   const [payload, setPayload] = useState<Json>(null);
   const [bindings, setBindings] = useState("");
   const [dataWb, setDataWb] = useState<File | null>(null);
@@ -129,6 +133,19 @@ export default function App() {
       setDataWb(b64ToFile(s.files.data, "investment-data.xlsx", XLSX));
       setSampleV2(b64ToFile(s.files.template_v2, "quarterly-investment-report-v2.pptx", PPTX));
       setNotice("Sample loaded: a mock quarterly investment report (8 template slides: cover, contents, summary, transactions, top 10 holdings, performance, commentary, disclosures) with its settings, mock data, a data workbook and SQL bindings. All data is mock data.");
+    });
+  }
+
+  /** Opens a report from the demo inventory in the editor, with the inventory's data workbook (all clients). */
+  async function openReport(slug: string, clientName?: string) {
+    await run("Opening report", async () => {
+      const r = await getJson(`/api/demo/report/${slug}`);
+      setGuidedPrefer(null); // coming back to the guided journeys shows this report, not the client start
+      const t = b64ToFile(r.files.template, `${slug}.pptx`, PPTX);
+      const a = await postForm("/api/analyze", { template: t, name: slug });
+      setTemplate(t); setAnalysis(a); setManifest(r.manifest); setPayload(r.payload); setBindings(r.bindings); setLink(null);
+      setDataWb(b64ToFile(r.files.data, "inventory-data.xlsx", XLSX)); setSampleV2(null); setStep("template");
+      setNotice(`Opened “${r.slides?.[0] ?? slug}” from the report inventory${clientName ? ` with ${clientName}'s data` : ""}. Preview it on 3 · Render, or follow the data on 2 · Data. Mock data.`);
     });
   }
 
@@ -265,9 +282,10 @@ export default function App() {
           </button>
           {STEPS.map((s) => {
             const disabled = (s.id === "render" && !(ready.template && ready.data)) || (s.id === "data" && !ready.template) || (s.id === "compare" && !(ready.template && ready.data))
-              || ((s.id === "library" || s.id === "setup" || s.id === "catalog") && !health?.ok);
+              || ((s.id === "library" || s.id === "setup" || s.id === "catalog" || s.id === "guided") && !health?.ok);
             return (<Fragment key={s.id}>
               {s.id === "catalog" && <div className="nav-sep" role="separator">{!narrow && <span>Tools</span>}</div>}
+              {s.id === "guided" && <div className="nav-sep" role="separator">{!narrow && <span>Prototypes</span>}</div>}
               <button className={`step ${s.n ? "" : "tool "}${step === s.id ? "active" : ""}`} onClick={() => setStep(s.id)} disabled={disabled}
                 title={narrow ? `${s.n ? `${s.n} · ` : ""}${s.label}: ${s.hint}` : undefined} aria-label={`${s.n ? `Step ${s.n}: ` : ""}${s.label}`}
                 aria-current={step === s.id ? "step" : undefined}>
@@ -307,8 +325,9 @@ export default function App() {
           {!manifest && step === "template" && (
             <section className="card hero">
               <h1>Reuse an Office file as a data-driven template</h1>
-              <p>Upload a PowerPoint deck: the engine finds the slots (tables, charts, text, tokens like <code>{"{{client.name}}"}</code>), publishes a data contract, and renders new decks from JSON, Excel or SQL. Tables that overflow spill onto continuation slides. Template tweaks are regression-tested against the same data.</p>
-              <div className="row"><button onClick={loadSample}>Load the sample deck</button><FilePick label="Upload your own .pptx" accept=".pptx" onFile={uploadTemplate} /></div>
+              <p>Start from a finished PowerPoint report. The parts that change each period (tables, charts, text, placeholders like <code>{"{{client.name}}"}</code>) become the <b>mapping file</b>: the list of data the report needs. Connect each item to your data once, then every period and every client gets its own deck. Or start from a client: see which reports in the library their data can already fill.</p>
+              <div className="row"><button onClick={loadSample}>Load the sample deck</button><FilePick label="Upload your own .pptx" accept=".pptx" onFile={uploadTemplate} />
+                {health?.ok && <button className="secondary" onClick={() => { setGuidedPrefer((g) => ({ start: "client", n: (g?.n ?? 0) + 1 })); setStep("guided"); }}>Set up reports for a client</button>}</div>
               <p className="muted small">Tip: name shapes <code>slot:&lt;id&gt;</code> in PowerPoint's Selection Pane to bind them, put <code>{"{{.field|currency}}"}</code> in a table's prototype rows, and <code>{"{{path|formatter}}"}</code> anywhere in text. Files stay in your browser; the hosted API is stateless.</p>
             </section>
           )}
@@ -319,11 +338,21 @@ export default function App() {
           )}
           {manifest && step === "data" && (
             <DataStep focusField={focusField} manifest={manifest} setManifest={setManifest} template={template} payload={payload} setPayload={setPayload} bindings={bindings} setBindings={setBindings}
-              dataWb={dataWb} setDataWb={setDataWb} run={run} analysis={analysis} dev={dev} contractTick={contractTick} />
+              dataWb={dataWb} setDataWb={setDataWb} run={run} analysis={analysis} dev={dev} contractTick={contractTick} dataJump={dataJump} />
           )}
           {manifest && payload && step === "render" && template && (
             <RenderStep template={template} manifest={manifest} payload={payload} health={health} run={run}
               bindings={bindings} dataWb={dataWb} setDataWb={setDataWb} />
+          )}
+          {step === "guided" && (
+            <GuidedStep prefer={guidedPrefer} manifest={manifest} analysis={analysis} bindings={bindings} dataWb={dataWb} payload={payload} deckName={template?.name?.replace(/\.pptx$/i, "")}
+              loadSample={loadSample} openReport={openReport}
+              go={(to, sub) => {
+                if (to === "guided-client") { setGuidedPrefer((g) => ({ start: "client", n: (g?.n ?? 0) + 1 })); return; }
+                setStep(to as Step);
+                if (to === "data" && sub === "contract") setContractTick((n) => n + 1);
+                else if (to === "data" && sub) setDataJump((j) => ({ mode: sub, n: (j?.n ?? 0) + 1 }));
+              }} />
           )}
           {step === "setup" && <SetupStep health={health} analysis={analysis} run={run} />}
           {step === "catalog" && <CatalogStep manifest={manifest} analysis={analysis} bindings={bindings} name={template?.name?.replace(/\.pptx$/i, "")} setManifest={setManifest} run={run} />}
@@ -965,9 +994,10 @@ function SlotEditor({ slot, update, ctx, part }: { slot: Json; update: (p: Json)
 }
 
 // ====================================================================== 2. Data
-function DataStep({ focusField, manifest, setManifest, template, payload, setPayload, bindings, setBindings, dataWb, setDataWb, run, analysis, dev, contractTick }: Json) {
+function DataStep({ focusField, manifest, setManifest, template, payload, setPayload, bindings, setBindings, dataWb, setDataWb, run, analysis, dev, contractTick, dataJump }: Json) {
   const [mode, setMode] = useState<"form" | "map" | "params" | "json" | "excel" | "pull" | "journey" | "dag1" | "dag2" | "dag3">(bindings ? "journey" : "form");
   useEffect(() => { if (contractTick) setMode("form"); }, [contractTick]);
+  useEffect(() => { if (dataJump) setMode(dataJump.mode as typeof mode); }, [dataJump]); // eslint-disable-line react-hooks/exhaustive-deps
   const [summary, setSummary] = useState<Json>(null);
   // The form is generated from the contract; refresh it whenever the manifest changes.
   useEffect(() => {

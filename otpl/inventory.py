@@ -1,0 +1,193 @@
+"""A demo report inventory and data-readiness recommendations, for the guided-journey prototypes.
+
+The inventory is generated in code from the sample template (one report per subset of its slides), so the
+repository holds no client deck or data. Recommending reports to a client is deterministic and explainable:
+
+- **Data readiness:** run the report's data journey (``pipeline.journey``) for that client and count the contract
+  fields that come back filled. A field that comes back empty names the table that has no rows for the client.
+- **Peers:** which clients like this one (same segment) already receive the report.
+
+No AI is involved here; an assistant can call the same endpoints and explain the result.
+"""
+from __future__ import annotations
+
+import functools
+import io
+import re
+from typing import Any
+
+from .models import Manifest
+
+# Reports in the demo inventory: which template slides (by position in the sample) each one keeps.
+REPORTS: list[dict[str, Any]] = [
+    {"slug": "quarterly-investment-report", "name": "Quarterly investment report", "keep": None, "cadence": "Quarterly",
+     "purpose": "The full pack: summary, activity, holdings, performance, funds and commentary.", "used_by": ["GBP", "GGP"]},
+    {"slug": "portfolio-snapshot", "name": "Portfolio snapshot", "keep": [0, 2, 4, 9], "cadence": "Monthly",
+     "purpose": "Value, allocation and the top 10 holdings on one page.", "used_by": ["GBP"]},
+    {"slug": "performance-review", "name": "Performance review", "keep": [0, 2, 5, 9], "cadence": "Quarterly",
+     "purpose": "Growth against the benchmark and returns by period.", "used_by": ["GGP"]},
+    {"slug": "activity-statement", "name": "Activity statement", "keep": [0, 3, 9], "cadence": "Monthly",
+     "purpose": "Every transaction in the period, with net cash flow.", "used_by": ["GBP", "GGP"]},
+    {"slug": "fund-review", "name": "Fund review", "keep": [0, 6, 7, 9], "cadence": "Semi-annual",
+     "purpose": "Funds by asset class and a side-by-side fund comparison.", "used_by": []},
+    {"slug": "market-letter", "name": "Market commentary letter", "keep": [0, 8, 9], "cadence": "Quarterly",
+     "purpose": "The investment team's commentary and outlook.", "used_by": ["GBP"]},
+]
+
+# Clients: two existing ones (all data), two new ones whose data is only partly there.
+CLIENTS: list[dict[str, Any]] = [
+    {"id": "GBP", "client": "Northwind Family Office", "name": "Global Balanced Portfolio", "segment": "Family office", "new": False},
+    {"id": "GGP", "client": "Woodgrove Foundation", "name": "Global Growth Portfolio", "segment": "Foundation", "new": False},
+    {"id": "CPF", "client": "Contoso Pension Fund", "name": "Contoso Liability-Driven Portfolio", "segment": "Pension", "new": True,
+     "like": "GGP", "benchmark": "BM-GROWTH", "tables": ["portfolios", "allocation", "holdings", "performance", "returns"]},
+    {"id": "FCT", "client": "Fabrikam Charitable Trust", "name": "Fabrikam Endowment Portfolio", "segment": "Foundation", "new": True,
+     "like": "GBP", "benchmark": None, "tables": ["portfolios", "allocation", "transactions", "commentary"]},
+]
+
+
+def client(cid: str) -> dict:
+    for c in CLIENTS:
+        if c["id"] == cid:
+            return c
+    raise KeyError(f"no client '{cid}' (one of: {', '.join(c['id'] for c in CLIENTS)})")
+
+
+@functools.lru_cache(maxsize=1)
+def workbook() -> bytes:
+    from .sample import sample_data_workbook
+
+    return sample_data_workbook([c for c in CLIENTS if c["new"]])
+
+
+@functools.lru_cache(maxsize=None)
+def report(slug: str) -> dict:
+    """{template: bytes, manifest: dict, slides: [titles]} for one inventory report (built once, then cached)."""
+    from pptx import Presentation
+
+    from .analyze import analyze
+    from .ooxml import delete_slide
+    from .sample import build_template, sample_manifest
+
+    spec = next((r for r in REPORTS if r["slug"] == slug), None)
+    if spec is None:
+        raise KeyError(f"no report '{slug}'")
+    base = sample_manifest()
+    prs = Presentation(io.BytesIO(build_template()))
+    if spec["keep"] is not None:
+        for k, s in reversed(list(enumerate(prs.slides))):
+            if k not in spec["keep"]:
+                delete_slide(prs, s)
+    for sh in prs.slides[0].shapes:  # the cover names this report
+        if sh.has_text_frame:
+            for p in sh.text_frame.paragraphs:
+                for run in p.runs:
+                    if run.text.strip() == "QUARTERLY INVESTMENT REPORT":
+                        run.text = spec["name"].upper()
+    buf = io.BytesIO()
+    prs.save(buf)
+    data = buf.getvalue()
+    m = analyze(data, slug, base)["manifest"]
+    m["template"] = slug
+    titles = []
+    for s in Presentation(io.BytesIO(data)).slides:
+        t = next((sh.text_frame.text.strip() for sh in s.shapes if sh.has_text_frame and sh.text_frame.text.strip()
+                  and "{{" not in sh.text_frame.text), "")
+        titles.append(t.title() if t.isupper() else t)
+    return {"template": data, "manifest": m, "slides": titles}
+
+
+def _label(path: str, m: Manifest) -> str:
+    info = m.fields.get(path)
+    if info is not None and getattr(info, "description", ""):
+        return info.description
+    return path.replace("_", " ").replace(".", " · ")
+
+
+TABLES = {"portfolios", "allocation", "transactions", "holdings", "performance", "returns", "funds", "commentary",
+          "portfolio_benchmarks", "benchmarks"}
+_FROM = re.compile(r"\b(?:FROM|JOIN)\s+([A-Za-z_]\w*)", re.I)
+
+
+def _no_rows(out: Any) -> bool:
+    """A table or chart that came back with no real rows (none, or only an empty total row)."""
+    if not isinstance(out, dict) or "rows" not in out:
+        return False
+    sample = out.get("sample") or []
+    return out["rows"] == 0 or (bool(sample) and len(sample) >= out["rows"] and all(
+        set(r) <= {"row_type"} or r.get("row_type") in ("total", "subtotal") for r in sample))
+
+
+@functools.lru_cache(maxsize=64)
+def readiness(slug: str, cid: str) -> dict:
+    """How much of this report the client's data fills: {ready, total, percent, gaps: [{field, label, why, tables}]}."""
+    from .pipeline import journey
+    from .sample import SAMPLE_BINDINGS
+
+    r = report(slug)
+    m = Manifest.model_validate(r["manifest"])
+    j = journey(m, SAMPLE_BINDINGS, workbook(), params={"portfolio_id": cid})
+    fields = [n for n in j["nodes"] if n["id"].startswith("f:") and n.get("required", True)]
+    gaps, needs = [], []
+    for n in fields:
+        rule = n.get("rule") or {}
+        tables = sorted({t for t in _FROM.findall(rule.get("query") or "") if t in TABLES})
+        ok = n.get("status") == "ok" and not _no_rows(n.get("output"))
+        sources = tables or (["client settings"] if rule.get("kind") == "param" else ["typed in"])
+        # what to fix: a failure caused by a missing client setting (the benchmark) is fixed there, not in its table
+        fix = ["client settings"] if not ok and "benchmark" in str(n.get("error") or "").lower() else sources
+        needs.append({"field": n["name"], "label": _label(n["name"], m), "kind": n.get("kind"), "sources": sources,
+                      "fix": fix, "ok": ok})
+        if ok:
+            continue
+        if n.get("status") in ("empty", "ok") or not n.get("error"):
+            why = f"no rows for this client in {', '.join(tables)}" if tables else "comes back empty for this client"
+        else:
+            why = str(n.get("error"))
+            if "benchmark" in why.lower() or n["name"].startswith("benchmark"):
+                why = "no benchmark is set up for this client"
+        gaps.append({"field": n["name"], "label": _label(n["name"], m), "why": why, "tables": tables,
+                     "status": n.get("status")})
+    total = len(fields)
+    ready = total - len(gaps)
+    return {"ready": ready, "total": total, "percent": round(100 * ready / total) if total else 100, "gaps": gaps,
+            "needs": needs}
+
+
+def inventory() -> dict:
+    """The reports and clients, without the files: what a picker shows."""
+    reports = []
+    for spec in REPORTS:
+        r = report(spec["slug"])
+        m = Manifest.model_validate(r["manifest"])
+        reports.append({k: spec[k] for k in ("slug", "name", "purpose", "cadence", "used_by")}
+                       | {"slides": r["slides"], "fields": len(m.tokens) + len([s for s in m.slots if s.type != "toc"])})
+    return {"reports": reports, "clients": [{k: c[k] for k in ("id", "client", "name", "segment", "new")} for c in CLIENTS]}
+
+
+def recommend(cid: str) -> dict:
+    """Every inventory report ranked for this client: data readiness first, then what similar clients receive."""
+    c = client(cid)
+    peers = {p["id"]: p for p in CLIENTS if p["id"] != cid}
+    items = []
+    for spec in REPORTS:
+        rd = readiness(spec["slug"], cid)
+        same = [peers[p]["client"] for p in spec["used_by"] if p in peers and peers[p]["segment"] == c["segment"]]
+        others = [peers[p]["client"] for p in spec["used_by"] if p in peers and peers[p]["segment"] != c["segment"]]
+        reasons = []
+        if rd["percent"] == 100:
+            reasons.append("all the data it needs is there for this client")
+        elif rd["percent"] >= 60:
+            reasons.append(f"{rd['total'] - rd['ready']} of {rd['total']} fields need data first")
+        else:
+            reasons.append(f"most of its data is missing for this client ({rd['ready']} of {rd['total']} fields)")
+        if same:
+            reasons.append(f"sent to {', '.join(same)} ({c['segment'].lower()}, like this client)")
+        elif others:
+            reasons.append(f"sent to {', '.join(others)}")
+        score = rd["percent"] / 100 * 0.75 + (0.25 if same else 0.12 if others else 0)
+        verdict = "ready" if rd["percent"] == 100 else "gaps" if rd["percent"] >= 60 else "missing"
+        items.append({"slug": spec["slug"], "name": spec["name"], "purpose": spec["purpose"], "cadence": spec["cadence"],
+                      "readiness": rd, "peers_same": same, "peers_other": others, "reasons": reasons,
+                      "score": round(score, 3), "verdict": verdict, "current": cid in spec["used_by"]})
+    items.sort(key=lambda x: (-x["score"], x["name"]))
+    return {"client": {k: c[k] for k in ("id", "client", "name", "segment", "new")}, "items": items}
