@@ -278,6 +278,33 @@ Before this, tables and text boxes showed generic "Sample security" or "Revenue 
 
 Detection fix: a table whose data rows all look the same is one "detail" kind, even when one row says "Total". It used to type every row "total".
 
+## Guided journeys (prototypes) and the report inventory
+The full review, the 10 iterations and the recommendation are in `docs/UX-REVIEW.md`. Three prototypes sit under
+**Guided journeys** in the menu: A · Checklist, B · Connection map, C · Assistant plan. Each works from a
+report (the deck open in the editor) or for a client (the demo inventory).
+
+- **Demo inventory** (`otpl/inventory.py`): 6 reports cut from the sample (slides deleted with `ooxml.delete_slide`,
+  cover renamed) and 4 clients. CPF and FCT are new, with partial data:
+  `sample_data_workbook(extra_clients)` writes only the tables they "have". The sample workbook itself is
+  unchanged: tests pin its two portfolios.
+- **Readiness:** the report's data journey for the client (`portfolio_id`). A field counts as filled when its
+  status is ok and a table has real rows, not just an empty total row. Each field reports `sources`, where it
+  comes from, and `fix`, what to fix. A failure caused by the missing benchmark is fixed in the client
+  settings, not in the table.
+- **Recommendation:** readiness × 0.75 + peers. Similar clients (same segment) add 0.25; other clients add 0.12.
+  The UI ticks every ready report, plus any that similar clients get and that are at least 75% there
+  (`defaultChoice`).
+- **Endpoints:** `GET /api/demo/inventory`, `/api/demo/recommend/{client}` and `/api/demo/report/{slug}` (files
+  like `/api/sample`; the data workbook holds every client). Readiness is cached per (report, client), at
+  about 1–1.5 s per client the first time.
+- **Gotchas:**
+  - A report opened from the inventory has `inventory-data.xlsx` as its workbook. The report path offers new
+    clients only then, because the sample workbook doesn't have them.
+  - The home page's "for a client" preference is cleared when a report is opened, or coming back would snap to
+    the client start.
+- **Not real yet:** assigning, scheduling and "Approve" are prototype buttons. Nothing is saved. The next step
+  is to move the inventory onto the library (versions and client pins).
+
 ## Open items / next steps
 0. ON HOLD (Tal is fleshing out the contract first): repeated slides from keyed tables. Today a repeated slide's
    tables are nested in each item (`funds: [{fund_name, top_holdings: [...]}]`), the one non-flat part of the

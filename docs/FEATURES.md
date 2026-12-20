@@ -655,6 +655,27 @@ The library (§13b) stores its metadata in Postgres when hosted. Template files 
 
 Locally, nothing is needed: the library uses SQLite at `.otpl/library.db` and files under `.otpl/objects/`.
 
+## 14b. Guided journeys (prototypes): from a report to its data, or from a client to reports
+**Guided journeys** in the menu (under Prototypes) walks a business user from a report to the data it needs (the
+mapping file) to where that data comes from. Pick where you start:
+- **From a report:** the deck in the editor.
+- **For a client:** reports from the inventory, recommended by how much of each the client's data fills and
+  which similar clients receive it. The home page's **Set up reports for a client** goes straight here.
+
+Then compare three ways of guiding:
+- **A · Checklist:** five steps, each opening the screen that does the work. For a client: pick the client,
+  choose reports (recommended ones ticked), close the gaps (grouped by what to fix, with the owner and a
+  copyable request), preview, assign.
+- **B · Connection map:** slides or reports → the mapping file → data sources. Red lines show what's missing
+  for the chosen client; "Only what's missing" is on by default. Point at a box to trace it, click to keep the
+  trace.
+- **C · Assistant plan:** type what you need ("Set up quarterly reporting for Fabrikam Charitable Trust", "Why
+  isn't Contoso Pension Fund's performance review ready?", "What does this report need?"). Simple rules read it
+  today. The plan lists tasks with an owner (You, Assistant, Data team); nothing changes until you approve.
+
+The inventory and clients are demo data generated in code (`otpl/inventory.py`); assigning is not saved yet. The
+review behind them is in `docs/UX-REVIEW.md`.
+
 ## 15. Interfaces: UI, CLI, API
 
 **UI:** `/` on the deployment, or `uvicorn app:app --reload` locally. The steps are Template → Data → Render → Compare.

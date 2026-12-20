@@ -214,6 +214,40 @@ def sample_file(name: str):
     return Response(data, media_type=mime, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+# ------------------------------------------------------------------ demo report inventory (guided-journey prototypes)
+@app.get("/api/demo/inventory")
+def demo_inventory():
+    """A demo inventory of reports (generated from the sample) and clients, two of them new with partial data."""
+    from .inventory import inventory
+
+    return inventory()
+
+
+@app.get("/api/demo/recommend/{client_id}")
+def demo_recommend(client_id: str):
+    """Every inventory report ranked for a client: how much of it the client's data fills, and who else receives it."""
+    from .inventory import recommend
+
+    try:
+        return recommend(client_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.get("/api/demo/report/{slug}")
+def demo_report(slug: str):
+    """One inventory report, shaped like /api/sample: its manifest, bindings and files (template, data workbook)."""
+    from .inventory import report, workbook
+    from .sample import SAMPLE_BINDINGS, sample_bundle
+
+    try:
+        r = report(slug)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return {"manifest": r["manifest"], "bindings": SAMPLE_BINDINGS, "slides": r["slides"], "payload": sample_bundle()["payload"],
+            "files": {"template": base64.b64encode(r["template"]).decode(), "data": base64.b64encode(workbook()).decode()}}
+
+
 # ------------------------------------------------------------------ authoring
 @app.post("/api/analyze", dependencies=[Depends(require_key)])
 async def analyze_ep(template: UploadFile | None = File(None), name: str = Form(""), base_manifest: str = Form(""),

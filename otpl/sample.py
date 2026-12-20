@@ -565,7 +565,13 @@ def sample_manifest(template: bytes | None = None, variant: str = "v1"):
 # ------------------------------------------------------------------ pull mode: a data workbook + SQL bindings
 
 
-def sample_data_workbook() -> bytes:
+ALL_TABLES = ("portfolios", "allocation", "transactions", "holdings", "performance", "returns", "funds", "commentary")
+
+
+def sample_data_workbook(extra_clients: list[dict] | None = None) -> bytes:
+    """The sample's data as a workbook (one sheet per table). `extra_clients` adds demo clients whose data is only
+    partly there: [{id, name, client, like ("GBP"/"GGP"), tables: [...], benchmark: id | None}] (used by the demo
+    report inventory, so recommendations differ by client)."""
     from openpyxl import Workbook
 
     wb = Workbook()
@@ -592,25 +598,31 @@ def sample_data_workbook() -> bytes:
     sheets["funds"].append(["portfolio_id", "fund", "asset_class", "class_sort", "market_value", "weight", "duration", "yield",
                             "one_year_return", "holdings"])
     sheets["commentary"].append(["portfolio_id", "key", "text"])
-    for pid in ("GBP", "GGP"):
-        d = portfolio_data(pid)
+    clients = [{"id": "GBP", "tables": ALL_TABLES}, {"id": "GGP", "tables": ALL_TABLES}, *(extra_clients or [])]
+    for c in clients:
+        pid, has = c["id"], set(c.get("tables") or ALL_TABLES)
+        d = portfolio_data(c.get("like", pid)) if pid not in ("GBP", "GGP") else portfolio_data(pid)
+        if pid not in ("GBP", "GGP"):
+            d = {**d, "name": c.get("name", d["name"]), "client": c.get("client", d["client"])}
+            if c.get("benchmark"):
+                sheets["portfolio_benchmarks"].append([pid, c["benchmark"], dt.date(2020, 1, 1), None])
         sheets["portfolios"].append([pid, d["name"], d["client"], dt.date.fromisoformat(d["period_end"]), d["market_value"],
                                      d["qtd_return"], d["ytd_return"], d["income"]])
-        for k, a in enumerate(d["allocation"]):
+        for k, a in enumerate(d["allocation"] if "allocation" in has else []):
             sheets["allocation"].append([pid, a["asset_class"], a["market_value"], a["weight"], a["target"], k])
-        for t in d["transactions"]:
+        for t in d["transactions"] if "transactions" in has else []:
             sheets["transactions"].append([pid, dt.date.fromisoformat(t["date"]), t["type"], t["security"], t["quantity"], t["price"], t["amount"]])
-        for h in d["holdings"]:
+        for h in d["holdings"] if "holdings" in has else []:
             sheets["holdings"].append([pid, h["rank"], h["security"], h["sector"], h["market_value"], h["weight"], h["qtd_return"]])
-        for k, m in enumerate(d["months"]):
+        for k, m in enumerate(d["months"] if "performance" in has else []):
             sheets["performance"].append([pid, k, m, "Portfolio", d["portfolio_growth"][k]])
             sheets["performance"].append([pid, k, m, "Benchmark", d["benchmark_growth"][k]])
-        for k, r in enumerate(d["returns"]):
-            sheets["returns"].append([pid, BENCHMARK[pid], k, r["period"], r["portfolio"], r["benchmark"]])
-        for f in d["funds"]:
+        for k, r in enumerate(d["returns"] if "returns" in has else []):
+            sheets["returns"].append([pid, BENCHMARK.get(pid, c.get("benchmark")), k, r["period"], r["portfolio"], r["benchmark"]])
+        for f in d["funds"] if "funds" in has else []:
             sheets["funds"].append([pid, f["fund"], f["asset_class"], CLASS_ORDER.index(f["asset_class"]), f["market_value"], f["weight"],
                                     f["duration"], f["yield"], f["one_year_return"], f["holdings"]])
-        for key in ("market_commentary", "outlook", "disclosures"):
+        for key in ("market_commentary", "outlook", "disclosures") if "commentary" in has else ():
             sheets["commentary"].append([pid, key, d[key]])
     out = io.BytesIO()
     wb.save(out)
