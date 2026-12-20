@@ -170,7 +170,7 @@ export default function App() {
           ". Your data stays loaded. To start from scratch instead, reload the page.");
       } else {
         setPayload(sample);
-        setNotice(`Detected ${a.manifest.slots.length} components and ${a.manifest.tokens.length} placeholders. The example data is the deck's own (each chart's and table's values), so previews look like the design; replace it on 2 · Data.`);
+        setNotice(`Detected ${a.manifest.slots.length} components and ${a.manifest.tokens.length} placeholders. The example data is the deck's own: charts, tables and text boxes keep the values typed in PowerPoint, so previews look like the design. Placeholders get made-up examples. Replace them on 2 · Data.`);
       }
     });
   }

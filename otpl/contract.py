@@ -201,6 +201,10 @@ def _sample_scalar(path: str, fmt: str | None = None) -> Any:
 
 
 def _sample_slot(slot) -> Any:
+    if isinstance(slot, TextSlot) and slot.sample:  # the template's own text: the preview looks like the design
+        return slot.sample
+    if isinstance(slot, TableSlot) and slot.sample and slot.repeat_columns is None:
+        return copy.deepcopy(slot.sample)
     if isinstance(slot, TextSlot):
         return "Revenue grew **12%** month over month. Questions: ops@example.com" if slot.type == "rich_text" else "Sample text"
     if isinstance(slot, TableSlot):
