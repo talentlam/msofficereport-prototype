@@ -77,3 +77,18 @@ def test_oidc_store_uses_presigned_uploads(monkeypatch):
     assert seen["pathname"] == "uploads/deck.pptx"
     bad = c.post("/api/blob/upload", json={"type": "blob.generate-presigned-url", "payload": {"pathname": "outputs/x.pptx"}})
     assert bad.status_code == 400
+
+
+def test_blob_can_be_switched_off(monkeypatch):
+    """OTPL_BLOB=off leaves a connected store unused: uploads stay direct (smaller limit), nothing is written."""
+    monkeypatch.setenv("BLOB_STORE_ID", "store_abc")
+    assert blobstore.enabled()
+    monkeypatch.setenv("OTPL_BLOB", "off")
+    assert not blobstore.enabled() and blobstore.mode() is None
+
+
+def test_only_outputs_and_library_files_can_be_streamed():
+    for bad in ("uploads/x.pptx", "templates/../x.pptx", "fonts/a.ttf", "templates/abc.pptx"):
+        with pytest.raises(ValueError):
+            blobstore.stream_output(bad)
+    assert blobstore.TEMPLATE_PATH.match("templates/" + "a" * 64 + ".pptx")

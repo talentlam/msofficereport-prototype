@@ -93,8 +93,16 @@ async def version_file(slug: str, version: int, L: Library = Depends(lib)):
     """The version's .pptx (large files are streamed through the Blob store)."""
     from . import api, blobstore
 
-    data = await _acall(L.template_bytes(slug, version))
     name = f"{slug}-v{version}.pptx"
+    if getattr(L.objects, "kind", "") == "vercel-blob":
+        # already in the store: stream it from there (one read), never copy it to outputs/ first
+        from fastapi.responses import RedirectResponse
+
+        from .objects import template_key
+
+        sha = _call(L.get_version, slug, version)["template_sha"]
+        return RedirectResponse(f"/api/blob/download?pathname={template_key(sha)}&name={name}", status_code=303)
+    data = await _acall(L.template_bytes(slug, version))
     if api.LIMITED and len(data) > api.MAX_INLINE_OUTPUT:
         from fastapi.responses import RedirectResponse
 

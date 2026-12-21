@@ -66,3 +66,19 @@ def test_uploaded_font_is_measured(tmp_path, monkeypatch):
     assert (tmp_path / "store") in fonts.user_font_dirs()
     st = fonts.font_status("Carlito")
     assert st["status"] == "installed"
+
+
+def test_font_sync_only_runs_before_a_layout(monkeypatch):
+    """Each sync lists the font folder (a billed Blob operation), so calls made while typing never trigger one."""
+    calls = []
+
+    async def fake_sync(force=False):
+        calls.append(1)
+
+    monkeypatch.setattr(fontlib, "sync", fake_sync)
+    c = TestClient(app)
+    c.post("/api/format", json={"value": 1, "format": "currency"})
+    c.post("/api/journey", data={"manifest": "{}"})
+    assert calls == []
+    c.post("/api/render", data={"manifest": "{}"})
+    assert calls == [1]

@@ -186,3 +186,21 @@ def test_renames_in_an_edited_manifest_become_migrations(client, t1, m1, payload
     assert v2["migrations"] == {"summary": "narrative"}
     r = client.post(f"/api/templates/{SLUG}/render", json={"payload": payload, "version": 2}).json()
     assert r["report"]["ok"], r["report"]["findings"]
+
+
+def test_an_identical_file_is_stored_once(client, t1, m1, monkeypatch):
+    """Files are content-addressed: re-uploading the same deck writes nothing (a billed put on Blob)."""
+    from otpl import objects
+
+    puts = []
+    real = objects.LocalObjects.put
+
+    async def counting(self, key, data, content_type=""):
+        puts.append(key)
+        return await real(self, key, data, content_type)
+
+    monkeypatch.setattr(objects.LocalObjects, "put", counting)
+    _create(client, t1, m1)
+    r = client.post(f"/api/templates/{SLUG}/versions", data={"base_version": "1"}, files={"template": ("t1.pptx", t1)})
+    assert r.status_code == 201, r.text
+    assert len(puts) == 1

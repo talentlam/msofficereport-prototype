@@ -28,7 +28,9 @@ from PIL import ImageFont
 from . import blobstore, fonts
 
 MAX_FONT_BYTES = 40 * 1024 * 1024
-SYNC_SECONDS = 30
+# How often an instance re-lists the uploaded fonts. Each list is a billed Blob "advanced operation", so keep it
+# rare: adding or removing a font refreshes the instance that did it at once; others catch up within this time.
+SYNC_SECONDS = float(os.environ.get("OTPL_FONT_SYNC_SECONDS", "900"))
 _NAME = re.compile(r"^(?:fonts/)?([0-9a-f]{16})\.([A-Za-z0-9_-]+)\.(ttf|otf)$")
 
 

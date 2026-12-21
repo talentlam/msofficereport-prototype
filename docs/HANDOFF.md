@@ -305,6 +305,19 @@ report (the deck open in the editor) or for a client (the demo inventory).
 - **Not real yet:** assigning, scheduling and "Approve" are prototype buttons. Nothing is saved. The next step
   is to move the inventory onto the library (versions and client pins).
 
+## Keeping Blob usage low
+Blob bills advanced operations (put, list) at 2,000 a month on Hobby. The biggest consumer was the font sync: it
+listed `fonts/` on every POST to `/api/*`, at most every 30 s per instance. The UI fires `/api/format` and
+`/api/journey` while you type, so that was dozens of lists an hour. Now:
+- the sync runs only before endpoints that lay a deck out (`LAYOUT_PATHS` in `api.py`);
+- it re-lists at most every 15 minutes (`OTPL_FONT_SYNC_SECONDS`; adding or removing a font refreshes the
+  instance that did it at once; other instances catch up within that time);
+- the library writes a template file only when no version already has it (content-addressed);
+- a library download redirects to `/api/blob/download` on the stored `templates/<sha>.pptx`, instead of
+  copying it to `outputs/` first;
+- `OTPL_BLOB=off` leaves a connected store unused.
+Pinned by `tests/test_fontlib.py`, `tests/test_library.py` and `tests/test_blob.py`.
+
 ## Open items / next steps
 0. ON HOLD (Tal is fleshing out the contract first): repeated slides from keyed tables. Today a repeated slide's
    tables are nested in each item (`funds: [{fund_name, top_holdings: [...]}]`), the one non-flat part of the
