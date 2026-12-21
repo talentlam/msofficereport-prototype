@@ -47,7 +47,9 @@ def _store_id() -> str | None:
 
 
 def mode() -> str | None:
-    """'read_write', 'oidc' or None (no store connected)."""
+    """'read_write', 'oidc' or None (no store connected, or OTPL_BLOB=off to leave a connected store unused)."""
+    if os.environ.get("OTPL_BLOB", "").strip().lower() in ("off", "0", "false", "no"):
+        return None
     if _token():
         return "read_write"
     if _store_id():
@@ -195,10 +197,14 @@ async def store_output(name: str, data: bytes, ext: str = "pptx") -> str:
     return res.pathname
 
 
+TEMPLATE_PATH = re.compile(r"^templates/[0-9a-f]{64}\.pptx$")
+
+
 def stream_output(pathname: str):
+    """A rendered output, or a library template file (streamed where it is stored, never copied)."""
     from vercel import blob
 
-    if not OUTPUT_PATH.match(pathname) or ".." in pathname.split("/"):
+    if not (OUTPUT_PATH.match(pathname) or TEMPLATE_PATH.match(pathname)) or ".." in pathname.split("/"):
         raise ValueError("not a rendered output")
     return blob.stream_blob(pathname, access="private")
 

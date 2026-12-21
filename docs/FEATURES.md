@@ -624,6 +624,22 @@ Vercel functions accept about 4.5 MB per request. Without a blob store, files up
 - rendered decks too big to return inline are written back to the store and streamed from `/api/blob/download`
 - a daily cron (`/api/blob/cleanup`, 07:00 UTC) deletes everything under `uploads/` and `outputs/` older than 24 hours
 
+### What uses the store, and what each use costs
+
+Blob bills **advanced operations** (writes and lists; 2,000 a month on Hobby), **simple operations** (reads;
+10,000) and storage. The app keeps them low:
+
+| Use | Folder | When | Operations |
+| --- | --- | --- | --- |
+| Large uploads | `uploads/` | Only for a file over ~4.3 MB, once per file per browser session | 1 write, 1 read per request that needs it |
+| Large outputs | `outputs/` | Only for a deck or PDF too big to return inline (over ~3 MB) | 1 write, 1 read |
+| Library files | `templates/` | Saving a version with a new file; an identical file is not written again | 1 write; a download streams it where it is (1 read), never copies it |
+| Uploaded fonts | `fonts/` | A server instance lists them before the first layout, then at most every 15 minutes (`OTPL_FONT_SYNC_SECONDS`). Calls made while typing (format, journey, bindings) never list | 1 list per instance per 15 min of layout work, plus 1 read per font the first time |
+| Cleanup cron | `uploads/`, `outputs/` | Daily | 2 lists, plus the deletes |
+
+To stop using the store without disconnecting it, set `OTPL_BLOB=off` and redeploy. Uploads are then limited to
+about 4 MB, large decks can't be returned, and the hosted library and font upload have nowhere to keep files.
+
 ### Choosing a free store for the prototype
 
 | Option | Free allowance | Works with this code today? | Good to know |

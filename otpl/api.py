@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import zipfile
 from typing import Any, Optional
 
@@ -60,9 +61,16 @@ class _VercelHeaders:
         await self.inner(scope, receive, send)
 
 
+# Endpoints that lay a deck out (and so measure text with the uploaded fonts). The others, called while typing
+# (format, journey, bindings...), never trigger a font sync, so they cost no Blob operations.
+LAYOUT_PATHS = ("/api/analyze", "/api/template/", "/api/preview/", "/api/components/", "/api/run", "/api/validate",
+                "/api/render", "/api/batch", "/api/diff", "/api/templates")
+
+
 class _UserFonts:
     """Before anything lays a deck out, make the uploaded fonts (Setup → Fonts) available to the estimator and a
-    local LibreOffice. Throttled in fontlib.sync, so this is a no-op on most requests. Added before _VercelHeaders,
+    local LibreOffice. Only on endpoints that lay a deck out, and throttled in fontlib.sync (each sync lists the
+    font folder, a billed Blob operation), so this is a no-op on most requests. Added before _VercelHeaders,
     so it runs inside it (the Blob SDK needs the request's OIDC header)."""
 
     def __init__(self, inner):
@@ -70,7 +78,7 @@ class _UserFonts:
 
     async def __call__(self, scope, receive, send):
         path = scope.get("path", "")
-        if scope["type"] == "http" and scope.get("method") == "POST" and path.startswith("/api/") and not path.startswith("/api/fonts"):
+        if scope["type"] == "http" and scope.get("method") == "POST" and path.startswith(LAYOUT_PATHS):
             from . import fontlib
 
             try:
@@ -949,7 +957,7 @@ async def blob_upload(body: dict):
 
 
 @app.get("/api/blob/download")
-async def blob_download(pathname: str):
+async def blob_download(pathname: str, name: str = ""):
     """Stream a rendered deck that was too big to return inline."""
     from contextlib import AsyncExitStack
 
@@ -966,7 +974,7 @@ async def blob_download(pathname: str):
     except Exception as exc:  # noqa: BLE001 - not found / expired
         await stack.aclose()
         raise HTTPException(404, "not found (outputs are kept for 24 hours)") from exc
-    name = pathname.rsplit("/", 1)[-1]
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", name)[:120] if name.endswith(".pptx") else pathname.rsplit("/", 1)[-1]
     return StreamingResponse(dl, media_type="application/zip" if name.endswith(".zip") else PPTX_MIME, background=BackgroundTask(stack.aclose),
                              headers={"Content-Disposition": f'attachment; filename="{name}"', "X-Content-Type-Options": "nosniff"})
 

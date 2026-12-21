@@ -144,7 +144,7 @@ class Library:
         manifest = manifest or analyze(template, slug)["manifest"]
         manifest = {**Manifest.model_validate(manifest).model_dump(mode="json"), "template": slug, "version": 1}
         sha = sha256(template)
-        await self.objects.put(template_key(sha), template, "application/vnd.openxmlformats-officedocument.presentationml.presentation")
+        await self._store_template(sha, template)
         now = S.now()
         with self.eng.begin() as c:
             if c.execute(sa.select(S.templates.c.id).where(S.templates.c.slug == slug)).first():
@@ -155,6 +155,13 @@ class Library:
                 migrations={}, compat={"level": "initial", "changes": []}, regress=None, note=note,
                 created_at=now, updated_at=now))
         return self.get_version(slug, 1)
+
+    async def _store_template(self, sha: str, template: bytes) -> None:
+        """Files are content-addressed: when a version already uses this file, skip the write (a billed Blob put)."""
+        with self.eng.connect() as c:
+            if c.execute(sa.select(S.versions.c.id).where(S.versions.c.template_sha == sha).limit(1)).first():
+                return
+        await self.objects.put(template_key(sha), template, "application/vnd.openxmlformats-officedocument.presentationml.presentation")
 
     # ------------------------------------------------------------------ versions
     def get_version(self, slug: str, version: int) -> dict:
@@ -194,7 +201,7 @@ class Library:
             if manifest is None:
                 new_manifest = res["manifest"]
             sha = sha256(template)
-            await self.objects.put(template_key(sha), template, "application/vnd.openxmlformats-officedocument.presentationml.presentation")
+            await self._store_template(sha, template)
         if manifest is not None and template is None:
             # renamed in the editor (same shapes, new ids): record migrations so old payloads keep working
             migrations = _merge_migrations(migrations, infer_renames(base["manifest"], manifest))
