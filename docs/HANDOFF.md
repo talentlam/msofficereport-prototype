@@ -310,12 +310,22 @@ Blob bills advanced operations (put, list) at 2,000 a month on Hobby. The bigges
 listed `fonts/` on every POST to `/api/*`, at most every 30 s per instance. The UI fires `/api/format` and
 `/api/journey` while you type, so that was dozens of lists an hour. Now:
 - the sync runs only before endpoints that lay a deck out (`LAYOUT_PATHS` in `api.py`);
-- it re-lists at most every 15 minutes (`OTPL_FONT_SYNC_SECONDS`; adding or removing a font refreshes the
-  instance that did it at once; other instances catch up within that time);
+- it re-reads the font list at most every 15 minutes (`OTPL_FONT_SYNC_SECONDS`; adding or removing a font
+  refreshes the instance that did it at once; other instances catch up within that time);
+- the font list is read from `fonts/index.json` (a get: a simple operation, 10,000 a month on Hobby), never by
+  listing `fonts/`. The folder is listed only when a font is added or removed, or the index is missing (fonts
+  uploaded before it existed: rebuilt once, automatically);
+- every font reader (the sync, Setup → Fonts, `/api/fonts/<id>/file`, the renderer's `list.txt`, `/api/fonts/check`)
+  shares one cached list per instance (`fontlib.listed`). Setup re-reads it at most once a minute; an unknown font
+  id re-reads it at most once a minute, so stray requests can't drive operations up;
 - the library writes a template file only when no version already has it (content-addressed);
 - a library download redirects to `/api/blob/download` on the stored `templates/<sha>.pptx`, instead of
   copying it to `outputs/` first;
+- outputs go to `outputs/` only when too big to return inline (over ~3 MB), and the daily cleanup cron lists
+  just `uploads/` and `outputs/` (two lists a day);
 - `OTPL_BLOB=off` leaves a connected store unused.
+Gotcha: a font file written to `fonts/` by hand (not through `/api/fonts`) shows up only after the next add or
+remove, or once `fonts/index.json` is deleted.
 Pinned by `tests/test_fontlib.py`, `tests/test_library.py` and `tests/test_blob.py`.
 
 ## Open items / next steps

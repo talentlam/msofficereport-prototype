@@ -8,8 +8,11 @@
 - the browser preview loads them as web fonts from GET /api/fonts/{id}/file.
 
 Storage: the Vercel Blob store under `fonts/` when one is connected, else a local folder (OTPL_FONT_STORE, default
-.otpl/fonts). Each font's name and style are kept in its file name, so listing needs no index file.
-Orchestration only: the engine never imports this.
+.otpl/fonts). Each font's name and style are kept in its file name. On Blob, `fonts/index.json` also lists them:
+reading it is a cheap "simple operation", while listing the folder is a billed "advanced operation" (2,000 a month
+on Hobby), so the folder is listed only when a font is added or removed (or the index is missing).
+Every reader (font files, the Setup list, the renderer's list, the sync before a layout) shares one cached list
+per instance (`listed`). Orchestration only: the engine never imports this.
 """
 from __future__ import annotations
 
@@ -103,10 +106,28 @@ class LocalFonts:
         (self.root / meta["key"]).unlink(missing_ok=True)
 
 
+INDEX = "fonts/index.json"
+
+
 class BlobFonts:
     kind = "vercel-blob"
 
     async def list(self) -> list[dict]:
+        """The fonts, from the index file (one simple operation). Rebuilt from the folder only if it's missing."""
+        from vercel import blob
+
+        try:
+            res = await blob.get_blob(INDEX, access="private")
+        except blob.BlobNotFoundError:
+            return await self.reindex()
+        try:
+            keys = json.loads(res.body)
+        except ValueError:
+            return await self.reindex()
+        return _sorted(m for m in (_decode(k) for k in keys if isinstance(k, str)) if m)
+
+    async def reindex(self) -> list[dict]:
+        """List the folder (an advanced operation) and rewrite the index (another). Only after a change."""
         from vercel import blob
 
         out = []
@@ -114,7 +135,10 @@ class BlobFonts:
             m = _decode(item.pathname)
             if m:
                 out.append(m)
-        return sorted(out, key=lambda m: (m["family"].lower(), m["style"]))
+        out = _sorted(out)
+        await blob.put_blob(INDEX, json.dumps([m["key"] for m in out]).encode(), access="private",
+                            allow_overwrite=True, content_type="application/json")
+        return out
 
     async def put(self, key: str, data: bytes) -> None:
         from vercel import blob
@@ -133,6 +157,10 @@ class BlobFonts:
         await blob.delete_blob([f"fonts/{meta['key']}"])
 
 
+def _sorted(rows) -> list[dict]:
+    return sorted(rows, key=lambda m: (m["family"].lower(), m["style"]))
+
+
 def default_store():
     """Blob store when connected (hosted), else a local folder. None when hosted without a store."""
     if blobstore.enabled():
@@ -144,6 +172,37 @@ def default_store():
     return LocalFonts()
 
 
+# ------------------------------------------------------------------ one cached list per instance
+_listed: dict = {"at": float("-inf"), "rows": None}
+# A font id not in the cached list may have been added on another instance: look again, but at most this often,
+# so requests for unknown ids can't drive up Blob operations.
+MISS_RECHECK_SECONDS = 60.0
+
+
+async def listed(store, max_age: float | None = None) -> list[dict]:
+    """The uploaded fonts, re-read from the store at most every `max_age` seconds (default SYNC_SECONDS).
+    A local folder is always read directly: it costs nothing."""
+    if not isinstance(store, BlobFonts):
+        return await store.list()
+    age = SYNC_SECONDS if max_age is None else max_age
+    if _listed["rows"] is None or time.monotonic() - _listed["at"] >= age:
+        _remember(await store.list())
+    return _listed["rows"]
+
+
+def _remember(rows: list[dict]) -> None:
+    _listed.update(at=time.monotonic(), rows=rows)
+
+
+def _changed(rows: list[dict] | None = None) -> None:
+    """After an add or remove on this instance: refresh the cache and the local copies right away."""
+    if rows is None:
+        _listed.update(at=float("-inf"), rows=None)
+    else:
+        _remember(rows)
+    _synced["at"] = 0.0
+
+
 async def add(store, data: bytes, filename: str = "") -> dict:
     info = inspect_font(data, filename)
     fid = hashlib.sha256(data).hexdigest()[:16]
@@ -153,21 +212,26 @@ async def add(store, data: bytes, filename: str = "") -> dict:
     meta = {**info, "id": fid, "filename": os.path.basename(filename or "")[:80], "size": len(data)}
     key = f"{fid}.{_encode(meta)}.{info['ext']}"
     await store.put(key, data)
-    _synced["at"] = 0.0
+    _changed(await store.reindex() if isinstance(store, BlobFonts) else None)
     return {**(_decode(key) or {}), "duplicate": False}
 
 
 async def find(store, fid: str) -> dict:
-    for m in await store.list():
+    rows = await listed(store)
+    if not any(m["id"] == fid for m in rows) and isinstance(store, BlobFonts):
+        rows = await listed(store, MISS_RECHECK_SECONDS)
+    for m in rows:
         if m["id"] == fid:
             return m
     raise KeyError(fid)
 
 
 async def remove(store, fid: str) -> dict:
-    m = await find(store, fid)
+    m = next((r for r in await store.list() if r["id"] == fid), None)
+    if m is None:
+        raise KeyError(fid)
     await store.remove(m)
-    _synced["at"] = 0.0
+    _changed(await store.reindex() if isinstance(store, BlobFonts) else None)
     return m
 
 
@@ -193,7 +257,7 @@ async def sync(force: bool = False) -> Path | None:
     d = local_dir()
     d.mkdir(parents=True, exist_ok=True)
     try:
-        wanted = {m["key"]: m for m in await store.list()}
+        wanted = {m["key"]: m for m in await listed(store, 0 if force else None)}
     except Exception:  # noqa: BLE001 - never fail a render because the font list is unreachable
         return d
     have = {p.name for p in d.iterdir()}

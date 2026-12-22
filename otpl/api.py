@@ -381,7 +381,7 @@ async def preview_check_ep(fonts: str = ""):
     fams = [f.strip() for f in fonts.split(",") if f.strip()]
     if not fams:
         store = fontlib.default_store()
-        fams = list(dict.fromkeys([m["family"] for m in (await store.list() if store else [])] + ["Calibri"]))
+        fams = list(dict.fromkeys([m["family"] for m in (await fontlib.listed(store) if store else [])] + ["Calibri"]))
     return await run_in_threadpool(check, fams)
 
 

@@ -42,7 +42,8 @@ def _renderer_auth(authorization: Optional[str] = Header(default=None), x_api_ke
 async def list_fonts():
     """Uploaded fonts, where they're stored, and what the renderer needs to fetch them."""
     store = fontlib.default_store()
-    return {"fonts": await store.list() if store else [], "storage": store.kind if store else None,
+    # The Setup page: at most a minute behind fonts added on another instance (the read is a cheap index file).
+    return {"fonts": await fontlib.listed(store, 60) if store else [], "storage": store.kind if store else None,
             "renderer_auth": bool(os.environ.get("OTPL_GOTENBERG_USER") and os.environ.get("OTPL_GOTENBERG_PASSWORD")),
             "list_path": "/api/fonts/list.txt"}
 
@@ -71,7 +72,7 @@ async def delete_font(fid: str):
 async def font_list():
     """For the renderer's start command: one `<file name> <download path>` per line."""
     store = fontlib.default_store()
-    rows = await store.list() if store else []
+    rows = await fontlib.listed(store) if store else []
     return "".join(f"{fontlib.safe_filename(m)} /api/fonts/{m['id']}/file\n" for m in rows)
 
 

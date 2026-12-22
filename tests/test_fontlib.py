@@ -82,3 +82,77 @@ def test_font_sync_only_runs_before_a_layout(monkeypatch):
     assert calls == []
     c.post("/api/render", data={"manifest": "{}"})
     assert calls == [1]
+
+
+def test_blob_font_reads_use_the_index_not_a_folder_listing(monkeypatch):
+    """On Blob, listing the font folder is a billed advanced operation (2,000 a month on Hobby). Reading fonts —
+    Setup, font files, the renderer's list, a sync before a layout — reads `fonts/index.json` (a simple operation)
+    and shares one cached list; only adding or removing a font lists the folder."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from vercel import blob
+
+    files: dict[str, bytes] = {}
+    ops = {"list": 0, "put": 0, "get": 0, "delete": 0}
+
+    async def query_blobs(prefix=""):
+        ops["list"] += 1
+        for k in sorted(files):
+            if k.startswith(prefix):
+                yield SimpleNamespace(pathname=k)
+
+    async def put_blob(pathname, body, **kw):
+        ops["put"] += 1
+        files[pathname] = bytes(body)
+        return SimpleNamespace(pathname=pathname)
+
+    async def get_blob(pathname, **kw):
+        ops["get"] += 1
+        if pathname not in files:
+            raise blob.BlobNotFoundError("not found")
+        return SimpleNamespace(body=files[pathname])
+
+    async def delete_blob(pathnames, **kw):
+        ops["delete"] += 1
+        for p in [pathnames] if isinstance(pathnames, str) else pathnames:
+            files.pop(p, None)
+
+    for name, fn in (("query_blobs", query_blobs), ("put_blob", put_blob), ("get_blob", get_blob), ("delete_blob", delete_blob)):
+        monkeypatch.setattr(blob, name, fn)
+    store = fontlib.BlobFonts()
+    monkeypatch.setattr(fontlib, "default_store", lambda: store)
+    fontlib._changed()
+
+    async def scenario():
+        added = await fontlib.add(store, CARLITO, "Carlito-Bold.ttf")
+        # Adding lists the folder (twice for the very first font: the index doesn't exist yet) and writes the index.
+        assert ops["list"] <= 2 and fontlib.INDEX in files
+        before = dict(ops)
+        for _ in range(50):  # many layouts, Setup visits and font downloads
+            await fontlib.sync()
+            await fontlib.listed(store)
+            await fontlib.find(store, added["id"])
+        assert ops["list"] == before["list"] and ops["put"] == before["put"]  # no advanced operations at all
+        with pytest.raises(KeyError):  # unknown ids look again at most once a minute, from the index
+            for _ in range(20):
+                await fontlib.find(store, "0000000000000000")
+        assert ops["list"] == before["list"]
+
+        # Another instance (fresh cache) reads the index, not the folder.
+        fontlib._changed()
+        assert [m["family"] for m in await fontlib.listed(store)] == ["Carlito"]
+        assert ops["list"] == before["list"]
+
+        # A missing index (fonts uploaded before it existed) is rebuilt once from the folder.
+        files.pop(fontlib.INDEX)
+        fontlib._changed()
+        assert [m["id"] for m in await fontlib.listed(store)] == [added["id"]]
+        assert ops["list"] == before["list"] + 1 and fontlib.INDEX in files
+
+        await fontlib.remove(store, added["id"])
+        assert await fontlib.listed(store) == [] and json.loads(files[fontlib.INDEX]) == []
+
+    import json
+    asyncio.run(scenario())
+    fontlib._changed()
