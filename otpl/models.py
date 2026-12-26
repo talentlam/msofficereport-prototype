@@ -242,6 +242,24 @@ class HeaderFooterSpec(_Model):
     header: Optional[str] = Field(None, description="Header text along the top edge (PowerPoint slides have no header placeholder)")
 
 
+class CoverPlace(_Model):
+    """A slide whose content is a shared cover design: redrawn on every run from the version in force."""
+    page: str = Field(description="Which shared cover (its id)")
+    slide_id: int
+    fields: dict[str, str] = Field(default_factory=dict, description="The cover's lines: report, title, client, date. Text with {{placeholders}}")
+
+
+class DisclosurePlace(_Model):
+    """A text box filled with the shared disclosures that apply to the client and the report, not from the data."""
+    slot: str
+
+
+class SharedPages(_Model):
+    """Pages this report takes from the shared set (otpl/shared.py) instead of holding itself."""
+    cover: Optional[CoverPlace] = None
+    disclosures: Optional[DisclosurePlace] = None
+
+
 FIELD_TYPES = ("text", "number", "currency", "percent", "date", "boolean", "rich_text", "table", "chart", "image", "list")
 
 
@@ -270,6 +288,7 @@ class Manifest(_Model):
     name_colors: dict[str, str] = Field(default_factory=dict, description="Colours by name for every chart in the deck: a slice, bar or series called e.g. 'Equity' takes this colour wherever it appears (theme name like 'accent4', or '#RRGGBB'); names match ignoring case")
     static_shapes: list[Locator] = Field(default_factory=list, description="Shapes the author marked fixed: the analyzer makes no slot of them (kept across re-uploads by slide position and shape id)")
     header_footer: Optional[HeaderFooterSpec] = Field(None, description="The deck's header & footer, applied to every slide that doesn't opt out")
+    shared: Optional[SharedPages] = Field(None, description="Cover and disclosures that come from the shared pages; the data doesn't send them")
     fields: dict[str, FieldInfo] = Field(default_factory=dict, description="Per data field (contract path; table columns as `slot[].column`): description, type, example, notes. Missing entries are suggested")
 
     @model_validator(mode="after")
@@ -279,6 +298,11 @@ class Manifest(_Model):
         if extra:
             self.optional_tokens = [*self.optional_tokens, *extra]
         return self
+
+    @property
+    def shared_slot(self) -> str | None:
+        """The text box the shared disclosures fill (not part of what the data sends)."""
+        return self.shared.disclosures.slot if self.shared and self.shared.disclosures else None
 
     def slot(self, slot_id: str):
         for s in self.slots:

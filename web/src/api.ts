@@ -40,13 +40,11 @@ export class ApiError extends Error {}
 
 async function handle(res: Response): Promise<Response> {
   if (res.ok) return res;
-  let detail: string;
+  let detail = await res.text(); // a server error may not be JSON
   try {
-    const body = await res.json();
+    const body = JSON.parse(detail);
     detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail ?? body, null, 2);
-  } catch {
-    detail = await res.text();
-  }
+  } catch { /* plain text: show it as it is */ }
   throw new ApiError(`${res.status}: ${detail}`);
 }
 

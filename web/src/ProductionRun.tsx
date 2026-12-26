@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { b64ToFile, download, getBlob, Json, postForm, PPTX } from "./api";
 import { Badge, FilePick, SlideView } from "./components";
 
-export function ProductionRun({ template, manifest, bindings, dataWb, setDataWb, run }: {
+export function ProductionRun({ template, manifest, bindings, dataWb, setDataWb, run, shared }: { shared?: string;
   template: File; manifest: Json; bindings: string; dataWb: File | null; setDataWb: (f: File) => void;
   run: <T>(label: string, fn: () => Promise<T>) => Promise<T | undefined>;
 }) {
@@ -36,7 +36,7 @@ export function ProductionRun({ template, manifest, bindings, dataWb, setDataWb,
     await run(`Rendering ${values.length} deck(s)`, async () => {
       setPreview(null);
       const r = await postForm("/api/batch", {
-        template, manifest: JSON.stringify(manifest), bindings, data: dataWb ?? undefined, param, values: JSON.stringify(values),
+        template, manifest: JSON.stringify(manifest), bindings, data: dataWb ?? undefined, param, values: JSON.stringify(values), shared,
       });
       setResult(r);
       setZip(r.zip_b64 ? b64ToFile(r.zip_b64, r.filename, "application/zip") : r.download ? await getBlob(r.download) : null);

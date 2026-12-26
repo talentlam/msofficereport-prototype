@@ -325,15 +325,16 @@ def catalog(workbook: bytes | None) -> dict[str, Any]:
 
 
 def run(template: bytes, manifest: Manifest, bindings: str | dict, workbook: bytes | None = None,
-        params: dict | None = None, payload: dict | None = None, *, apis: dict | None = None, qa: bool = False):
+        params: dict | None = None, payload: dict | None = None, *, apis: dict | None = None, qa: bool = False, pages=None):
     """One report, the whole pipeline for real: run settings -> parameters -> queries -> report data -> render.
 
     Strict: a parameter that can't be worked out or a query that fails stops the run with an error naming it.
-    `payload` holds values typed in the data form; fields with a rule replace them. Returns (deck, report, record)
+    `payload` holds values typed in the data form; fields with a rule replace them. `pages` (shared.Pages) fills the
+    report's shared cover and disclosures. Returns (deck, report, record)
     where the record has the parameter trace, the query log and the report data that was rendered."""
     from .contract import validate_payload
     from .data import _put, resolve_bindings
-    from .engine import render
+    from .shared import render_with
 
     trace: list[dict] = []
     produced, log = resolve_bindings(bindings, workbook, params, trace=trace, apis=apis)
@@ -341,7 +342,7 @@ def run(template: bytes, manifest: Manifest, bindings: str | dict, workbook: byt
     for k, v in _leaves(produced):
         _put(data, k, v)
     errors = validate_payload(manifest, data)
-    deck, rep = render(template, manifest, data, qa=qa, validate_ooxml=True)
+    deck, rep = render_with(pages, template, manifest, data, qa=qa, validate_ooxml=True)
     return deck, rep, {"params": [{**t, "value": plain(t.get("value"))} for t in trace], "log": log, "payload": data, "errors": errors}
 
 

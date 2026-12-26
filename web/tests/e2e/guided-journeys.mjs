@@ -24,13 +24,15 @@ try {
     await page.getByRole("button", { name: "Set up reports for a client" }).click();
     await page.getByRole("radio", { name: /For a client/ }).waitFor();
     assert.equal(await page.getByLabel("Client").first().inputValue(), "");
-    await page.getByText("0 of 5 done").waitFor();
+    await page.getByText("0 of 6 done").waitFor();
   });
 
   await check("checklist: reports are recommended by the client's data and peers; gaps are grouped by what to fix", async () => {
     await page.getByLabel("Client").first().selectOption("FCT");
     await page.getByText("Activity statement").first().waitFor({ timeout: 30000 });
     await page.getByRole("button", { name: /Use these 3 reports/ }).click();
+    await page.getByLabel("Region").selectOption("US"); // it decides their disclosures, and wasn't filled in
+    await page.getByRole("button", { name: /^Next: close the data gaps/ }).click();
     const gaps = page.locator(".gj-table").first();
     await gaps.getByText("Client settings").waitFor();
     // returns is blocked by the missing benchmark: fixed in the settings, so the data team is asked for one table
@@ -64,10 +66,10 @@ try {
     await page.getByRole("tab", { name: /Checklist/ }).click();
     await page.getByRole("button", { name: /Preview the first deck/ }).click();
     await page.locator(".gj-plain li", { hasText: "Performance review" }).getByRole("button", { name: "Open in the editor" }).click();
-    await page.getByText(/from the report inventory with Fabrikam Charitable Trust's data/).waitFor({ timeout: 60000 });
+    await page.getByRole("button", { name: "Preview for" }).filter({ hasText: "Fabrikam Charitable Trust" }).waitFor({ timeout: 60000 });
     await page.getByRole("button", { name: /Guided journeys/ }).click();
     await page.getByRole("button", { name: /Try it for a client/ }).click();
-    await page.getByText("77%").first().waitFor({ timeout: 30000 });
+    await page.getByText("75%").first().waitFor({ timeout: 30000 });
     await shot("report-path");
   });
 } finally {

@@ -117,6 +117,8 @@ def contract_schema(m: Manifest) -> dict:
     for slot in m.slots:
         if isinstance(slot, TocSlot):
             continue  # filled by the engine after pagination, not from the payload
+        if slot.id == m.shared_slot:
+            continue  # filled from the shared pages
         sch = copy.deepcopy(_slot_schema(slot, m))
         if slot.description:
             sch = {**sch, "description": slot.description}
@@ -258,7 +260,7 @@ def sample_payload(m: Manifest) -> dict:
         if not path.startswith("item."):
             put(out, path, _sample_scalar(path, m.token_formats.get(path)))
     for slot in m.slots:
-        if slot.locator.slide_id not in repeats and not isinstance(slot, TocSlot):
+        if slot.locator.slide_id not in repeats and not isinstance(slot, TocSlot) and slot.id != m.shared_slot:
             out[slot.id] = _sample_slot(slot)
     for sid, rpath in repeats.items():
         item = {}
@@ -282,7 +284,7 @@ def contract_summary(m: Manifest) -> dict[str, dict]:
     for path in m.tokens:
         out[path] = {"kind": "scalar", "required": path not in m.optional_tokens}
     for s in m.slots:
-        if isinstance(s, TocSlot):
+        if isinstance(s, TocSlot) or s.id == m.shared_slot:
             continue
         key = f"{repeats[s.locator.slide_id]}[].{s.id}" if s.locator.slide_id in repeats else s.id
         info: dict[str, Any] = {"kind": s.type, "required": not s.optional and s.locator.slide_id not in conditional}
@@ -313,6 +315,9 @@ def diff_contracts(base: Manifest, cand: Manifest, renames: dict[str, str] | Non
 
     for path, info in a.items():
         new_path = renames.get(path, path)
+        if new_path not in b and new_path == cand.shared_slot:
+            add(path, "now_shared", "none", "filled from the shared pages: the data can stop sending it")
+            continue
         if new_path not in b:
             add(path, "removed", "breaking", f"{info['kind']} no longer in the template")
             continue
@@ -347,7 +352,7 @@ def diff_contracts(base: Manifest, cand: Manifest, renames: dict[str, str] | Non
         if path not in a and path not in inverse:
             add(path, "added", "breaking" if info["required"] else "additive",
                 "new required field: existing payloads will fail" if info["required"] else "new optional field")
-    level = "breaking" if any(c["level"] == "breaking" for c in changes) else "additive" if changes else "none"
+    level = "breaking" if any(c["level"] == "breaking" for c in changes) else "additive" if any(c["level"] != "none" for c in changes) else "none"
     return {"level": level, "changes": changes}
 
 

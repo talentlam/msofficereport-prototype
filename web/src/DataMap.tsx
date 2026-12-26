@@ -207,8 +207,8 @@ function ColumnMap({ shape, bubble, series, map, setMap }: { shape: string; bubb
   );
 }
 
-export function DataMap({ manifest, setManifest, analysis, template, payload, setPayload, bindings, setBindings, dataWb, setDataWb, dev }: {
-  manifest: Json; setManifest: (m: Json) => void; analysis: Json; template: File | null; payload: Json; setPayload: (p: Json) => void;
+export function DataMap({ shared, manifest, setManifest, analysis, template, payload, setPayload, bindings, setBindings, dataWb, setDataWb, dev }: {
+  shared?: string; manifest: Json; setManifest: (m: Json) => void; analysis: Json; template: File | null; payload: Json; setPayload: (p: Json) => void;
   bindings: string; setBindings: (b: string) => void; dataWb: File | null; setDataWb: (f: File) => void; dev: boolean;
 }) {
   const [map, setMap] = useState<Json>(null);
@@ -254,7 +254,7 @@ export function DataMap({ manifest, setManifest, analysis, template, payload, se
     if (!template || !map) return;
     setBusy("Rendering a deck from the output"); setErr(null);
     try {
-      const r = await postForm("/api/render", { template, manifest: JSON.stringify(manifest), payload: JSON.stringify(map.payload) });
+      const r = await postForm("/api/render", { template, manifest: JSON.stringify(manifest), payload: JSON.stringify(map.payload), shared });
       const name = `${manifest.template}-${Object.values(map.params).join("-") || "rules"}.pptx`;
       const f = r.file_b64 ? b64ToFile(r.file_b64, name, PPTX) : new File([await getBlob(r.download)], name, { type: PPTX });
       setDeck({ file: f, preview: r.preview, report: r.report });

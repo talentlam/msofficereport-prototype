@@ -15,6 +15,10 @@ export const ICONS: Record<string, ReactNode> = {
   data: <S><ellipse cx="12" cy="6" rx="7" ry="2.8" /><path d="M5 6v12c0 1.6 3.1 2.8 7 2.8s7-1.2 7-2.8V6" /><path d="M5 12c0 1.6 3.1 2.8 7 2.8s7-1.2 7-2.8" /></S>,
   // a page with a play mark: produce the deck
   render: <S><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5" /><path d="M10.8 11.5v6l4.6-3z" /></S>,
+  // a calendar page with a tick: goes out on a day
+  release: <S><rect x="4" y="5" width="16" height="15" rx="1.5" /><path d="M4 9.5h16M8.5 3v4M15.5 3v4" /><path d="M8.8 14.6l2.2 2.2 4.2-4.2" /></S>,
+  // one page feeding several: kept once, used by many
+  shared: <S><rect x="8.5" y="3" width="7" height="8" rx="1" /><path d="M12 11v3M5.5 17v-3h13v3" /><rect x="3.5" y="17" width="4" height="4" rx=".6" /><rect x="10" y="17" width="4" height="4" rx=".6" /><rect x="16.5" y="17" width="4" height="4" rx=".6" /><path d="M12 14v3" /></S>,
   // two overlapping pages: version A vs version B
   compare: <S><rect x="3" y="3.5" width="10.5" height="13.5" rx="1.5" /><rect x="10.5" y="7" width="10.5" height="13.5" rx="1.5" /><path d="M13.5 12.5h4.5M13.5 15.5h3" /></S>,
   // books on a shelf: saved templates and versions

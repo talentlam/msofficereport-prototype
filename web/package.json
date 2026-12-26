@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "node --test tests/*.test.ts",
-    "e2e": "node tests/e2e/placeholder-popover.mjs && node tests/e2e/data-journey.mjs && node tests/e2e/data-journey-prototypes.mjs && node tests/e2e/fields-and-missing.mjs && node tests/e2e/guided-journeys.mjs"
+    "e2e": "node tests/e2e/placeholder-popover.mjs && node tests/e2e/data-journey.mjs && node tests/e2e/data-journey-prototypes.mjs && node tests/e2e/fields-and-missing.mjs && node tests/e2e/guided-journeys.mjs && node tests/e2e/shared-pages.mjs"
   },
   "dependencies": {
     "@fontsource/carlito": "^5.3.0",

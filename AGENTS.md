@@ -57,7 +57,7 @@ uvicorn app:app --reload                    # UI at http://127.0.0.1:8000, API d
 cd web && npm install && npm run build      # rebuilds the UI into public/ (commit the result)
 cd web && npm run dev                       # UI dev server, proxies /api to :8000
 cd web && npm test                         # UI unit tests (node --test, no packages)
-cd web && npm run e2e                      # browser checks: placeholder popover, data journey + prototypes, guided journeys (needs the app on :8000)
+cd web && npm run e2e                      # browser checks: placeholder popover, data journey + prototypes, guided journeys, shared pages (needs the app on :8000)
 otpl --help                                 # CLI: sample, analyze, contract, render, validate, diff, fidelity
 ```
 Library tests on Postgres: `OTPL_TEST_POSTGRES=postgresql://user@host:port/postgres pytest -q tests/test_library.py`.
@@ -79,6 +79,7 @@ Render QA, visual diffs and high-fidelity previews need LibreOffice (`soffice`) 
 | Parameters (before SQL) | `otpl/params.py`, `otpl/formula.py`; spec and agent guide `docs/PARAMETERS.md` |
 | Run pipeline, data journey | `otpl/pipeline.py` (`journey()` dry run, `run()` settings -> deck); UI `web/src/Journey.tsx`; as a graph of steps (prototypes) `web/src/dagModel.ts`, `DagShared.tsx`, `DagGraph.tsx`, `DagPull.tsx`, `DagRecipe.tsx` |
 | Guided journeys (prototypes), report inventory | `otpl/inventory.py` (demo reports and clients, readiness, recommendations; `/api/demo/*`); UI `web/src/Guided.tsx`, `web/src/guidedModel.ts`; review `docs/UX-REVIEW.md` |
+| Shared pages (covers, disclosures), effective dates, releases | `otpl/shared.py` (pure), `otpl/api_shared.py`, `otpl/estate.py` (made-up clients); UI `web/src/SharedArea.tsx`, `SharedParts.tsx`, `ReportShared.tsx`, `Release.tsx`, `sharedModel.ts`, `useShared.ts` |
 | Rendering | `otpl/engine.py`, `otpl/render.py`, `otpl/layout.py`, `otpl/text.py`, `otpl/styles.py`, `otpl/ooxml.py` |
 | Template edits | `otpl/template_edit.py`, `otpl/manifest_ops.py`, `otpl/components.py` |
 | Change management | `otpl/diff.py`, `otpl/qa.py` |

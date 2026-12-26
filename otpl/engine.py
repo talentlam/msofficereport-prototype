@@ -124,6 +124,10 @@ def render(template: bytes, manifest: Manifest, payload: dict, *, validate: bool
                     and (value is T.MISSING or value is None or value == "")):
                 value = slot.missing_text  # no value in the data: the set text, filled (and fitted) like any other
                 report.add("info", "slot_default_text", f"no data: shows its set text “{slot.missing_text}”", slot.id, src_id)
+            if value is T.MISSING and slot.id == manifest.shared_slot:
+                clear_optional_slot(sh, slot)  # the caller didn't put the shared pages in: never send the deck without saying so
+                report.add("error", "shared_missing", "the shared disclosures were not filled in", slot.id, src_id)
+                continue
             if value is T.MISSING:
                 if not slot.optional:
                     report.add("error", "slot_missing", "no data for required slot", slot.id, src_id)

@@ -9,6 +9,7 @@ import { deletePath, getPath, setPath } from "./placeholders";
 const SAY: Record<string, (c: Json) => string> = {
   added: (c) => `New field ${c.path}${c.level === "breaking" ? " (required): the data must now include it" : " (optional)"}`,
   removed: (c) => `${c.path} is no longer used; the data can stop sending it`,
+  now_shared: (c) => `${c.path} now comes from the shared pages; the data can stop sending it`,
   renamed: (c) => `${c.path} is now called ${String(c.detail).match(/'([^']+)'/)?.[1] ?? "something else"}: data sent under the old name no longer fits${c.moved ? ` (its ${c.moved} moved with it)` : ""}`,
   type_changed: (c) => `${c.path} changed kind (${c.detail}): the data must change shape`,
   now_required: (c) => `${c.path} is now required`,
@@ -56,7 +57,7 @@ export function ContractChange({ manifest, resetKey, open, bindings, setBindings
       prev.current = manifest;
       postJson("/api/contract/diff", { base, manifest }).then(async (d) => {
         const moved = Object.keys(d.renames ?? {}).length ? await follow(d.renames) : {};
-        if (d.changes?.length) setChanges((cs) => [...cs, ...d.changes.map((c: Json) => ({ ...c, moved: moved[c.path] }))].slice(-8));
+        if (d.level !== "none") setChanges((cs) => [...cs, ...d.changes.map((c: Json) => ({ ...c, moved: moved[c.path] }))].slice(-8));
       }).catch(() => {});
     }, 500);
     return () => clearTimeout(t);

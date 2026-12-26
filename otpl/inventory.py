@@ -20,17 +20,17 @@ from .models import Manifest
 
 # Reports in the demo inventory: which template slides (by position in the sample) each one keeps.
 REPORTS: list[dict[str, Any]] = [
-    {"slug": "quarterly-investment-report", "name": "Quarterly investment report", "keep": None, "cadence": "Quarterly",
+    {"slug": "quarterly-investment-report", "cover": "house-cover", "name": "Quarterly investment report", "keep": None, "cadence": "Quarterly",
      "purpose": "The full pack: summary, activity, holdings, performance, funds and commentary.", "used_by": ["GBP", "GGP"]},
-    {"slug": "portfolio-snapshot", "name": "Portfolio snapshot", "keep": [0, 2, 4, 9], "cadence": "Monthly",
+    {"slug": "portfolio-snapshot", "cover": "plain-cover", "name": "Portfolio snapshot", "keep": [0, 2, 4, 9], "cadence": "Monthly",
      "purpose": "Value, allocation and the top 10 holdings on one page.", "used_by": ["GBP"]},
-    {"slug": "performance-review", "name": "Performance review", "keep": [0, 2, 5, 9], "cadence": "Quarterly",
+    {"slug": "performance-review", "cover": "house-cover", "name": "Performance review", "keep": [0, 2, 5, 9], "cadence": "Quarterly",
      "purpose": "Growth against the benchmark and returns by period.", "used_by": ["GGP"]},
-    {"slug": "activity-statement", "name": "Activity statement", "keep": [0, 3, 9], "cadence": "Monthly",
+    {"slug": "activity-statement", "cover": "plain-cover", "name": "Activity statement", "keep": [0, 3, 9], "cadence": "Monthly",
      "purpose": "Every transaction in the period, with net cash flow.", "used_by": ["GBP", "GGP"]},
-    {"slug": "fund-review", "name": "Fund review", "keep": [0, 6, 7, 9], "cadence": "Semi-annual",
+    {"slug": "fund-review", "cover": "private-cover", "name": "Fund review", "keep": [0, 6, 7, 9], "cadence": "Semi-annual",
      "purpose": "Funds by asset class and a side-by-side fund comparison.", "used_by": []},
-    {"slug": "market-letter", "name": "Market commentary letter", "keep": [0, 8, 9], "cadence": "Quarterly",
+    {"slug": "market-letter", "cover": "private-cover", "name": "Market commentary letter", "keep": [0, 8, 9], "cadence": "Quarterly",
      "purpose": "The investment team's commentary and outlook.", "used_by": ["GBP"]},
 ]
 
@@ -57,6 +57,14 @@ def workbook() -> bytes:
     from .sample import sample_data_workbook
 
     return sample_data_workbook([c for c in CLIENTS if c["new"]])
+
+
+@functools.lru_cache(maxsize=1)
+def bindings() -> str:
+    """The sample's SQL rules without the disclosures: in the inventory's reports those come from the shared pages."""
+    from .sample import SAMPLE_BINDINGS
+
+    return SAMPLE_BINDINGS.split("  disclosures:\n")[0]
 
 
 @functools.lru_cache(maxsize=None)
@@ -88,6 +96,11 @@ def report(slug: str) -> dict:
     data = buf.getvalue()
     m = analyze(data, slug, base)["manifest"]
     m["template"] = slug
+    toc = next((x["locator"]["slide_id"] for x in m["slots"] if x["type"] == "toc"), None)
+    ids = [x["slide_id"] for x in m["slides"] if x["slide_id"] != toc]
+    m["shared"] = {"cover": {"page": spec["cover"], "slide_id": ids[0], "fields": {
+        "report": spec["name"].upper(), "title": "{{portfolio.name}}", "client": "Prepared for {{client.name}}",
+        "date": "Period ending {{period.end|date:%B %d, %Y}}"}}, "disclosures": {"slot": "disclosures"}}
     titles = []
     for s in Presentation(io.BytesIO(data)).slides:
         t = next((sh.text_frame.text.strip() for sh in s.shapes if sh.has_text_frame and sh.text_frame.text.strip()
@@ -121,11 +134,10 @@ def _no_rows(out: Any) -> bool:
 def readiness(slug: str, cid: str) -> dict:
     """How much of this report the client's data fills: {ready, total, percent, gaps: [{field, label, why, tables}]}."""
     from .pipeline import journey
-    from .sample import SAMPLE_BINDINGS
 
     r = report(slug)
     m = Manifest.model_validate(r["manifest"])
-    j = journey(m, SAMPLE_BINDINGS, workbook(), params={"portfolio_id": cid})
+    j = journey(m, bindings(), workbook(), params={"portfolio_id": cid})
     fields = [n for n in j["nodes"] if n["id"].startswith("f:") and n.get("required", True)]
     gaps, needs = [], []
     for n in fields:
@@ -155,12 +167,14 @@ def readiness(slug: str, cid: str) -> dict:
 
 def inventory() -> dict:
     """The reports and clients, without the files: what a picker shows."""
+    from .contract import contract_summary
+
     reports = []
     for spec in REPORTS:
         r = report(spec["slug"])
         m = Manifest.model_validate(r["manifest"])
         reports.append({k: spec[k] for k in ("slug", "name", "purpose", "cadence", "used_by")}
-                       | {"slides": r["slides"], "fields": len(m.tokens) + len([s for s in m.slots if s.type != "toc"])})
+                       | {"slides": r["slides"], "fields": len(contract_summary(m))})
     return {"reports": reports, "clients": [{k: c[k] for k in ("id", "client", "name", "segment", "new")} for c in CLIENTS]}
 
 

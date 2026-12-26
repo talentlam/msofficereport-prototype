@@ -271,7 +271,7 @@ The file is also checked against PowerPoint's file format, so it opens without a
 
 ## 5. Save and publish it
 
-Go to **5 · Library** and click **Save as new template**. Then:
+Go to **6 · Library** and click **Save as new template**. Then:
 
 1. **Add the current payload** saves this month's data as *golden data*. It becomes the test case for every future change.
 2. **Run regression** renders the template with the golden data and checks it works.
@@ -288,7 +288,7 @@ The check gives one of three results:
 
 ## Every month
 
-1. **5 · Library** → **Open in editor** on the published version.
+1. **6 · Library** → **Open in editor** on the published version.
 2. **2 · Data**: paste the new numbers, or upload the filled-in workbook. Watch the preview.
 3. **3 · Render** → **Download .pptx**.
 
@@ -301,7 +301,7 @@ If your data team has connected the template to a database, step 2 is done for y
 ## Changing the template later
 
 1. Edit the deck in PowerPoint (colours, layout, a new chart), or change settings in the app.
-2. Upload the new deck (step 1) or make your changes, then in **5 · Library** click **Save edits as a new draft**.
+2. Upload the new deck (step 1) or make your changes, then in **6 · Library** click **Save edits as a new draft**.
 3. **Run regression.** It tests the change against all golden data and shows exactly what's different.
 4. **Publish.** If anything goes wrong, **Make published** on the previous version switches back instantly.
 
