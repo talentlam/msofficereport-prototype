@@ -312,7 +312,8 @@ report (the deck open in the editor) or for a client (the demo inventory).
 - An approved change starts on its **effective date** (the day the deck goes out counts) and can be tried before it.
 - `otpl/shared.py` is pure: `resolve()` (what applies, with reasons) -> `compose()` (puts it into template, manifest,
   payload) -> the unchanged `engine.render()`. `render_with(pages, ...)` wraps them. Storage and HTTP: `api_shared.py`,
-  table `shared_docs` (one row per revision). No database (the hosted app today): the browser keeps the document and
+  table `shared_docs` (one row per revision). The hosted app has Postgres, so shared pages are
+  saved there for everyone (releases and filled-in client details stay in the browser). No database: the browser keeps the document and
   sends it as `doc`.
 - A client detail that a rule needs and nobody filled in is "unknown", never "no": the deck is an error and held back.
 - `audience: {"clients": []}` is nobody; `{}` is everybody. Approval needs a passing test of the same content hash.
