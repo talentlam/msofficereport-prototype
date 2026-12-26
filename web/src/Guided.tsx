@@ -9,9 +9,15 @@ import { Badge } from "./components";
 import { useGraph } from "./DagShared";
 import { defaultChoice, fieldLabel, gapsAcross, Need, needsFromJourney, ownerOf, parseBrief, RecItem, slidesOf, SlideInfo, Source, sourceLabel, sourcesOf } from "./guidedModel";
 
+import { ClientDetails, type Resolved, WhyList } from "./ReportShared";
+import { type Client as ClientFacts, day, plural, suggestStart } from "./sharedModel";
+import type { SharedStore } from "./useShared";
+import { postJson } from "./api";
+
 type Go = (step: string, sub?: string) => void;
 export type GuidedProps = { prefer?: { start: "report" | "client"; n: number } | null; manifest: Json; analysis: Json; bindings: string; dataWb: File | null; payload: Json; deckName?: string;
-  loadSample: () => Promise<void>; openReport: (slug: string, clientId?: string) => Promise<void>; go: Go };
+  loadSample: () => Promise<void>; openReport: (slug: string, clientName?: string, clientId?: string) => Promise<void>; go: Go; store: SharedStore;
+  addWording: (c: ClientFacts, on: string, reports: string[]) => void };
 type Client = { id: string; client: string; name: string; segment: string; new: boolean };
 type Inventory = { reports: { slug: string; name: string; purpose: string; cadence: string; used_by: string[]; slides: string[]; fields: number }[]; clients: Client[] };
 type Proto = "A" | "B" | "C";
@@ -81,7 +87,7 @@ export function GuidedStep(p: GuidedProps) {
   const { rec, busy } = useRecommend(start === "client" && cid ? cid : null);
   const tryOk = fromInventory(p) || !inv || inv.clients.some((x) => x.id === tryCid && !x.new);
   const deck = useDeckNeeds(p, tryOk ? tryCid : "GBP");
-  const open = (slug: string, id: string) => { setTryCid(id); setStart("report"); void p.openReport(slug, clientName(inv, id)); };
+  const open = (slug: string, id: string) => { setTryCid(id); setStart("report"); void p.openReport(slug, clientName(inv, id), id); };
   const ctx: Ctx = { p, inv, rec, busy, deck, cid, setCid, tryCid: tryOk ? tryCid : "GBP", setTryCid, start, open };
 
   return (
@@ -135,7 +141,8 @@ function fromInventory(p: GuidedProps) { return p.dataWb?.name === "inventory-da
 function clientName(inv: Inventory | null, id: string) { return inv?.clients.find((c) => c.id === id)?.client ?? id; }
 
 // ------------------------------------------------------------------------------------------------ A · Checklist
-type Milestone = { key: string; title: string; what: string; done: boolean; summary: React.ReactNode; body: React.ReactNode };
+type Milestone = { stay?: boolean; // filling it in doesn't close it: the result shows inside
+  key: string; title: string; what: string; done: boolean; summary: React.ReactNode; body: React.ReactNode };
 
 function Checklist(c: Ctx) {
   return c.start === "report" ? <MilestoneList key="report" items={reportMilestones(c)} /> : <ClientChecklist {...c} />;
@@ -162,7 +169,8 @@ function MilestoneList({ items }: { items: Milestone[] }) {
               <span className="gj-step-title"><b>{m.title}</b><small>{m.what}</small></span>
               <span className="gj-step-sum">{m.summary}</span>
             </button>
-            {openKey === m.key && <div className="gj-step-body">{m.body}</div>}
+            {openKey === m.key && <div className="gj-step-body" onChange={m.stay ? () => setOpen(m.key) : undefined} onClick={m.stay ? () => setOpen(m.key) : undefined}>{m.body}
+              {m.stay && m.done && firstOpen > i && <div className="row"><button onClick={(e) => { e.stopPropagation(); setOpen(null); }}>Next: {items[firstOpen].title.toLowerCase()}</button></div>}</div>}
           </li>
         ))}
       </ol>
@@ -234,7 +242,10 @@ function clientMilestones(c: Ctx): Milestone[] {
   const sel = items.filter((i) => chosen.has(i.slug));
   const gaps = gapsAcross(sel);
   const [assigned, setAssigned] = useState(false);
+  const [first, setFirst] = useState(suggestStart(c.p.store.today)); // the first decks: shared pages are the ones in force that day
   const cl = rec?.client;
+  const facts = useFacts(c.p.store, cl?.id ?? "", sel.map((i) => i.slug), first);
+  const missing = facts.c ? [!facts.c.region && "region", !facts.c.type && "client type", !facts.c.holds?.length && "what they invest in"].filter(Boolean) as string[] : [];
   const like = cl && !cl.new ? null : inv?.clients.find((x) => rec?.items.some((i) => i.peers_same.includes(x.client)));
   return [
     { key: "client", title: "Pick the client", what: "Who the reports are for.", done: !!cl,
@@ -251,6 +262,14 @@ function clientMilestones(c: Ctx): Milestone[] {
           <span className="muted small">Ticked to start: every report that's ready, and ones similar clients get that are mostly there.</span></div>
       </>,
     },
+    { key: "details", stay: true, title: "Confirm the client's details", what: "Three facts decide which disclosures they get. Nothing to pick by hand.", done: confirmed && !!facts.c && missing.length === 0,
+      summary: !facts.c ? null : missing.length ? <Badge tone="warn">{missing.join(", ")} missing</Badge> : <span className="muted small">{plural(facts.pages.length, "disclosure")}</span>,
+      body: facts.c ? <>
+        <ClientDetails c={facts.c} store={c.p.store} set={(d) => c.p.store.setDetails(facts.c!.id, d)} />
+        <div className="sp-field"><label>First decks go out on <input type="date" min={c.p.store.today} value={first} onChange={(e) => e.target.value && setFirst(e.target.value)} /></label></div>
+        {facts.r && <><p className="small"><b>{cl?.client} will get {plural(facts.r.disclosures.length, "disclosure")}</b>{facts.r.unknown.length > 0 && <>; {facts.r.unknown.length} can't be decided until the details are filled in</>}. The cover and contents fill themselves.</p><WhyList r={facts.r} /></>}
+        <p className="muted small">They need extra wording? <button className="link" onClick={() => c.p.addWording(facts.c!, first, sel.map((i) => i.slug))}>Add a disclosure for {cl?.client} only</button></p>
+      </> : <p className="muted small">Pick a client first.</p> },
     { key: "gaps", title: "Close the data gaps", what: "Fix each missing source once; every report that uses it fills.", done: confirmed && sel.length > 0 && gaps.length === 0,
       summary: <span className="muted small">{gaps.length ? `${gaps.length} to fix` : sel.length ? "none" : ""}</span>,
       body: gaps.length === 0 ? <p className="small good">Nothing missing: the chosen reports fill completely for {cl?.client}.</p> : <SourceGaps gaps={gaps} who={cl?.client ?? ""} />,
@@ -265,14 +284,37 @@ function clientMilestones(c: Ctx): Milestone[] {
         {sel.length === 0 && <p className="muted small">Choose at least one report first.</p>}
       </> },
     { key: "assign", title: "Assign and schedule", what: "Each period the reports run for this client automatically.", done: assigned,
-      summary: assigned ? <Badge tone="good">assigned</Badge> : null,
+      summary: assigned ? <Badge tone="good">{`from ${day(first)}`}</Badge> : null,
       body: <>
         <p className="small">{sel.length ? <>Assign <b>{sel.map((i) => `${i.name} (${i.cadence.toLowerCase()})`).join(", ")}</b> to {cl?.client}.</> : "Choose reports first."}
-          {gaps.length > 0 && <> Reports with gaps still run: missing parts show their set text until the data arrives.</>}</p>
-        <div className="row"><button disabled={!sel.length || assigned} onClick={() => setAssigned(true)}>{assigned ? "Assigned (prototype)" : `Assign ${sel.length} report${sel.length === 1 ? "" : "s"}`}</button>
+          {gaps.length > 0 && <> Reports with gaps still run: missing parts show their set text until the data arrives.</>}
+          {sel.length > 0 && <> First decks go out on <b>{day(first)}</b>, then every period.</>}</p>
+        {missing.length > 0 && <p className="sp-warn">Fill in {missing.join(" and ")} first: without it nobody can say which disclosures {cl?.client} needs, so the decks would be held back.</p>}
+        <div className="row"><button disabled={!sel.length || assigned || missing.length > 0} onClick={() => { setAssigned(true); if (facts.c) c.p.store.setDetails(facts.c.id, { reports: [...new Set([...(facts.c.reports ?? []), ...sel.map((i) => i.slug)])] }); }}>{assigned ? "Assigned (prototype)" : `Assign ${sel.length} report${sel.length === 1 ? "" : "s"}`}</button>
           <span className="muted small">Prototype: nothing is saved.</span></div>
       </> },
   ];
+}
+
+/** The client's details (with what was filled in here) and the shared pages their chosen reports would carry. */
+function useFacts(store: SharedStore, id: string, reports: string[], on: string) {
+  const [base, setBase] = useState<ClientFacts | null>(null);
+  const [r, setR] = useState<Resolved | null>(null);
+  useEffect(() => { let live = true; setBase(null); if (id) getJson(`/api/clients/${id}`).then((x) => { if (live) setBase(x); }).catch(() => {}); return () => { live = false; }; }, [id]);
+  const c = useMemo(() => (base ? { ...base, ...store.details[base.id] } : null), [base, store.details]);
+  const key = JSON.stringify([c, reports, on]);
+  useEffect(() => {
+    if (!c || !reports.length) { setR(null); return; }
+    let live = true;
+    Promise.all(reports.map((report) => postJson("/api/shared/resolve", { report, client: c, on, doc: store.sent }) as Promise<Resolved>)).then((all) => {
+      if (!live) return;
+      const by = <T extends { id: string }>(pick: (x: Resolved) => T[]) => [...new Map(all.flatMap(pick).map((d) => [d.id, d])).values()];
+      const yes = by((x) => x.disclosures), maybe = by((x) => x.unknown).filter((d) => !yes.some((y) => y.id === d.id));
+      setR({ ...all[0], disclosures: yes, unknown: maybe, left_out: by((x) => x.left_out).filter((d) => ![...yes, ...maybe].some((y) => y.id === d.id)) });
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [key, store.doc]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { c, r, pages: r?.disclosures ?? [] };
 }
 
 /** The chosen reports for a client (remembered per browser): the recommended ones to start with. */

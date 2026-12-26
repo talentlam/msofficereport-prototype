@@ -32,8 +32,15 @@ function getPath(obj: Json, path: string): Json {
   return v;
 }
 
-export function Journey({ manifest, template, bindings, setBindings, dataWb, payload, setPayload, analysis, goTo }: {
-  manifest: Json; template: File | null; bindings: string; setBindings: (b: string) => void; dataWb: File | null; payload: Json;
+/** The shared pages follow the client the run is set up for. */
+function forRun(shared: string | undefined, config: Record<string, unknown>): string | undefined {
+  if (!shared) return undefined;
+  const s = JSON.parse(shared), id = config.portfolio_id;
+  return typeof id === "string" && id && s.client?.id !== id && s.client?.like !== id ? JSON.stringify({ ...s, client: id }) : shared;
+}
+
+export function Journey({ shared, manifest, template, bindings, setBindings, dataWb, payload, setPayload, analysis, goTo }: {
+  shared?: string; manifest: Json; template: File | null; bindings: string; setBindings: (b: string) => void; dataWb: File | null; payload: Json;
   setPayload: (p: Json) => void; analysis: Json; goTo: (t: Tab) => void;
 }) {
   const [settings, setSettings] = useState<Record<string, string>>({});
@@ -261,7 +268,7 @@ export function Journey({ manifest, template, bindings, setBindings, dataWb, pay
   async function renderNow() {
     setRenderErr(null); setRendered(null);
     try {
-      const r = await postForm("/api/run", { template: template ?? undefined, manifest: JSON.stringify(manifest), bindings, params: JSON.stringify(config), payload: JSON.stringify(payload ?? {}), data: dataWb ?? undefined });
+      const r = await postForm("/api/run", { template: template ?? undefined, manifest: JSON.stringify(manifest), bindings, params: JSON.stringify(config), payload: JSON.stringify(payload ?? {}), data: dataWb ?? undefined, shared: forRun(shared, config) });
       setRendered(r);
     } catch (e) { setRenderErr(String((e as Error).message ?? e)); }
   }

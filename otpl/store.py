@@ -77,6 +77,14 @@ golden = sa.Table(
     sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
 )
 
+shared_docs = sa.Table(  # covers and disclosures shared by every report: one row per saved revision, never overwritten
+    "shared_docs", metadata,
+    sa.Column("rev", sa.Integer, primary_key=True),
+    sa.Column("doc", sa.JSON, nullable=False),
+    sa.Column("change", sa.String(400), nullable=False, default=""),
+    sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+)
+
 renders = sa.Table(
     "renders", metadata,
     sa.Column("id", sa.Integer, primary_key=True),

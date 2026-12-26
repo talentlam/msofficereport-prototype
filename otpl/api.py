@@ -64,7 +64,7 @@ class _VercelHeaders:
 # Endpoints that lay a deck out (and so measure text with the uploaded fonts). The others, called while typing
 # (format, journey, bindings...), never trigger a font sync, so they cost no Blob operations.
 LAYOUT_PATHS = ("/api/analyze", "/api/template/", "/api/preview/", "/api/components/", "/api/run", "/api/validate",
-                "/api/render", "/api/batch", "/api/diff", "/api/templates")
+                "/api/render", "/api/batch", "/api/diff", "/api/templates", "/api/shared/try", "/api/shared/page")
 
 
 class _UserFonts:
@@ -245,14 +245,14 @@ def demo_recommend(client_id: str):
 @app.get("/api/demo/report/{slug}")
 def demo_report(slug: str):
     """One inventory report, shaped like /api/sample: its manifest, bindings and files (template, data workbook)."""
-    from .inventory import report, workbook
-    from .sample import SAMPLE_BINDINGS, sample_bundle
+    from .inventory import bindings, report, workbook
+    from .sample import sample_bundle
 
     try:
         r = report(slug)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
-    return {"manifest": r["manifest"], "bindings": SAMPLE_BINDINGS, "slides": r["slides"], "payload": sample_bundle()["payload"],
+    return {"manifest": r["manifest"], "bindings": bindings(), "slides": r["slides"], "payload": sample_bundle()["payload"],
             "files": {"template": base64.b64encode(r["template"]).decode(), "data": base64.b64encode(workbook()).decode()}}
 
 
@@ -307,6 +307,7 @@ async def template_edit_ep(template: UploadFile | None = File(None), ops: str = 
 @app.post("/api/template/display", dependencies=[Depends(require_key)])
 async def template_display_ep(template: UploadFile | None = File(None), template_blob: str = Form(""),
                               payload: str = Form(""), locale: str = Form("en-US"), manifest: str = Form(""),
+                              shared: str = Form("", description="Show the report's shared cover and disclosures in place, JSON {client, on, doc}"),
                               format: str = Query("json", pattern="^(json|pptx)$")):
     """A preview copy of the template where each {{placeholder}} shows as a coloured ‹name›, so it's easy to see
     what is filled from data and what is fixed text. With `payload` (JSON), placeholders show their formatted
@@ -316,7 +317,13 @@ async def template_display_ep(template: UploadFile | None = File(None), template
     p = _json(payload, "payload") if payload else None
     m = _manifest(manifest) if manifest else None
     try:
-        data = display_copy(await _read(template, "template", blob_ref=template_blob), p if isinstance(p, dict) else None, locale, m)
+        tpl = await _read(template, "template", blob_ref=template_blob)
+        pages = _shared(m, shared) if shared and m else None
+        if pages:
+            from .shared import resolve, show_in_template
+
+            tpl = show_in_template(tpl, m, resolve(pages.doc, m, pages.client, pages.on, pages.trial))
+        data = display_copy(tpl, p if isinstance(p, dict) else None, locale, m)
     except Exception as exc:  # noqa: BLE001 - the UI says what went wrong instead of silently showing raw slides
         raise HTTPException(400, f"could not build the preview copy: {type(exc).__name__}: {exc}") from exc
     if format == "pptx":
@@ -792,7 +799,7 @@ async def journey_ep(manifest: str = Form(...), bindings: str = Form(""), params
 @app.post("/api/run", dependencies=[Depends(require_key)])
 async def run_ep(template: UploadFile | None = File(None), manifest: str = Form(...), bindings: str = Form(...),
                  params: str = Form(""), payload: str = Form(""), data: UploadFile | None = File(None),
-                 template_blob: str = Form(""), data_blob: str = Form(""),
+                 template_blob: str = Form(""), data_blob: str = Form(""), shared: str = Form(""),
                  format: str = Query("json", pattern="^(json|pptx)$"), preview: bool = Query(True)):
     """One report, end to end: run settings (`params`, JSON) -> parameters (looked up, computed) -> SQL queries ->
     report data -> rendered deck. The first problem stops the run and is returned as a 400 naming its step.
@@ -804,12 +811,15 @@ async def run_ep(template: UploadFile | None = File(None), manifest: str = Form(
     tpl = await _read(template, "template", blob_ref=template_blob)
     wb = await _read(data, "data workbook", required=False, blob_ref=data_blob)
     try:
-        deck, rep, record = run(tpl, m, bindings, wb, _json(params, "params", {}), _json(payload, "payload", {}))
+        pages = _shared(m, shared)
+        deck, rep, record = run(tpl, m, bindings, wb, _json(params, "params", {}), _json(payload, "payload", {}), pages=pages)
     except Exception as exc:  # noqa: BLE001 - parameter, SQL and YAML problems go back to the caller
         raise HTTPException(400, f"{type(exc).__name__}: {exc}") from exc
     out = await render_response(deck, rep, m.template, format, preview)
     if isinstance(out, dict):
         out["run"] = record
+        if pages:
+            out["shared"] = pages.used
     return out
 
 
@@ -829,31 +839,44 @@ def params_functions_ep():
 # ------------------------------------------------------------------ render
 @app.post("/api/validate", dependencies=[Depends(require_key)])
 async def validate_ep(template: UploadFile | None = File(None), manifest: str = Form(...), payload: str = Form(""),
-                      payload_file: UploadFile | None = File(None), template_blob: str = Form(""), payload_file_blob: str = Form("")):
+                      payload_file: UploadFile | None = File(None), template_blob: str = Form(""), payload_file_blob: str = Form(""),
+                      shared: str = Form("")):
     """Dry run: contract validation + full render in memory; returns the report (page plans, warnings) without the file."""
-    from .engine import render
+    from .shared import render_with
 
     m = _manifest(manifest)
     p = await _payload(m, payload, payload_file, payload_file_blob)
-    _, rep = render(await _read(template, "template", blob_ref=template_blob), m, p, validate_ooxml=True)
+    _, rep = render_with(_shared(m, shared), await _read(template, "template", blob_ref=template_blob), m, p, validate_ooxml=True)
     return rep.model_dump(mode="json")
 
 
 @app.post("/api/render", dependencies=[Depends(require_key)])
 async def render_ep(template: UploadFile | None = File(None), manifest: str = Form(...), payload: str = Form(""),
                     payload_file: UploadFile | None = File(None), template_blob: str = Form(""), payload_file_blob: str = Form(""),
+                    shared: str = Form("", description="For a report with shared pages, JSON {client, on, trial, doc}: who the deck is for and the day it goes out (default today)"),
                     format: str = Query("json", pattern="^(json|pptx)$"), qa: bool = Query(False), preview: bool = Query(True)):
     """Render a deck.
 
     format=json returns {report, preview, file_b64 | download}: outputs too big to inline are stored in Blob and
     `download` is a URL to stream them. format=pptx returns the file (or redirects to the Blob download).
     """
-    from .engine import render
+    from .shared import render_with
 
     m = _manifest(manifest)
     p = await _payload(m, payload, payload_file, payload_file_blob)
-    data, rep = render(await _read(template, "template", blob_ref=template_blob), m, p, qa=qa, validate_ooxml=True)
-    return await render_response(data, rep, m.template, format, preview)
+    pages = _shared(m, shared)
+    data, rep = render_with(pages, await _read(template, "template", blob_ref=template_blob), m, p, qa=qa, validate_ooxml=True)
+    out = await render_response(data, rep, m.template, format, preview)
+    if pages and isinstance(out, dict):
+        out["shared"] = pages.used
+    return out
+
+
+def _shared(m: Manifest, spec: str):
+    """The shared pages of a run (shared.Pages), or None when the report has none of its own places for them."""
+    from .api_shared import pages_for
+
+    return pages_for(m, _json(spec, "shared", {}))
 
 
 async def render_response(data: bytes, rep, name: str, format: str, preview: bool):
@@ -905,7 +928,7 @@ async def batch_plan(bindings: str = Form(...), data: UploadFile | None = File(N
 @app.post("/api/batch", dependencies=[Depends(require_key)])
 async def batch_ep(template: UploadFile | None = File(None), manifest: str = Form(...), bindings: str = Form(...),
                    data: UploadFile | None = File(None), param: str = Form(...), values: str = Form(...),
-                   template_blob: str = Form(""), data_blob: str = Form(""),
+                   template_blob: str = Form(""), data_blob: str = Form(""), shared: str = Form(""),
                    format: str = Query("json", pattern="^(json|zip)$")):
     """Production-style run: for each value of `param` (e.g. each portfolio), run the SQL bindings against the
     data workbook (standing in for the warehouse), validate and render. Returns per-run results and a zip of
@@ -919,7 +942,7 @@ async def batch_ep(template: UploadFile | None = File(None), manifest: str = For
     tpl = await _read(template, "template", blob_ref=template_blob)
     wb = await _read(data, "data workbook", blob_ref=data_blob)
     try:
-        zbytes, runs = batch_render(tpl, m, bindings, wb, param, vals)
+        zbytes, runs = batch_render(tpl, m, bindings, wb, param, vals, pages=_shared(m, shared))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     name = f"{m.template}-batch"
@@ -1030,6 +1053,9 @@ app.include_router(_library_router)
 from .api_fonts import router as _fonts_router  # noqa: E402
 
 app.include_router(_fonts_router)
+from .api_shared import router as _shared_router  # noqa: E402
+
+app.include_router(_shared_router)
 
 
 @app.exception_handler(ValueError)

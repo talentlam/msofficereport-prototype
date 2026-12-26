@@ -114,3 +114,30 @@ Guardrails:
 - It calls the same public `/api/*` endpoints as the UI.
 - It never computes or invents business figures: numbers come from the data.
 - Every approval goes in the activity log.
+
+## Shared pages and releases: iterations
+Each one was screenshotted in the running app and challenged: would a new user understand it, for a report that goes
+to 1 client and for one that goes to 5,000?
+
+| # | What was tried | What was wrong | What changed |
+|---|---|---|---|
+| 1 | List of shared pages | Couldn't tell what needs attention | "Coming up" with drafts and scheduled changes on top |
+| 2 | Disclosure for 1,633 clients | Opening "Change it" already made a draft | A draft is kept only once something differs |
+| 3 | Who it reaches, try, approve | Nobody checks 1,633 decks | One deck per group of clients who see the same (19 decks) |
+| 4 | New report from a deck | "Link or copy?" confuses | An offer, "Use the shared ones"; no link/copy choice |
+| 5 | Disclosure for 1 client | Four steps for one client is too many | Three steps: straight to their deck, before and after |
+| 6 | New report for 1 client | It asked for version 2 right after releasing | A "Scheduled" screen saying what happens and when |
+| 7 | Standard report, 5,000 clients | 27 clients with no region blocked everyone | They are listed and held back; everyone else goes ahead |
+| 8 | A few clients first | The list showed ids | Names, and "everyone else from ..." |
+| 9 | Custom report | Compared with the wrong version | Compared with what the client gets today |
+| 10 | Start screen | Reports released here couldn't be found again | "Live reports", with what's coming up |
+| 11 | Standard report, one client wants a change | Would have changed it for 5,000 | "Only some clients": they get a report of their own |
+| 12 | Onboarding, a detail missing | Assigning was possible anyway | Blocked, naming the detail |
+| 13 | Withdrawing a page | The words said "change" | Own wording and date |
+| 14 | Phone width | Tables ran off the side | They wrap |
+| 15 | Extra wording from onboarding | The internal name was printed in the client's deck; no way back | "Additional information", and back to the client |
+| 16 | Cover with a change already scheduled | A new change would undo it; a colour change showed as "no change" | Starts from the scheduled one; slides are compared by looks |
+| 17 | Uploaded deck | The typed client name would go to every client | It becomes a placeholder; missing paragraphs can be kept |
+| 18 | Sending it to every client | Everyone would get the numbers typed in the deck | Blocked until data is connected |
+| 19 | Filling in the region | The step closed at once, hiding the result | Stays open with the disclosures and why, then "Next" |
+| 20 | Client with incomplete data | The last client's numbers stayed under the new name | Only their own numbers; what's missing is named |

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { b64ToFile, Json, postForm, PPTX } from "./api";
 import { Badge, SlideView } from "./components";
 
-export function LivePreview({ template, manifest, payload }: { template: File; manifest: Json; payload: Json }) {
+export function LivePreview({ template, manifest, payload, shared }: { shared?: string; template: File; manifest: Json; payload: Json }) {
   const [on, setOn] = useState(true);
   const [state, setState] = useState<{ busy: boolean; result: Json; file: Blob | null; error: string | null }>({ busy: false, result: null, file: null, error: null });
   const seq = useRef(0);
@@ -14,7 +14,7 @@ export function LivePreview({ template, manifest, payload }: { template: File; m
     const t = setTimeout(async () => {
       setState((s) => ({ ...s, busy: true }));
       try {
-        const r = await postForm("/api/render", { template, manifest: JSON.stringify(manifest), payload: JSON.stringify(payload) });
+        const r = await postForm("/api/render", { template, manifest: JSON.stringify(manifest), payload: JSON.stringify(payload), shared });
         if (id !== seq.current) return; // a newer edit is already on its way
         let file: Blob | null = null;
         if (r.file_b64) file = b64ToFile(r.file_b64, r.filename, PPTX);
@@ -25,7 +25,7 @@ export function LivePreview({ template, manifest, payload }: { template: File; m
       }
     }, 900);
     return () => clearTimeout(t);
-  }, [on, template, manifest, payload]);
+  }, [on, template, manifest, payload, shared]);
 
   const rep = state.result?.report;
   const errors = rep?.findings?.filter((f: Json) => f.level === "error") ?? [];

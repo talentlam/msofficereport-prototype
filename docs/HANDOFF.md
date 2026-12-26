@@ -305,6 +305,27 @@ report (the deck open in the editor) or for a client (the demo inventory).
 - **Not real yet:** assigning, scheduling and "Approve" are prototype buttons. Nothing is saved. The next step
   is to move the inventory onto the library (versions and client pins).
 
+## Shared pages, effective dates, releases (decided with the product owner)
+- The rule for users: "Shared things are changed in one place. Everything else in your report is yours." No link/copy
+  choice, no widget library, no popularity ranking (slides other than covers, contents and disclosures are reused 3-4
+  times in 100,000 reports; whole packs are what gets reused).
+- An approved change starts on its **effective date** (the day the deck goes out counts) and can be tried before it.
+- `otpl/shared.py` is pure: `resolve()` (what applies, with reasons) -> `compose()` (puts it into template, manifest,
+  payload) -> the unchanged `engine.render()`. `render_with(pages, ...)` wraps them. Storage and HTTP: `api_shared.py`,
+  table `shared_docs` (one row per revision). No database (the hosted app today): the browser keeps the document and
+  sends it as `doc`.
+- A client detail that a rule needs and nobody filled in is "unknown", never "no": the deck is an error and held back.
+- `audience: {"clients": []}` is nobody; `{}` is everybody. Approval needs a passing test of the same content hash.
+- A new draft starts from the latest approved version, including a scheduled one, or it would undo it.
+- A shared cover adds its own placeholders to `manifest.tokens`; re-analysis must keep them (`_carry_shared`).
+- `otpl/estate.py` is a made-up estate (5,002 clients, 29 without a region) for the prototype only.
+- `/api/clients/{id}/data` never fills gaps with another client's numbers: it returns `missing`.
+- In tests, don't unset `OTPL_DATABASE_URL`: that falls back to the developer's `.otpl/library.db`. Patch
+  `api_shared._engine` for "no database".
+- Open: PowerPoint upload for a shared cover; sign-in for approvals; releases on the server instead of the browser;
+  a pilot's later date isn't tested separately; a placeholder used only on the deck's old cover is still asked for;
+  a chart given an empty list of rows gives an Open XML validation warning (seen for a client with no performance data).
+
 ## Keeping Blob usage low
 Blob bills advanced operations (put, list) at 2,000 a month on Hobby. The biggest consumer was the font sync: it
 listed `fonts/` on every POST to `/api/*`, at most every 30 s per instance. The UI fires `/api/format` and

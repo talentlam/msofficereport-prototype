@@ -416,14 +416,17 @@ class Library:
 
     # ------------------------------------------------------------------ renders
     async def render(self, slug: str, payload: dict, *, version: int | None = None, channel: str | None = None,
-                     client: str | None = None, save_golden: str | None = None, qa: bool = False):
-        from .engine import render
+                     client: str | None = None, save_golden: str | None = None, qa: bool = False, on: str | None = None):
+        from .api_shared import pages_for
+        from .shared import render_with
 
         v, how = self.resolve(slug, version, channel, client)
         tpl = await self.objects.get(template_key(v["template_sha"]))
         # payloads written for an older version may still use renamed slot ids
         p = migrate_payload(payload, v["migrations"]) if v["migrations"] else payload
-        data, rep = render(tpl, Manifest.model_validate(v["manifest"]), p, qa=qa, validate_ooxml=True)
+        m = Manifest.model_validate(v["manifest"])
+        pages = pages_for(m, {"client": client, "on": on})
+        data, rep = render_with(pages, tpl, m, p, qa=qa, validate_ooxml=True)
         with self.eng.begin() as c:
             t = self._template(c, slug)
             c.execute(sa.insert(S.renders).values(

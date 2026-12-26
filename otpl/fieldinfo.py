@@ -151,7 +151,7 @@ def suggest(m: Manifest, payload: dict | None = None) -> dict[str, dict]:
         elif kind == "list":
             out[path] = {"description": f"{humanize(path.rstrip('[]'))}: one entry per repeated slide", "type": "list", "example": None}
     for slot in m.slots:
-        if isinstance(slot, TocSlot):
+        if isinstance(slot, TocSlot) or slot.id == m.shared_slot:
             continue
         key = f"{repeats[slot.locator.slide_id]}[].{slot.id}" if slot.locator.slide_id in repeats else slot.id
         human = humanize(slot.id)

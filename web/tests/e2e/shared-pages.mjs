@@ -1,0 +1,132 @@
+// Shared pages end to end: a disclosure changed for one client and for many, a cover, a new report for one client,
+// a standard report changed for one client only, and setting up a client whose details are missing.
+// Run against a running app:  uvicorn app:app --port 8000   then   cd web && npm run e2e
+// Whatever it approves or releases it takes back, so it can be run again.
+import { createRequire } from "node:module";
+import assert from "node:assert/strict";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+const URL = process.env.OTPL_E2E_URL ?? "http://127.0.0.1:8000/";
+const SHOTS = process.env.OTPL_E2E_SHOTS;
+
+const browser = await chromium.launch();
+const results = [];
+const check = async (name, fn) => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 950 } });
+  page.setDefaultTimeout(30000);
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  try {
+    await page.goto(URL);
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await fn(page);
+    assert.deepEqual(errors, []);
+    results.push(["ok", name]);
+  } catch (e) { results.push(["FAIL", name, e.message]); }
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/shared-${results.length}.png`, fullPage: true });
+  await page.close();
+};
+const shared = (page) => page.getByRole("button", { name: "Shared pages", exact: true }).click();
+const step = (page) => page.locator(".sp-step");
+const pick = async (page, label, name) => {
+  await page.getByRole("button", { name: label }).click();
+  await page.getByLabel(`${label}: search`).fill(name);
+  await page.locator(".sp-opt", { hasText: new RegExp(name, "i") }).first().click();
+};
+const approve = async (page) => {
+  await page.getByRole("button", { name: /Looks right/ }).click();
+  await page.getByLabel("Approved by").fill("A. Reviewer");
+  await page.getByRole("button", { name: /Approve: starts/ }).click();
+};
+const takeBack = async (page) => {
+  await page.locator(".sp-time li.scheduled button").first().click();
+  await page.getByRole("button", { name: "Take it back to a draft" }).click();
+  await page.getByRole("button", { name: "Continue the draft" }).click();
+  await page.getByRole("button", { name: "Discard the draft" }).click();
+  await page.locator(".sp-time li.scheduled").waitFor({ state: "detached" });
+};
+
+try {
+  await Promise.all([
+    check("a disclosure for one client: seen on their deck, approved with a start date, and can be taken back", async (page) => {
+      await shared(page);
+      await page.getByRole("table").getByRole("button", { name: "Woodgrove investment policy" }).click();
+      await page.getByRole("button", { name: "Change it" }).click();
+      await page.getByLabel("Wording").fill("This portfolio follows the Foundation's policy, which excludes tobacco and thermal coal.");
+      await page.getByRole("button", { name: "See it on their deck" }).click();
+      await page.locator(".sp-slide img").nth(1).waitFor(); // before and after, side by side
+      await approve(page);
+      await page.locator(".sp-time li.scheduled").waitFor(); // approved is not the same as in use
+      assert.equal(await page.locator(".sp-time li.in-use").count(), 1);
+      await takeBack(page);
+    }),
+
+    check("a standard report changed for one client becomes that client's own report; everyone else keeps theirs", async (page) => {
+      await page.getByRole("button", { name: "Open Quarterly investment report" }).click();
+      await page.getByText("5,000 clients receive it").waitFor();
+      await page.locator('input[value="Top 10 holdings"]').first().fill("Largest holdings");
+      await page.keyboard.press("Tab");
+      await page.getByRole("button", { name: "Release the changes" }).click();
+      await page.getByLabel("Only some clients").check();
+      await pick(page, "Add a client", "woodgrove");
+      await step(page).getByRole("button", { name: "Try it on their deck" }).click();
+      await page.locator(".sp-slide img").nth(1).waitFor();
+      await page.getByRole("button", { name: /Looks right/ }).click();
+      await page.getByLabel("Released by").fill("A. Reviewer");
+      await page.getByRole("button", { name: /Release on/ }).click();
+      await page.getByRole("button", { name: "Take it back" }).first().click();
+    }),
+  ]);
+
+  await Promise.all([
+    check("a new report: its own cover and disclosures become the shared ones, and it starts for one client", async (page) => {
+      await page.getByRole("button", { name: "Load the sample deck" }).click();
+      await page.getByRole("button", { name: "Use the shared ones" }).click();
+      await page.getByText("are now shared pages").waitFor();
+      await page.getByRole("button", { name: "See which and why" }).click();
+      await page.getByRole("button", { name: /Step 2: Data/ }).click();
+      await page.getByText(/Nothing to send for the cover/).waitFor();
+      await page.getByRole("button", { name: "Choose who receives it" }).click();
+      await pick(page, "Add a client", "woodgrove");
+      await step(page).getByRole("button", { name: /Try it/ }).click();
+      await page.locator(".sp-slide img").first().waitFor();
+      await page.getByRole("button", { name: /Looks right/ }).click();
+      await page.getByLabel("Started by").fill("A. Reviewer");
+      await page.getByRole("button", { name: /Start sending on/ }).click();
+      await page.getByRole("button", { name: "Take it back" }).first().waitFor();
+    }),
+
+    check("setting up a client: a missing detail holds the decks back until it is filled in", async (page) => {
+      await page.getByRole("button", { name: "Set up reports for a client" }).click();
+      await page.getByLabel("Client").first().selectOption("CPF");
+      await page.getByRole("button", { name: /Use these/ }).click();
+      const region = page.getByLabel("Region");
+      await region.waitFor();
+      assert.equal(await region.inputValue(), "");
+      await region.selectOption("UK");
+      await page.getByText("UK and EU clients").waitFor(); // the rule decides at once, in view
+      await page.getByRole("button", { name: /^Next: / }).click();
+      await page.getByRole("button", { name: "Open in the editor" }).first().waitFor();
+    }),
+  ]);
+
+  await check("a disclosure for many clients: a few test decks cover every one of them before it is approved", async (page) => {
+    await shared(page);
+    await page.getByRole("table").getByRole("button", { name: "UK and EU clients" }).click();
+    await page.getByRole("button", { name: "Change it" }).click();
+    await page.getByLabel("Wording").fill("For professional clients in the United Kingdom and the European Union. Your capital is at risk.");
+    await page.getByRole("button", { name: "See who it reaches" }).click();
+    await page.getByText(/1,\d\d\d clients/).first().waitFor();
+    await step(page).getByRole("button", { name: "Try it early" }).click();
+    await page.getByRole("button", { name: /Make the \d+/ }).click();
+    await page.getByText(/came out right, covering/).waitFor({ timeout: 90000 });
+    await approve(page);
+    await takeBack(page);
+  });
+} finally {
+  await browser.close();
+}
+for (const r of results) console.log(r[0], "-", r[1], r[2] ? `\n    ${r[2]}` : "");
+if (results.some((r) => r[0] !== "ok")) process.exit(1);

@@ -84,12 +84,14 @@ def _safe(v: Any) -> str:
 
 
 def batch_render(template: bytes, manifest: Manifest, bindings: str | dict, workbook: bytes | None, param: str,
-                 values: list[Any], *, validate_ooxml: bool = True) -> tuple[bytes, list[dict]]:
+                 values: list[Any], *, validate_ooxml: bool = True, pages=None) -> tuple[bytes, list[dict]]:
     """Render one deck per value of `param`. Returns (zip of decks + report.json, per-run summaries).
+
+    `pages` (shared.Pages) fills the report's shared cover and disclosures, each deck for its own client.
 
     A run that fails (bad query, invalid data) is reported and the others still render.
     """
-    from .engine import render
+    from .shared import render_with
 
     if not values:
         raise ValueError("choose at least one value to render")
@@ -107,7 +109,7 @@ def batch_render(template: bytes, manifest: Manifest, bindings: str | dict, work
                 payload, log = resolve_bindings(spec, None, {param: v}, sources={"workbook": src})
                 run["queries"] = len(log)
                 run["rows"] = {e["field"]: e["rows"] for e in log}
-                data, rep = render(template, manifest, payload, validate_ooxml=validate_ooxml)  # validates the contract too
+                data, rep = render_with(pages.for_client(v) if pages else None, template, manifest, payload, validate_ooxml=validate_ooxml)  # validates the contract too
                 errors = list(dict.fromkeys(f.message for f in rep.findings if f.level == "error"))
                 run.update(ok=rep.ok, slides=rep.slides_out, errors=_cap(errors),
                            warnings=_cap(list(dict.fromkeys(f.message for f in rep.findings if f.level == "warning"))),

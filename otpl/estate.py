@@ -1,0 +1,183 @@
+"""A demo estate for the shared pages: about 5,000 made-up clients, who receives which report, and a starting set of
+covers and disclosures. Generated in code (the same every time); in production these come from the client master and
+the report library. Only two clients' numbers exist, so every other client borrows one of the two (``like``).
+"""
+from __future__ import annotations
+
+import copy
+import datetime as dt
+import functools
+import random
+from typing import Any
+
+from .inventory import CLIENTS, REPORTS
+from .models import Manifest
+
+N_CLIENTS = 5000
+CUSTOM = {"fund-review": 1, "market-letter": 4}  # built for a handful of clients; the other reports are standard
+
+_FIRST = ("Adatum", "Alpine", "Bellows", "Blue Yonder", "Coho", "Consolidated", "Datum", "Fourth", "Graphic", "Humongous", "Lamna",
+          "Liberty", "Litware", "Lucerne", "Margie", "Munson", "Nod", "Proseware", "Relecloud", "School of Fine", "Southridge",
+          "Tailspin", "Trey", "VanArsdel", "Wide World", "Wingtip", "Harbour", "Juniper", "Meridian", "Orchard", "Quarry", "Willow")
+_PLACE = ("North", "South", "East", "West", "Lake", "Hill", "Park", "River", "Bridge", "Grove", "Field", "Coast", "Valley", "Ridge", "Bay", "Moor")
+_SUFFIX = {"Retail": ("Household", "Family Account"), "Family office": ("Family Office", "Partners"), "Foundation": ("Foundation", "Endowment"),
+           "Pension": ("Pension Fund", "Retirement Plan"), "Institution": ("Holdings", "Insurance")}
+_DETAILS = {
+    "GBP": {"region": "US", "type": "Family office", "holds": ["Equities", "Bonds", "Funds"]},
+    "GGP": {"region": "UK", "type": "Foundation", "holds": ["Equities", "Bonds", "Funds", "Alternatives"]},
+    "CPF": {"region": None, "type": "Pension", "holds": ["Equities", "Bonds", "Derivatives"]},  # a new client: region not filled in yet
+    "FCT": {"region": None, "type": "Foundation", "holds": ["Equities", "Bonds", "Funds"]},
+}
+
+
+def kind(slug: str) -> str:
+    return "custom" if slug in CUSTOM else "standard"
+
+
+@functools.lru_cache(maxsize=1)
+def clients() -> list[dict[str, Any]]:
+    """Every client: {id, name, region, type, holds, reports, like, new}. Treat as read-only."""
+    used = {c["id"]: [r["slug"] for r in REPORTS if c["id"] in r["used_by"] and r["slug"] not in CUSTOM] for c in CLIENTS}
+    out = [{"id": c["id"], "name": c["client"], **_DETAILS[c["id"]], "reports": used[c["id"]], "like": c["id"], "new": c["new"]} for c in CLIENTS]
+    rng = random.Random(20260101)
+    seen = {c["name"] for c in out}
+    while len(out) < N_CLIENTS + 2:  # the two new clients receive nothing yet
+        n = len(out) + 1
+        typ = rng.choices(["Retail", "Family office", "Foundation", "Pension", "Institution"], [58, 12, 10, 11, 9])[0]
+        region = rng.choices(["US", "Canada", "UK", "EU", "Asia Pacific"], [52, 9, 17, 16, 6])[0]
+        holds = [h for h, p in (("Equities", .99), ("Bonds", .85), ("Funds", .6), ("Alternatives", .18), ("Derivatives", .08)) if rng.random() < p] or ["Equities"]
+        name = f"{rng.choice(_FIRST)} {rng.choice(_PLACE)} {rng.choice(_SUFFIX[typ])}"
+        if name in seen:
+            name = f"{name} {n}"
+        seen.add(name)
+        reports = ["quarterly-investment-report"] + [s for s, p in (("portfolio-snapshot", .38), ("activity-statement", .52), ("performance-review", .25)) if rng.random() < p]
+        out.append({"id": f"C{n:04d}", "name": name, "region": region if rng.random() > .004 else None, "type": typ, "holds": holds,
+                    "reports": reports, "like": rng.choice(["GBP", "GGP"]), "new": False})
+    for slug, n in CUSTOM.items():
+        for c in [x for x in out[4:] if x["type"] == ("Foundation" if n == 1 else "Institution") and x["region"]][:n]:
+            c["reports"] = [*c["reports"], slug]
+    return out
+
+
+def client(cid: str) -> dict | None:
+    return _by_id().get(cid)
+
+
+@functools.lru_cache(maxsize=1)
+def _by_id() -> dict[str, dict]:
+    return {c["id"]: c for c in clients()}
+
+
+def with_details(overrides: dict[str, dict] | None) -> list[dict]:
+    """The clients with details someone filled in ({id: {region, type, holds, reports}})."""
+    if not overrides:
+        return clients()
+    return [{**c, **{k: v for k, v in overrides[c["id"]].items() if k in ("region", "type", "holds", "reports")}} if c["id"] in overrides else c
+            for c in clients()]
+
+
+def reports() -> list[dict]:
+    """The reports with their manifests: [{slug, name, kind, clients, manifest}]."""
+    from .inventory import report
+
+    count: dict[str, int] = {}
+    for c in clients():
+        for s in c["reports"]:
+            count[s] = count.get(s, 0) + 1
+    return [{"slug": r["slug"], "name": r["name"], "kind": kind(r["slug"]), "clients": count.get(r["slug"], 0),
+             "manifest": Manifest.model_validate(report(r["slug"])["manifest"])} for r in REPORTS]
+
+
+@functools.lru_cache(maxsize=16)
+def _data(like: str) -> dict:
+    from .data import resolve_bindings
+    from .inventory import bindings, workbook
+
+    return resolve_bindings(bindings(), workbook(), {"portfolio_id": like})[0]
+
+
+def data_for(c: dict, bindings: str | None = None, workbook: bytes | None = None) -> dict:
+    """The report data of one client. Clients without numbers of their own borrow another's; the name is theirs."""
+    if bindings:
+        from .data import resolve_bindings
+
+        d = resolve_bindings(bindings, workbook, {"portfolio_id": c.get("like") or c["id"]})[0]
+    else:
+        d = copy.deepcopy(_data(c.get("like") or c["id"]))
+    if isinstance(d.get("client"), dict):
+        d["client"]["name"] = c["name"]
+    return d
+
+
+def data_so_far(c: dict) -> tuple[dict, list[str]]:
+    """What there is for a client whose data isn't complete, and the fields nothing fills yet. Never another
+    client's numbers: a field without data is left out."""
+    from .inventory import _no_rows, bindings, workbook
+    from .pipeline import journey
+
+    m = next(r["manifest"] for r in reports() if r["slug"] == "quarterly-investment-report")
+    j = journey(m, bindings(), workbook(), params={"portfolio_id": c.get("like") or c["id"]})
+    d = copy.deepcopy(j["payload"])
+    if isinstance(d.get("client"), dict):
+        d["client"]["name"] = c["name"]
+    return d, sorted(n["name"] for n in j["nodes"] if n["id"].startswith("f:") and (n.get("status") != "ok" or _no_rows(n.get("output"))))
+
+
+# ------------------------------------------------------------------ the starting set of shared pages
+def _quarter_after(day: dt.date) -> dt.date:
+    q = (day.month - 1) // 3 * 3 + 4
+    return dt.date(day.year + (q > 12), (q - 1) % 12 + 1, 1)
+
+
+def demo_doc(today: str) -> dict:
+    nxt = _quarter_after(dt.date.fromisoformat(today)).isoformat()
+    was = "2026-01-01" if today >= "2026-02-01" else "2025-01-01"
+
+    def live(**kw):
+        return {"v": 1, "effective": was, "status": "approved", "approved_by": "Compliance desk", "approved_on": was, "note": "First version", **kw}
+
+    def disc(pid, name, order, text, audience=None, about="", more=()):
+        return {"id": pid, "kind": "disclosure", "name": name, "owner": "Compliance", "order": order, "about": about,
+                "versions": [live(text=text, audience=audience or {}), *more]}
+
+    def cover(pid, name, order, about, more=(), **look):
+        return {"id": pid, "kind": "cover", "name": name, "owner": "Brand", "order": order, "about": about,
+                "versions": [live(**look, approved_by="Brand team"), *more]}
+
+    rule = lambda f, *v: {"field": f, "in": list(v)}  # noqa: E731
+    foot = "For the named client only"
+    return {"pages": [
+        cover("house-cover", "House cover", 1, "Standard reports", design="band", color="#1B2A41", footer=foot, more=[
+            {"v": 2, "effective": nxt, "status": "approved", "approved_by": "Brand team", "approved_on": was, "note": "Lighter look",
+             "design": "light", "color": "#1B2A41", "footer": foot}]),
+        cover("private-cover", "Private client cover", 2, "Families and foundations", design="split", color="#5B3A29", footer="Private and confidential"),
+        cover("plain-cover", "Plain cover", 3, "Short monthly statements", design="light", color="#0F766E", footer=""),
+        disc("about-this-report", "About this report", 10,
+             "This report contains mock data made for demonstration. It is for information only, is not investment advice, and does not describe a real portfolio, client or security."),
+        disc("past-performance", "Past performance", 20,
+             "Past performance is not a reliable indicator of future results. The value of investments and the income from them can fall as well as rise, and you may not get back the amount you invested."),
+        disc("how-returns-are-calculated", "How returns are calculated", 30,
+             "Returns are shown net of fees and include reinvested income. Returns for periods longer than one year are annualised.",
+             {"rules": [rule("shows", "Performance")]}),
+        disc("benchmarks", "Benchmarks", 40,
+             "Benchmark returns do not include fees or trading costs. You cannot invest directly in an index.", {"rules": [rule("shows", "Benchmark")]}),
+        disc("funds", "Funds", 50,
+             "Fund figures come from each fund's administrator and may be revised. Read the fund's prospectus before investing; it sets out the charges and the main risks.",
+             {"rules": [rule("shows", "Funds")]}),
+        disc("commentary", "Commentary and outlook", 55,
+             "Opinions are those of the investment team on the date shown, may change without notice, and are not a forecast or a recommendation.",
+             {"rules": [rule("shows", "Commentary")]}),
+        disc("uk-eu", "UK and EU clients", 60,
+             "This communication is directed at professional clients in the United Kingdom and the European Union. Your capital is at risk.",
+             {"rules": [rule("region", "UK", "EU")]}),
+        disc("canada", "Canadian clients", 65, "Figures are in the currency shown and may not reflect Canadian tax. Speak to a tax adviser about your situation.",
+             {"rules": [rule("region", "Canada")]}),
+        disc("pension-schemes", "Pension schemes", 70,
+             "Funding levels and liabilities are not shown here. Trustees should read this report together with the scheme's latest actuarial valuation.",
+             {"rules": [rule("type", "Pension")]}),
+        disc("derivatives", "Derivatives", 75, "The portfolio may use derivatives. Derivatives can magnify losses and carry the risk that the other party does not pay.",
+             {"rules": [rule("holds", "Derivatives")]}),
+        disc("woodgrove-policy", "Woodgrove investment policy", 90,
+             "This portfolio is managed under the Foundation's investment policy statement, which excludes tobacco and thermal coal producers.",
+             {"clients": ["GGP"]}, about="Extra wording one client asked for"),
+    ]}

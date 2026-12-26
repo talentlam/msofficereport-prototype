@@ -545,11 +545,35 @@ def carry_over(base: Manifest, cand: Manifest, cand_slides: list[dict], table_ro
         prev = base_by_sid.get(s["slide_id"]) if same_file else base_slides_by_pos.get(s["index"])
         slides.append(SlideSpec(slide_id=s["slide_id"], include_if=prev.include_if if prev else None, repeat=prev.repeat if prev else None,
                                 section=prev.section if prev else None, header_footer=prev.header_footer if prev else True))
+    shared = _carry_shared(base.shared, renamed, out_slots, slides, base.slides)
+    # a shared cover asks for values of its own (the client's name, the period) that the deck's text doesn't mention
+    tokens = sorted({*cand.tokens, *(t for line in (shared.cover.fields.values() if shared and shared.cover else ())
+                                     for t, _ in T.find_tokens(line) if not t.startswith(("slide.", ".", "@")))})
     merged_manifest = cand.model_copy(update={
         "slots": out_slots, "slides": slides, "version": base.version + 1, "template": base.template,
         "locale": base.locale, "style_map": base.style_map, "fields": _carry_fields(base.fields, renamed),
-        "header_footer": base.header_footer,
-        "token_defaults": {k: v for k, v in base.token_defaults.items() if k in cand.tokens},
-        "optional_tokens": sorted({*cand.optional_tokens, *(k for k in base.token_defaults if k in cand.tokens)}),
+        "header_footer": base.header_footer, "shared": shared, "tokens": tokens,
+        "token_defaults": {k: v for k, v in base.token_defaults.items() if k in tokens},
+        "optional_tokens": sorted({*cand.optional_tokens, *(k for k in base.token_defaults if k in tokens)}),
     })
     return merged_manifest, {"matched": matched, "renamed": renamed, "new": new, "missing": missing}
+
+
+def _carry_shared(shared, renamed: dict[str, str], slots: list, slides: list, base_slides: list):
+    """Shared pages keep their place: the disclosures box follows a rename, the cover follows its slide (by id, or
+    by position in a re-uploaded file). A place that is no longer in the deck is dropped."""
+    if shared is None:
+        return None
+    from .models import CoverPlace, DisclosurePlace, SharedPages
+
+    cover = None
+    if shared.cover is not None:
+        ids = [s.slide_id for s in slides]
+        pos = next((k for k, s in enumerate(base_slides) if s.slide_id == shared.cover.slide_id), None)
+        sid = shared.cover.slide_id if shared.cover.slide_id in ids else ids[pos] if pos is not None and pos < len(ids) else None
+        cover = CoverPlace(page=shared.cover.page, slide_id=sid, fields=shared.cover.fields) if sid is not None else None
+    disc = None
+    if shared.disclosures is not None:
+        slot = renamed.get(shared.disclosures.slot, shared.disclosures.slot)
+        disc = DisclosurePlace(slot=slot) if any(s.id == slot for s in slots) else None
+    return SharedPages(cover=cover, disclosures=disc) if cover or disc else None

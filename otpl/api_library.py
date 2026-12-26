@@ -222,6 +222,7 @@ class RenderBody(BaseModel):
     version: Optional[int] = Field(None, description="Pin an exact version (drafts allowed, for previews)")
     channel: Optional[str] = Field(None, description="Default 'published'")
     client: Optional[str] = Field(None, description="Use this client's pin (channel or version)")
+    on: Optional[str] = Field(None, description="The day the deck goes out (ISO date): decides which version of the shared pages is used. Default today")
     save_golden: Optional[str] = Field(None, description="Also save this payload as a golden payload under this name")
 
 
@@ -232,7 +233,7 @@ async def render(slug: str, body: RenderBody, format: str = Query("json", patter
     from .api import render_response
 
     data, rep, version, how = await _acall(L.render(slug, body.payload, version=body.version, channel=body.channel,
-                                                    client=body.client, save_golden=body.save_golden))
+                                                    client=body.client, save_golden=body.save_golden, on=body.on))
     out: Any = await render_response(data, rep, f"{slug}-v{version}", format, preview)
     if isinstance(out, dict):
         out.update({"version": version, "resolved_by": how})

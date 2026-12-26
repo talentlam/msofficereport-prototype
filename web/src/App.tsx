@@ -6,6 +6,7 @@ import { BRAND, Logo } from "./brand";
 import { DataForm } from "./DataForm";
 import { LivePreview } from "./LivePreview";
 import { ProductionRun } from "./ProductionRun";
+import { fieldLabel } from "./guidedModel";
 import { deletePath, getPath, setPath } from "./placeholders";
 import { type EditExtra, type EditOp, SlideEditor } from "./SlideEditor";
 import { ParamFlow } from "./ParamFlow";
@@ -14,6 +15,11 @@ import { DagGraph } from "./DagGraph";
 import { DagPull } from "./DagPull";
 import { DagRecipe } from "./DagRecipe";
 import { GuidedStep } from "./Guided";
+import { LiveReports, ReportBar, SharedCard, SharedStrip, useResolved, WhyList } from "./ReportShared";
+import { ReleaseStep } from "./Release";
+import { SharedArea } from "./SharedArea";
+import { Release, type Client, day, type Origin } from "./sharedModel";
+import { openVersionFile, sharedArg, useShared, type Viewer } from "./useShared";
 import { DataMap, useDataMap } from "./DataMap";
 import { SetupStep } from "./Setup";
 import { ICONS } from "./NavIcons";
@@ -43,13 +49,15 @@ function formatsOf(analysis: Json, path: string, shapes?: [number, number][]): s
   return out;
 }
 
-type Step = "template" | "data" | "render" | "compare" | "library" | "catalog" | "setup" | "guided";
+type Step = "template" | "data" | "render" | "release" | "compare" | "library" | "shared" | "catalog" | "setup" | "guided";
 const STEPS: { id: Step; n?: number; label: string; hint: string }[] = [
   { id: "template", n: 1, label: "Template", hint: "Upload a deck, confirm its slots" },
   { id: "data", n: 2, label: "Data", hint: "JSON, Excel or SQL bindings" },
   { id: "render", n: 3, label: "Render", hint: "Validate, render, download" },
-  { id: "compare", n: 4, label: "Compare versions", hint: "Regression-test a tweak" },
-  { id: "library", n: 5, label: "Library", hint: "Save versions, test, publish" },
+  { id: "release", n: 4, label: "Release", hint: "Who gets it, try it, start date" },
+  { id: "compare", n: 5, label: "Compare versions", hint: "Regression-test a tweak" },
+  { id: "library", n: 6, label: "Library", hint: "Save versions, test, publish" },
+  { id: "shared", label: "Shared pages", hint: "Covers and disclosures, for every report" },
   { id: "catalog", label: "Data catalog", hint: "Which reports a data point touches" },
   { id: "setup", label: "Setup", hint: "Fonts and the preview renderer" },
   { id: "guided", label: "Guided journeys", hint: "Report → data, three ways" },
@@ -112,6 +120,42 @@ export default function App() {
   const toggleNav = () => { if (narrow && !narrowPref) setAutoOff(true); else setNarrow(!narrowPref); };
   const [focusField, setFocusField] = useState<string | null>(null); // highlighted in the data form
   const [noticeAction, setNoticeAction] = useState<{ label: string; go: () => void } | null>(null);
+  // which report this is and who gets it; the shared pages; whose deck the previews show, and the day it goes out
+  const store = useShared(!!health?.ok);
+  const [origin, setOrigin] = useState<Origin | null>(null);
+  const [baseline, setBaseline] = useState<{ template: File | null; manifest: string; bindings: string } | null>(null); // as clients get it today
+  const [released, setReleased] = useState<{ r: Release; back: () => void } | null>(null); // the release made a moment ago, and how to undo it
+  const [viewer, setViewer] = useState<Viewer>({ client: null, on: store.today });
+  const [sharedOpen, setSharedOpen] = useState<{ page: string; change?: boolean } | null>(null);
+  const [wordingFor, setWordingFor] = useState<string | null>(null); // adding a disclosure from this client's setup; that screen waits behind
+  const resolved = useResolved(manifest, store, viewer);
+  const edited = !!manifest && !!baseline && (baseline.template !== template || baseline.manifest !== JSON.stringify(manifest) || baseline.bindings !== bindings);
+  /** Moving on by hand: a message about the last screen would only confuse here. */
+  const nav = (s: Step) => { setWordingFor(null); setNotice(null); setNoticeAction(null); setStep(s); };
+  const shared = sharedArg(manifest, store, viewer);
+  const reportKey = origin ? origin.key ?? origin.slug ?? manifest?.template ?? "" : "";
+  /** Everything that says which report is open, in one place. */
+  function opened(o: Origin, t: File, m: Json, b: string, c: Client | null) {
+    setOrigin(o); setReleased(null); setBaseline({ template: t, manifest: JSON.stringify(m), bindings: b }); setViewer((v) => ({ ...v, client: c }));
+  }
+  async function findClient(id: string): Promise<Client | null> {
+    const c = await getJson(`/api/clients/${encodeURIComponent(id)}`).catch(() => null);
+    return c ? { ...c, ...store.details[id] } : null;
+  }
+  /** Preview for another client: the rules look at their details, and the report shows their data where we have it. */
+  async function previewFor(c: Client) {
+    const mine = { ...c, ...store.details[c.id] };
+    setViewer((v) => ({ ...v, client: mine }));
+    const r = await getJson(`/api/clients/${encodeURIComponent(c.id)}/data`).catch(() => null);
+    const gone: string[] = r?.missing ?? [];
+    if (r) setPayload((p0: Json) => { const p = gone.reduce((q: Json, f) => (q && getPath(r.data, f) === undefined && getPath(q, f) !== undefined ? deletePath(q, f) : q), p0); return p ? Object.fromEntries(Object.entries(p).map(([k, v]) => [k, k in r.data ? (v && typeof v === "object" && !Array.isArray(v) ? { ...v as object, ...r.data[k] } : r.data[k]) : v])) : p; });
+    return gone;
+  }
+  function setDetail(d: Partial<Client>) {
+    if (!viewer.client) return;
+    store.setDetails(viewer.client.id, d);
+    setViewer((v) => (v.client ? { ...v, client: { ...v.client, ...d } } : v));
+  }
   // undo/redo for template edits: whole snapshots (files are in memory anyway)
   type Snap = { label: string; template: File | null; analysis: Json; manifest: Json; payload: Json; bindings: string };
   const [past, setPast] = useState<Snap[]>([]);
@@ -131,13 +175,14 @@ export default function App() {
       const a = await postForm("/api/analyze", { template: t1, name: s.manifest.template });
       setTemplate(t1); setAnalysis(a); setManifest(s.manifest); setPayload(s.payload); setBindings(s.bindings); setLink(null);
       setDataWb(b64ToFile(s.files.data, "investment-data.xlsx", XLSX));
+      opened({ slug: null, name: "Quarterly investment report", kind: "new", clients: 0 }, t1, s.manifest, s.bindings, await findClient("GBP"));
       setSampleV2(b64ToFile(s.files.template_v2, "quarterly-investment-report-v2.pptx", PPTX));
-      setNotice("Sample loaded: a mock quarterly investment report (8 template slides: cover, contents, summary, transactions, top 10 holdings, performance, commentary, disclosures) with its settings, mock data, a data workbook and SQL bindings. All data is mock data.");
+      setNotice("Sample loaded: a quarterly investment report with made-up data.");
     });
   }
 
   /** Opens a report from the demo inventory in the editor, with the inventory's data workbook (all clients). */
-  async function openReport(slug: string, clientName?: string) {
+  async function openReport(slug: string, clientName?: string, clientId = "GBP") {
     await run("Opening report", async () => {
       const r = await getJson(`/api/demo/report/${slug}`);
       setGuidedPrefer(null); // coming back to the guided journeys shows this report, not the client start
@@ -145,7 +190,12 @@ export default function App() {
       const a = await postForm("/api/analyze", { template: t, name: slug });
       setTemplate(t); setAnalysis(a); setManifest(r.manifest); setPayload(r.payload); setBindings(r.bindings); setLink(null);
       setDataWb(b64ToFile(r.files.data, "inventory-data.xlsx", XLSX)); setSampleV2(null); setStep("template");
-      setNotice(`Opened “${r.slides?.[0] ?? slug}” from the report inventory${clientName ? ` with ${clientName}'s data` : ""}. Preview it on 3 · Render, or follow the data on 2 · Data. Mock data.`);
+      const info = (await getJson("/api/estate")).reports.find((x: Json) => x.slug === slug);
+      const few = info.clients <= 5 ? (await getJson(`/api/clients?report=${slug}&limit=5`)).items : [];
+      const who = few.length && clientId === "GBP" ? { ...few[0], ...store.details[few[0].id] } : await findClient(clientId);
+      opened({ slug, name: info.name, kind: info.kind, clients: info.clients, who: few.map((x: Json) => x.name) }, t, r.manifest, r.bindings, who);
+      const gone = who ? (await previewFor(who)).filter((f) => r.manifest.tokens.includes(f) || r.manifest.slots.some((s: Json) => s.id === f)) : [];
+      if (clientName) setNotice(gone.length ? `Opened with the data ${clientName} has so far (made up). Still missing: ${gone.map((f) => fieldLabel(f).toLowerCase()).join(", ")}.` : `Opened with ${clientName}'s data (made up).`);
     });
   }
 
@@ -153,6 +203,7 @@ export default function App() {
     await run("Opening version", async () => {
       const a = await postForm("/api/analyze", { template: f, name: m.template });
       setTemplate(f); setAnalysis(a); setManifest(m); setLink(l); setStep("template");
+      opened({ slug: null, name: m.template, kind: "new", clients: 0 }, f, m, bindings, null);
       setNotice(`Opened ${l?.slug} v${l?.version} (${l?.status}). Edit it here, then save it from the Library step.`);
     });
   }
@@ -163,6 +214,7 @@ export default function App() {
       const carry = manifest ? { base_manifest: JSON.stringify(manifest), name: manifest.template } : {};
       const a = await postForm("/api/analyze", { template: f, ...carry });
       setTemplate(f); setAnalysis(a); setManifest(a.manifest);
+      if (!manifest) opened({ slug: null, name: ((x) => x.charAt(0).toUpperCase() + x.slice(1))(f.name.replace(/\.pptx$/i, "").replace(/[-_]+/g, " ")), kind: "new", clients: 0 }, f, a.manifest, bindings, null);
       // example data straight away: each chart's and table's own values from the deck, so every view has something real
       const sample: Json = await postJson("/api/sample-payload", { manifest: a.manifest }).catch(() => null);
       const mp = a.mapping;
@@ -187,7 +239,7 @@ export default function App() {
           ". Your data stays loaded. To start from scratch instead, reload the page.");
       } else {
         setPayload(sample);
-        setNotice(`Detected ${a.manifest.slots.length} components and ${a.manifest.tokens.length} placeholders. The example data is the deck's own: charts, tables and text boxes keep the values typed in PowerPoint, so previews look like the design. Placeholders get made-up examples. Replace them on 2 · Data.`);
+        setNotice(`Detected ${a.manifest.slots.length} part${a.manifest.slots.length === 1 ? "" : "s"} to fill with data and ${a.manifest.tokens.length} placeholder${a.manifest.tokens.length === 1 ? "" : "s"}. Previews use the values typed in the deck until you connect data on 2 · Data.`);
       }
     });
   }
@@ -257,6 +309,37 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  /** From a client's setup: a disclosure only they get, already in force when their first decks go out. */
+  async function addWording(c: Client, on: string, reports: string[]) {
+    await run("Starting the disclosure", async () => {
+      store.setDetails(c.id, { reports: [...new Set([...(c.reports ?? []), ...reports])] }); // a new client: these are the decks to try it on
+      const had = new Set(store.doc.pages.map((p) => p.id));
+      const d = await store.change({ op: "new_page", kind: "disclosure", name: "Additional information", effective: on, note: `For ${c.name}`, text: "", audience: { clients: [c.id] } });
+      const p = d.pages.find((x) => !had.has(x.id));
+      if (p) { setSharedOpen({ page: p.id, change: true }); setWordingFor(c.name); setStep("shared"); }
+    });
+  }
+  /** Back to the start, to open or upload another report. */
+  function leaveReport() {
+    const unsaved = edited || (origin?.kind === "new" && past.length > 0);
+    if (unsaved && !window.confirm("Leave this report? Your unreleased changes will be lost.")) return;
+    setManifest(null); setTemplate(null); setAnalysis(null); setPayload(null); setBindings(""); setDataWb(null); setLink(null); setOrigin(null); setBaseline(null); setPast([]); setFuture([]);
+    nav("template");
+  }
+
+  async function openVersionOf(v: number, key = reportKey, o: Origin | null = origin) {
+    await run("Opening version", async () => {
+      const k = await openVersionFile(`${key}:${v}`);
+      if (!k) throw new Error("That version's file isn't in this browser");
+      const a = await postForm("/api/analyze", { template: k.template, name: k.manifest.template });
+      setTemplate(k.template); setAnalysis(a); setManifest(k.manifest); setBindings(k.bindings); setPayload(k.payload); setStep("template"); setOrigin(o); setReleased(null);
+      setBaseline({ template: k.template, manifest: JSON.stringify(k.manifest), bindings: k.bindings });
+      const r = store.releases[key]?.find((x) => x.v === v);
+      if (r) setViewer((w) => ({ ...w, on: r.effective > w.on ? r.effective : w.on }));
+      setNotice(`Opened version ${v}${r ? `, which starts ${day(r.effective)}. The previews are dated that day` : ""}.`);
+    });
+  }
+
   const ready = { template: !!manifest, data: !!payload };
 
   return (
@@ -281,12 +364,12 @@ export default function App() {
             {narrow ? ICONS.expand : <>{ICONS.collapse}<span>Shrink menu</span></>}
           </button>
           {STEPS.map((s) => {
-            const disabled = (s.id === "render" && !(ready.template && ready.data)) || (s.id === "data" && !ready.template) || (s.id === "compare" && !(ready.template && ready.data))
-              || ((s.id === "library" || s.id === "setup" || s.id === "catalog" || s.id === "guided") && !health?.ok);
+            const disabled = ((s.id === "render" || s.id === "release") && !(ready.template && ready.data)) || (s.id === "data" && !ready.template) || (s.id === "compare" && !(ready.template && ready.data))
+              || ((s.id === "library" || s.id === "setup" || s.id === "catalog" || s.id === "guided" || s.id === "shared") && !health?.ok);
             return (<Fragment key={s.id}>
-              {s.id === "catalog" && <div className="nav-sep" role="separator">{!narrow && <span>Tools</span>}</div>}
+              {s.id === "shared" && <div className="nav-sep" role="separator">{!narrow && <span>Across reports</span>}</div>}
               {s.id === "guided" && <div className="nav-sep" role="separator">{!narrow && <span>Prototypes</span>}</div>}
-              <button className={`step ${s.n ? "" : "tool "}${step === s.id ? "active" : ""}`} onClick={() => setStep(s.id)} disabled={disabled}
+              <button className={`step ${s.n ? "" : "tool "}${step === s.id ? "active" : ""}`} onClick={() => { if (s.id === "shared") setSharedOpen(null); if (s.id !== step) nav(s.id); }} disabled={disabled}
                 title={narrow ? `${s.n ? `${s.n} · ` : ""}${s.label}: ${s.hint}` : undefined} aria-label={`${s.n ? `Step ${s.n}: ` : ""}${s.label}`}
                 aria-current={step === s.id ? "step" : undefined}>
                 <span className="step-icon">{ICONS[s.id]}{s.n && <span className="step-n">{s.n}</span>}</span>
@@ -318,41 +401,68 @@ export default function App() {
           {busy && <div className="banner info">{busy}…</div>}
           {error && <div className="banner bad"><pre>{error}</pre><button className="link" onClick={() => setError(null)}>dismiss</button></div>}
           <BuildStamp build={health?.build} />
-          {manifest && <ContractChange manifest={manifest} resetKey={template?.name ?? ""} open={() => { setStep("data"); setContractTick((n) => n + 1); }}
-            bindings={bindings} setBindings={setBindings} payload={payload} setPayload={setPayload} />}
+          {manifest && <div hidden={step !== "template" && step !== "data"}><ContractChange manifest={manifest} resetKey={template?.name ?? ""} open={() => { setStep("data"); setContractTick((n) => n + 1); }}
+            bindings={bindings} setBindings={setBindings} payload={payload} setPayload={setPayload} /></div>}
           {notice && !error && <div className="banner good">{notice}{noticeAction && <> <button className="link" onClick={noticeAction.go}>{noticeAction.label}</button></>}</div>}
+
+          {manifest && origin && store.ready && (["template", "data", "render", "release"] as Step[]).includes(step) && (
+            <ReportBar origin={origin} edited={edited} store={store} viewer={viewer} setClient={(c) => void run("Getting their data", () => previewFor(c))} setOn={(on) => setViewer({ ...viewer, on })}
+              release={step === "release"} versions={store.releases[reportKey] ?? []} goRelease={() => nav("release")} openVersion={(v) => void openVersionOf(v)} leave={leaveReport} />
+          )}
+          {step === "shared" && wordingFor && <div className="banner info">Extra wording for {wordingFor}. <button className="link" onClick={() => { setWordingFor(null); nav("guided"); }}>Back to setting up {wordingFor}</button></div>}
+          {step === "shared" && <SharedArea store={store} open={sharedOpen} setOpen={setSharedOpen} />}
+          {manifest && payload && template && origin && step === "release" && (
+            <ReleaseStep key={reportKey} origin={origin} edited={edited} template={template} manifest={manifest} payload={payload} bindings={bindings} dataWb={dataWb} store={store}
+              versions={store.releases[reportKey] ?? []} go={(x) => nav(x as Step)}
+              baseline={baseline} just={released?.r ?? null}
+              takeBack={(v) => {
+                store.dropRelease(reportKey, v);
+                if (released?.r.v === v) released.back(); // the change is a draft again
+                else if (v === 1 && origin.slug === null) setOrigin({ ...origin, kind: "new", clients: 0, who: undefined, aud: undefined });
+                setReleased(null);
+              }}
+              onReleased={(r, o) => {
+                const was = { origin, baseline };
+                store.addRelease(o.key ?? o.slug ?? manifest.template, { ...r, report: o }); setReleased({ r, back: () => { setOrigin(was.origin); setBaseline(was.baseline); } }); setOrigin(o); setBaseline({ template, manifest: JSON.stringify(manifest), bindings });
+              }} />
+          )}
 
           {!manifest && step === "template" && (
             <section className="card hero">
-              <h1>Reuse an Office file as a data-driven template</h1>
+              <h1>Start a new report</h1>
               <p>Start from a finished PowerPoint report. The parts that change each period (tables, charts, text, placeholders like <code>{"{{client.name}}"}</code>) become the <b>mapping file</b>: the list of data the report needs. Connect each item to your data once, then every period and every client gets its own deck. Or start from a client: see which reports in the library their data can already fill.</p>
               <div className="row"><button onClick={loadSample}>Load the sample deck</button><FilePick label="Upload your own .pptx" accept=".pptx" onFile={uploadTemplate} />
                 {health?.ok && <button className="secondary" onClick={() => { setGuidedPrefer((g) => ({ start: "client", n: (g?.n ?? 0) + 1 })); setStep("guided"); }}>Set up reports for a client</button>}</div>
-              <p className="muted small">Tip: name shapes <code>slot:&lt;id&gt;</code> in PowerPoint's Selection Pane to bind them, put <code>{"{{.field|currency}}"}</code> in a table's prototype rows, and <code>{"{{path|formatter}}"}</code> anywhere in text. Files stay in your browser; the hosted API is stateless.</p>
+              <p className="muted small">For designers: name shapes <code>slot:&lt;id&gt;</code> in PowerPoint's Selection Pane to bind them, put <code>{"{{.field|currency}}"}</code> in a table's prototype rows, and <code>{"{{path|formatter}}"}</code> anywhere in text. Files stay in your browser; the hosted API is stateless.</p>
             </section>
           )}
+          {!manifest && step === "template" && health?.ok && <LiveReports releases={store.releases} today={store.today} open={(slug) => void openReport(slug)} openOwn={(key, r) => void openVersionOf(r.v, key, r.report!)} />}
 
           {manifest && step === "template" && (
-            <TemplateStep onEditing={setEditing} analysis={analysis} manifest={manifest} setManifest={setManifest} run={run} file={template} payload={payload} setPayload={setPayload} editTemplate={editTemplate}
+            <TemplateStep shared={shared} managed={<SharedCard payload={payload} manifest={manifest} setManifest={setManifest} file={template} store={store} viewer={viewer} resolved={resolved} editTemplate={editTemplate as never}
+              openPage={(id) => { setSharedOpen({ page: id }); nav("shared"); }} />} onEditing={setEditing} analysis={analysis} manifest={manifest} setManifest={setManifest} run={run} file={template} payload={payload} setPayload={setPayload} editTemplate={editTemplate}
               bindings={bindings} dataWb={dataWb} history={{ past: past.map((h) => h.label), future: future.map((h) => h.label), undo, redo }} dev={dev} />
           )}
           {manifest && step === "data" && (
-            <DataStep focusField={focusField} manifest={manifest} setManifest={setManifest} template={template} payload={payload} setPayload={setPayload} bindings={bindings} setBindings={setBindings}
+            <SharedStrip manifest={manifest} viewer={viewer} resolved={resolved} store={store} setDetail={setDetail} />
+          )}
+          {manifest && step === "data" && (
+            <DataStep shared={shared} focusField={focusField} manifest={manifest} setManifest={setManifest} template={template} payload={payload} setPayload={setPayload} bindings={bindings} setBindings={setBindings}
               dataWb={dataWb} setDataWb={setDataWb} run={run} analysis={analysis} dev={dev} contractTick={contractTick} dataJump={dataJump} />
           )}
           {manifest && payload && step === "render" && template && (
-            <RenderStep template={template} manifest={manifest} payload={payload} health={health} run={run}
+            <RenderStep shared={shared} template={template} manifest={manifest} payload={payload} health={health} run={run}
               bindings={bindings} dataWb={dataWb} setDataWb={setDataWb} />
           )}
-          {step === "guided" && (
-            <GuidedStep prefer={guidedPrefer} manifest={manifest} analysis={analysis} bindings={bindings} dataWb={dataWb} payload={payload} deckName={template?.name?.replace(/\.pptx$/i, "")}
+          {(step === "guided" || (step === "shared" && wordingFor)) && (<div hidden={step !== "guided"}>
+            <GuidedStep store={store} addWording={(c, on, reports) => void addWording(c, on, reports)} prefer={guidedPrefer} manifest={manifest} analysis={analysis} bindings={bindings} dataWb={dataWb} payload={payload} deckName={template?.name?.replace(/\.pptx$/i, "")}
               loadSample={loadSample} openReport={openReport}
               go={(to, sub) => {
                 if (to === "guided-client") { setGuidedPrefer((g) => ({ start: "client", n: (g?.n ?? 0) + 1 })); return; }
                 setStep(to as Step);
                 if (to === "data" && sub === "contract") setContractTick((n) => n + 1);
                 else if (to === "data" && sub) setDataJump((j) => ({ mode: sub, n: (j?.n ?? 0) + 1 }));
-              }} />
+              }} /></div>
           )}
           {step === "setup" && <SetupStep health={health} analysis={analysis} run={run} />}
           {step === "catalog" && <CatalogStep manifest={manifest} analysis={analysis} bindings={bindings} name={template?.name?.replace(/\.pptx$/i, "")} setManifest={setManifest} run={run} />}
@@ -378,8 +488,8 @@ export default function App() {
 type Run = <T>(label: string, fn: () => Promise<T>) => Promise<T | undefined>;
 
 // ====================================================================== 1. Template
-function TemplateStep({ analysis, manifest, setManifest, run, file, payload, setPayload, editTemplate, bindings, dataWb, history, dev, onEditing }: {
-  onEditing?: (open: boolean) => void; analysis: Json; manifest: Json; setManifest: (m: Json) => void; run: Run; file: File | null;
+function TemplateStep({ shared, managed, analysis, manifest, setManifest, run, file, payload, setPayload, editTemplate, bindings, dataWb, history, dev, onEditing }: {
+  shared?: string; managed?: React.ReactNode; onEditing?: (open: boolean) => void; analysis: Json; manifest: Json; setManifest: (m: Json) => void; run: Run; file: File | null;
   payload: Json; setPayload: (p: Json) => void; editTemplate: (label: string, ops: EditOp[], extra?: EditExtra) => Promise<boolean>;
   bindings: string; dataWb: File | null; history: { past: string[]; future: string[]; undo: () => void; redo: () => void }; dev: boolean;
 }) {
@@ -401,14 +511,14 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
   useEffect(() => {
     if (!file) return;
     let cancelled = false;
-    postForm("/api/template/display", { template: file })
+    postForm("/api/template/display", { template: file, ...(shared ? { shared, manifest: JSON.stringify(manifest) } : {}) })
       .then(async (r) => {
         const b = r.file_b64 ? b64ToFile(r.file_b64, "preview.pptx", PPTX) : await getBlob(r.download);
         if (!cancelled) { setDisplay({ for: file, file: b }); setDisplayErr(null); }
       })
       .catch((e) => { if (!cancelled) { setDisplay({ for: file, file: null }); setDisplayErr(String((e as Error).message ?? e)); } });
     return () => { cancelled = true; };
-  }, [file]);
+  }, [file, shared, JSON.stringify(manifest.shared)]); // eslint-disable-line react-hooks/exhaustive-deps
   // "Sample values" in the slide editor: a display copy with each placeholder, table and chart filled from the data
   const [valuesCopy, setValuesCopy] = useState<{ key: string; file: Blob } | null>(null);
   const valuesKey = values && file && payload ? `${file.name}:${file.size}:${file.lastModified}:${JSON.stringify(payload).length}:${JSON.stringify(manifest).length}` : null;
@@ -417,7 +527,7 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
     if (!payload) { run("Making example data", async () => setPayload(await postJson("/api/sample-payload", { manifest }))); return; }
     let cancelled = false;
     const t = setTimeout(() => {
-      postForm("/api/template/display", { template: file, payload: JSON.stringify(payload), manifest: JSON.stringify(manifest), locale: manifest.locale })
+      postForm("/api/template/display", { template: file, payload: JSON.stringify(payload), manifest: JSON.stringify(manifest), locale: manifest.locale, shared })
         .then(async (r) => {
           const b = r.file_b64 ? b64ToFile(r.file_b64, "values.pptx", PPTX) : await getBlob(r.download);
           if (!cancelled && valuesKey) setValuesCopy({ key: valuesKey, file: b });
@@ -431,7 +541,7 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
     let cancelled = false;
     setUpdating(true);
     const t = setTimeout(() => {
-      postForm("/api/render", { template: file, manifest: JSON.stringify(manifest), payload: JSON.stringify(payload) })
+      postForm("/api/render", { template: file, manifest: JSON.stringify(manifest), payload: JSON.stringify(payload), shared })
         .then(async (r) => {
           const name = `${manifest.template}.pptx`;
           const f = r.file_b64 ? b64ToFile(r.file_b64, name, PPTX) : new File([await getBlob(r.download)], name, { type: PPTX });
@@ -441,7 +551,7 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
         .finally(() => { if (!cancelled) setUpdating(false); });
     }, 600); // follows the data and settings as they change
     return () => { cancelled = true; clearTimeout(t); };
-  }, [view, file, payload, manifest]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [view, file, payload, manifest, shared]); // eslint-disable-line react-hooks/exhaustive-deps
   const previewFile = display?.for === file ? display.file ?? file : null;
   const namesValues = (
     <div className="segmented small placeholders-toggle" role="group" aria-label="Show" title="What the slides show">
@@ -503,9 +613,11 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
     const byLoc: Record<string, string> = {};
     for (const s of manifest.slots) byLoc[`${s.locator.slide_id}:${s.locator.shape_id}`] = s.id;
     return (analysis?.slides ?? []).map((sl: Json) => ({
-      ...sl, shapes: sl.shapes.map((sh: Json) => ({ ...sh, slot_id: byLoc[`${sl.slide_id}:${sh.shape_id}`] ?? null })),
+      ...sl, shapes: sl.slide_id === manifest.shared?.cover?.slide_id ? [] // a shared page: nothing on it is this report's to edit
+        : sl.shapes.map((sh: Json) => ({ ...sh, slot_id: byLoc[`${sl.slide_id}:${sh.shape_id}`] ?? null })).filter((sh: Json) => !sh.slot_id || sh.slot_id !== manifest.shared?.disclosures?.slot),
     }));
   }, [analysis, manifest]);
+  const managedSlide = (id: number) => id === manifest.shared?.cover?.slide_id || (!!manifest.shared?.disclosures && manifest.slots.some((s: Json) => s.id === manifest.shared.disclosures.slot && s.locator.slide_id === id));
 
   function updateSlot(id: string, patch: Json) {
     setManifest({ ...manifest, slots: manifest.slots.map((s: Json) => (s.id === id ? { ...s, ...patch } : s)) });
@@ -517,6 +629,7 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
 
   return (
     <>
+      {managed}
       <section className="card">
         <div className="card-head">
           <h2>Slides and slots</h2>
@@ -537,7 +650,7 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
         ) : <div className="row small">{namesValues}<span className="muted">Producing the deck…</span></div>)}
         {analysis && view === "placeholders" && <SlideView slides={slides} size={analysis.slide_size} manifest={manifest} selected={selected} onSelect={setSelected} file={previewFile}
           picked={picked?.shape != null ? `${picked.slide}:${picked.shape}` : null} onPick={(sl, sh) => pick({ slide: sl, shape: sh })}
-          controls={namesValues}
+          controls={namesValues} extraCaption={(s: Json) => managedSlide(s.slide_id) ? <span className="help" title="Kept once for every report. Change it under Shared pages; here you can only choose which one to use."><Badge tone="info">shared page</Badge></span> : null}
           inline={picked && analysis ? { slideId: picked.slide, node: (
             <div ref={editorRef}>
               <SlideEditor slides={slides} size={analysis.slide_size} file={values ? (valuesCopy?.key === valuesKey ? valuesCopy!.file : valuesCopy?.file ?? previewFile) : previewFile} manifest={manifest} payload={payload} bindings={bindings} dataWb={dataWb}
@@ -555,7 +668,7 @@ function TemplateStep({ analysis, manifest, setManifest, run, file, payload, set
           <h2>Component settings</h2>
           <p className="muted small">Tip: click a component on a slide (✎ Edit text on the slides) to change it right next to it.</p>
           <div className="chips">
-            {manifest.slots.map((s: Json) => (
+            {manifest.slots.filter((s: Json) => s.id !== manifest.shared?.disclosures?.slot).map((s: Json) => (
               <button key={s.id} className={`chip ${s.id === selected ? "on" : ""}`} style={{ borderColor: SLOT_COLORS[s.type] }} onClick={() => setSelected(s.id)}>{s.id}</button>
             ))}
           </div>
@@ -994,7 +1107,7 @@ function SlotEditor({ slot, update, ctx, part }: { slot: Json; update: (p: Json)
 }
 
 // ====================================================================== 2. Data
-function DataStep({ focusField, manifest, setManifest, template, payload, setPayload, bindings, setBindings, dataWb, setDataWb, run, analysis, dev, contractTick, dataJump }: Json) {
+function DataStep({ shared, focusField, manifest, setManifest, template, payload, setPayload, bindings, setBindings, dataWb, setDataWb, run, analysis, dev, contractTick, dataJump }: Json) {
   const [mode, setMode] = useState<"form" | "map" | "params" | "json" | "excel" | "pull" | "journey" | "dag1" | "dag2" | "dag3">(bindings ? "journey" : "form");
   useEffect(() => { if (contractTick) setMode("form"); }, [contractTick]);
   useEffect(() => { if (dataJump) setMode(dataJump.mode as typeof mode); }, [dataJump]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1051,11 +1164,11 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
 
       {mode === "map" && (<>
         <p className="muted small">Steps 3 and 4 of the <button className="link" onClick={() => setMode("journey")}>data journey</button>, one report field per line: the <b>rule</b> that fills it (a SQL query, a parameter, a fixed value, or typed in the Form) and what it gives for the example run. Change a rule with <b>change</b>; the output updates.</p>
-        <DataMap manifest={manifest} setManifest={setManifest} analysis={analysis} template={template} payload={payload} setPayload={setPayload}
+        <DataMap shared={shared} manifest={manifest} setManifest={setManifest} analysis={analysis} template={template} payload={payload} setPayload={setPayload}
           bindings={bindings} setBindings={setBindings} dataWb={dataWb} setDataWb={setDataWb} dev={dev} />
       </>)}
 
-      {mode === "journey" && <Journey manifest={manifest} template={template} bindings={bindings ?? ""} setBindings={setBindings} dataWb={dataWb} payload={payload} setPayload={setPayload} analysis={analysis} goTo={setMode} />}
+      {mode === "journey" && <Journey shared={shared} manifest={manifest} template={template} bindings={bindings ?? ""} setBindings={setBindings} dataWb={dataWb} payload={payload} setPayload={setPayload} analysis={analysis} goTo={setMode} />}
 
       {mode === "dag1" && <DagGraph manifest={manifest} bindings={bindings ?? ""} setBindings={setBindings} dataWb={dataWb} payload={payload} />}
       {mode === "dag2" && <DagPull manifest={manifest} bindings={bindings ?? ""} setBindings={setBindings} dataWb={dataWb} payload={payload} />}
@@ -1112,13 +1225,13 @@ function DataStep({ focusField, manifest, setManifest, template, payload, setPay
       ) : <div className="banner good">Payload matches the contract.</div>)}
       {payload && (mode === "excel" || mode === "pull") && <details><summary>Resulting payload</summary><pre className="code">{JSON.stringify(payload, null, 2)}</pre></details>}
     </section>
-    {template && mode !== "map" && mode !== "params" && mode !== "journey" && !mode.startsWith("dag") && <LivePreview template={template} manifest={manifest} payload={payload} />}
+    {template && mode !== "map" && mode !== "params" && mode !== "journey" && !mode.startsWith("dag") && <LivePreview shared={shared} template={template} manifest={manifest} payload={payload} />}
     </div>
   );
 }
 
 // ====================================================================== 3. Render
-function RenderStep({ template, manifest, payload, health, run, bindings, dataWb, setDataWb }: Json) {
+function RenderStep({ shared, template, manifest, payload, health, run, bindings, dataWb, setDataWb }: Json) {
   const [result, setResult] = useState<Json>(null);
   const [preview, setPreview] = useState<Json>(null);
   const [outFile, setOutFile] = useState<Blob | null>(null);
@@ -1131,7 +1244,7 @@ function RenderStep({ template, manifest, payload, health, run, bindings, dataWb
     else if (result?.download) fetch(result.download).then((r) => (r.ok ? r.blob() : null)).then((b) => { if (!cancelled && b) setOutFile(b); }).catch(() => {});
     return () => { cancelled = true; };
   }, [result]);
-  const form = () => ({ template, manifest: JSON.stringify(manifest), payload: JSON.stringify(payload) });
+  const form = () => ({ template, manifest: JSON.stringify(manifest), payload: JSON.stringify(payload), shared });
 
   return (
     <>
@@ -1160,6 +1273,9 @@ function RenderStep({ template, manifest, payload, health, run, bindings, dataWb
             <div><span>Findings</span><b>{report.findings.filter((f: Json) => f.level !== "info").length} to review</b></div>
             <div><span>Payload hash</span><b className="mono small">{report.payload_sha256.slice(0, 12)}</b></div>
           </div>
+          {result.shared?.client && result.shared.unknown.length > 0 && <p className="sp-warn"><b>This deck can't go out yet.</b> {result.shared.unknown.length === 1 ? "One disclosure depends" : `${result.shared.unknown.length} disclosures depend`} on a detail of the client that isn't filled in. Fill it in at the top of <b>2 · Data</b>, then render again.</p>}
+          {result.shared && <details className="small sp-used"><summary>Shared pages in this deck, as of {day(result.shared.on)}: {[result.shared.cover?.name, result.shared.disclosures.length ? `${result.shared.disclosures.length} disclosures` : ""].filter(Boolean).join(" and ")}</summary>
+            {result.shared.cover && <p>{result.shared.cover.name}, in use since {day(result.shared.cover.effective)}</p>}<WhyList r={result.shared} /></details>}
           <h3>Slots</h3>
           <table className="grid">
             <thead><tr><th>Slot</th><th>Type</th><th>Status</th><th>Rows</th><th>Slides used (rows per slide)</th><th>Font scale</th></tr></thead>
@@ -1178,7 +1294,7 @@ function RenderStep({ template, manifest, payload, health, run, bindings, dataWb
           <SlideView slides={preview.slides} size={preview.slide_size} compact file={outFile} />
         </section>
       )}
-      <ProductionRun template={template} manifest={manifest} bindings={bindings ?? ""} dataWb={dataWb} setDataWb={setDataWb} run={run} />
+      <ProductionRun shared={shared} template={template} manifest={manifest} bindings={bindings ?? ""} dataWb={dataWb} setDataWb={setDataWb} run={run} />
     </>
   );
 }

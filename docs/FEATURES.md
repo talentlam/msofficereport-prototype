@@ -566,7 +566,7 @@ column, as before.
 
 ## 13b. Template library: versions, golden payloads, publishing
 
-Saved templates live in the library (UI step **5 · Library**, or `/api/templates/...`). Locally it needs nothing; hosted it needs a Postgres database (see §14).
+Saved templates live in the library (UI step **6 · Library**, or `/api/templates/...`). Locally it needs nothing; hosted it needs a Postgres database (see §14).
 
 1. **Save:** "Save as new template" stores the .pptx (once, by its hash) and your manifest as **draft v1**.
 2. **Add golden payloads:** saved test data, e.g. last month's real payload and an edge case. "Add the current payload" saves what's loaded in step 2.
@@ -692,6 +692,30 @@ Then compare three ways of guiding:
 The inventory and clients are demo data generated in code (`otpl/inventory.py`); assigning is not saved yet. The
 review behind them is in `docs/UX-REVIEW.md`.
 
+## 14c. Shared pages, effective dates and releases
+**Shared things are changed in one place. Everything else in your report is yours.** Covers and disclosures are kept
+once (**Shared pages**, left menu) and put into each deck when it runs. They sit in a marked place in the report and
+can't be edited there; the contents page is made from the report's sections.
+
+- **Which cover, which disclosures:** a report chooses a cover design (or keeps its own). Disclosures choose
+  themselves by rule: the client's region, type and holdings, what the report shows, or named clients. "See which and
+  why" gives the reason for each. A client who needs extra wording gets an additional disclosure, not an edited copy.
+- **Effective date:** an approved change starts on its date, not on the next run. The date that counts is the day the
+  deck goes out. Until then it can be taken back. Withdrawing a page has a date too.
+- **Trying it ahead:** clients who would see the same thing form one group; one test deck per group covers them all
+  (a change for 1,600 clients needs about 20 decks). Test decks are stamped "do not send". Approval opens only after a
+  passing test of exactly that wording, audience and date.
+- **Missing client details:** if a rule needs a detail nobody filled in, that client's deck is held back and listed by
+  name. It never goes out without the statement by accident, and it doesn't hold up other clients.
+- **Uploading a deck:** the app recognises its cover and disclosures, offers the shared ones, turns the typed client
+  name and date into placeholders, and points out any paragraph the shared disclosures don't have ("Keep it" drafts it).
+- **4 · Release:** who gets the report, try it on their decks, start date. A change to a standard report goes to
+  everyone (optionally a few clients first) or to some clients, who then get a custom report of their own.
+- **Onboarding a client** (Guided journeys): "Confirm the client's details" shows the disclosures they get and why.
+
+API: `/api/shared`, `/api/shared/change`, `resolve`, `impact`, `reach`, `count`, `try`, `detect`, `page`;
+`/api/clients`, `/api/estate` (made-up clients). Renders take `shared` = `{client, on, trial, doc}`. Limits: §16.
+
 ## 15. Interfaces: UI, CLI, API
 
 **UI:** `/` on the deployment, or `uvicorn app:app --reload` locally. The steps are Template → Data → Render → Compare.
@@ -741,6 +765,9 @@ otpl diff --base-template sample/template_v1.pptx --base-manifest sample/manifes
 **API:** interactive docs are at `/api/docs`. The endpoints are `analyze`, `contract`, `sample-payload`, `payload/from-excel`, `resolve`, `validate`, `render`, `diff` and `blob/*`. Set `OTPL_API_KEY` to require an `x-api-key` header on POST endpoints.
 
 ## 16. Known limits
+- Shared pages: covers are drawn from a design, colour and footer (no PowerPoint upload for a shared cover yet).
+  "Approved by" is typed: there is no sign-in. Releases and client details filled in are kept in this browser and
+  nothing is sent to clients; without a database the shared pages are kept in the browser too.
 
 - **PowerPoint only for now:** Word and Excel are planned.
 - **Template library:** schema migrations are `create_all` for now (Alembic once the schema settles). The library endpoints follow `OTPL_API_KEY` for writes, but reads are open, so set the key or protect the deployment before storing real client data.

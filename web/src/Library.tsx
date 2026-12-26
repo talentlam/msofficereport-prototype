@@ -1,4 +1,4 @@
-// Step 5: the template library. Saved templates, versions, golden payloads, the regression gate,
+// Step 6: the template library. Saved templates, versions, golden payloads, the regression gate,
 // publishing, channels (rollback), client pins and render history. Uses only /api/templates/* endpoints.
 import { useEffect, useState } from "react";
 import { getBlob, getJson, Json, postForm, PPTX, sendJson } from "./api";
