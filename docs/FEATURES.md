@@ -679,6 +679,13 @@ mapping file) to where that data comes from. Pick where you start:
   else each client gets. **See their deck** opens the report with that client's data. **Set it up for another client**
   continues with that client, with the report ticked. Also on the home page (**See who gets a report**, or a report's client
   count) and from an open report (its client count).
+- **From a client's sample:** add the PowerPoint a client sent (or try a made-up one). Each page is shown beside the
+  closest of our pages, with the columns both show and the ones not found on ours. For each: **Use ours**, **Build
+  theirs** or **Leave out**. Pages that need a look come first; the clear matches can be accepted together. Any of our
+  pages can be picked, not only the closest. Cover, contents and disclosures are set aside, because the shared ones are
+  used. Then it suggests what to start from: the standard report, their own report from ours, or their own from
+  their sample, with what to add, build and take out, and the data the client is missing. The pages aren't put
+  together automatically yet. API: `/api/requests/compare`, `suggest`, `reports/{slug}`, `samples`.
 - **The open report:** the deck in the editor and its data.
 - **For a client:** reports from the inventory, recommended by how much of each the client's data fills and
   which similar clients receive it. The home page's **Set up reports for a client** goes straight here.

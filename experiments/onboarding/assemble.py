@@ -1,6 +1,6 @@
 """Round 5: put the agreed answer together end to end, with the app's own analyze / rules / journey / render / checks."""
 import sys,io,copy,time,yaml; S0=sys.argv[1] if len(sys.argv)>1 else ''  # a folder (with a trailing /) to save the decks in
-import samples as Q
+from otpl import sample_requests as Q
 from pptx import Presentation
 from otpl import packs, inventory as I, estate as E, shared as S, ooxml as X, qa
 from otpl.analyze import analyze

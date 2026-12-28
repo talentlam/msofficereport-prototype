@@ -862,3 +862,15 @@ button.good { color: #fff; }
 .rc-find { width: 260px; } .rc-busy { opacity: .6; } .rc table.grid { max-width: 1080px; } .rc table.grid td { vertical-align: middle; } .rc select { width: auto; } .rc-unset { border-color: #f59e0b; background: #fffbeb; padding: 3px 8px; }
 .rc-add { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
 @media (max-width: 800px) { .rc-split { grid-template-columns: 1fr; gap: 8px; } .rc-head { flex-direction: column; } }
+
+/* ---- a client's sample beside our reports ---- */
+.cp-start { max-width: 760px; } .cp-samples { margin: 4px 0 12px; padding-left: 18px; } .cp-samples button.link { padding: 2px 0; text-align: left; }
+.cp-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; flex-wrap: wrap; } .cp-head > div:first-child { flex: 1; min-width: 280px; } .cp-head h3 { margin: 4px 0 0; } .cp-head p { margin: 2px 0 8px; }
+.cp h4 { margin: 14px 0 6px; } .cp-sure { display: flex; gap: 12px; align-items: baseline; margin-top: 8px; }
+.cp-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 20px; padding: 0 14px 14px; } .cp-pair h5 { margin: 4px 0; font-size: 13px; } .cp-pair h5 .muted { font-weight: 400; } .cp-pair .sp-slide { margin-bottom: 6px; } .cp-pair p { margin: 4px 0; }
+.cp-none { padding: 20px; text-align: center; } .cp-near { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; } .cp-near .chip { display: inline-flex; flex-direction: column; align-items: flex-start; } .cp-near .chip small { font-weight: 400; opacity: .75; } .cp-near select { width: auto; }
+.cp-do { grid-column: 1 / -1; margin: 6px 0 0; } .cp-wait { margin-top: 16px; }
+.cp-out { border-top: 2px solid var(--ink); margin-top: 18px; padding-top: 10px; } .cp-out h3 { margin: 0; font-size: 18px; } .cp-out > p { margin: 4px 0 10px; } .cp-todo { margin: 8px 0; } .cp-todo ul { margin: 2px 0; padding-left: 18px; } .cp-or { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+@media (max-width: 900px) { .cp-pair { grid-template-columns: 1fr; } }
+.cp-head .gj-client { white-space: nowrap; } .cp-too { padding: 0; }
+.cp-head select { width: auto; }

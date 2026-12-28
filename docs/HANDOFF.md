@@ -283,7 +283,7 @@ The full review, the 10 iterations and the recommendation are in `docs/UX-REVIEW
 **Guided journeys** in the menu: A · Checklist, B · Connection map, C · Assistant plan. Each works from a
 report (the deck open in the editor) or for a client (the demo inventory).
 
-- **Three starts:** "From a report" (who gets it; no client, no open deck), "For a client", "The open report" (the deck in
+- **Four starts:** "From a report" (who gets it; no client, no open deck), "From a client's sample", "For a client", "The open report" (the deck in
   the editor and its data; it used to be called "From a report"). The first is `web/src/ReportClients.tsx` on
   `POST /api/reports/usage` and `/api/reports/clients` (`estate.usage`, `estate.receivers`): counting, breakdown and paging
   happen on the server. They are POST because details and assignments are kept in the browser and sent along.
@@ -293,9 +293,18 @@ report (the deck open in the editor) or for a client (the demo inventory).
 - **Four standard packs** (`otpl/packs.py`): fixed income, equity, accounting, sustainability. Each is a list of slides
   from one catalogue with its own SQL; a field has the same columns and SQL in every report (`tests/test_packs.py`), so
   a slide can later be lent to another report. New, so no client receives them yet.
-- **Client request flow: SUGGESTED, NOT BUILT, waiting for the product owner** (`docs/ONBOARDING-FLOW.md`): read the
-  client's sample, match it page by page to our reports, start from the closest, build only what's new. Evidence and
-  scripts in `experiments/onboarding/` (not part of the app). Gotchas found: `analyze.carry_over` matches by position,
+- **Client request flow** (`docs/ONBOARDING-FLOW.md`; the product owner said to build the comparison): read the
+  client's sample, match it page by page to our reports, start from the closest, build only what's new. **Step 1 is
+  built** ("From a client's sample"): `otpl/compare.py` (matching, `suggest`), `otpl/api_requests.py` (`/api/requests/*`),
+  `otpl/sample_requests.py` (made-up samples), UI `web/src/Compare.tsx`, `compareModel.ts`. **Not built:** lending pages
+  between reports, the stop on typed values, one door for requests, library reports instead of the demo ones; so the
+  outcome is a to-do list to copy, not an assembled deck.
+  - The comparison lives in `App` state: it survives opening a report, not a reload. The sample is never stored.
+  - A match is "sure" only when most of their columns are ours, a column other than portfolio/benchmark matches, and
+    the runner-up is clearly behind. `tests/test_compare.py` fails on any confident mistake: don't loosen it for recall.
+  - Set `N` in `sample_requests.py` was never tuned on. If you tune on it, write a new set first.
+  - Uploading while a report is open normally means a new version of it; "Open their sample" passes no base (`openSample`).
+  - Measuring and assembling scripts: `experiments/onboarding/` (not part of the app). Gotchas for lending pages: `analyze.carry_over` matches by position,
   so when a slide is replaced by another with one table, remove the old slide's slots from the base manifest first;
   slide ids repeat across decks, so give a lent slide's slots their new slide id; lent slides keep the old footer and accent.
 - **Demo inventory** (`otpl/inventory.py`): the four packs, and 6 reports cut from the sample (slides deleted with `ooxml.delete_slide`,

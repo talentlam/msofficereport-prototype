@@ -46,7 +46,8 @@ A field means the same thing in every report (a test checks it), so a page can b
 ## 3. Five rounds
 Tried on nine made-up client samples, 52 pages with typed values, as a client would send them. We have a page that
 says the same thing for 37 of them. The matching was adjusted on the first six samples (33 pages); the last three
-(19 pages) were written afterwards and the matching was left alone. Re-run with `experiments/onboarding/`.
+(19 pages) were written afterwards and the matching was left alone. `experiments/onboarding/`
+now measures the matching as built (below), so it no longer gives the numbers in this table.
 
 | Round | Tried | What happened | What it changed |
 |---|---|---|---|
@@ -104,10 +105,21 @@ and build only what we don't have.** Without a sample, the same screen starts fr
 A lent page is the client report's own from then on, as agreed: only covers and disclosures change everywhere at once.
 
 ### If this is the flow, build in this order
-1. Compare a sample with our reports, and the page-by-page screen.
+1. **Built:** compare a sample with our reports, and the page-by-page screen (`otpl/compare.py`, `web/src/Compare.tsx`).
 2. Lend a page between reports (footer, colour, pictures, and the dropped-page fix).
 3. The stop on typed values.
 4. One door for client requests; then the library's reports in place of the demo ones.
+
+### The matching as built
+It compares with all ten reports (25 different pages), not only the four packs, and also reads row names and chart
+categories. It was tuned on all nine samples, so two more (14 pages) were written afterwards to check it:
+
+| | Pages we have | Right page first | Among the closest three | Confident mistakes | Said "nothing close" though we have it |
+|---|---|---|---|---|---|
+| Nine samples it was tuned on | 37 | 36 | 37 | 0 | 0 |
+| Two new samples | 10 | 8 | 9 | 0 | 4 |
+
+"Nothing close" is still often wrong, so the screen says what it found, never "new", and lists every other page of ours.
 
 ### How far to trust the numbers
 The samples and the matching were both written here, so real decks will do worse, above all with pictures of tables and
