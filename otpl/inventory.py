@@ -1,7 +1,7 @@
 """A demo report inventory and data-readiness recommendations, for the guided-journey prototypes.
 
-The inventory is generated in code from the sample template (one report per subset of its slides), so the
-repository holds no client deck or data. Recommending reports to a client is deterministic and explainable:
+The inventory is generated in code: four standard packs (otpl/packs.py) and six reports that are subsets of the
+sample's slides, so the repository holds no client deck or data. Recommending reports to a client is deterministic and explainable:
 
 - **Data readiness:** run the report's data journey (``pipeline.journey``) for that client and count the contract
   fields that come back filled. A field that comes back empty names the table that has no rows for the client.
@@ -17,9 +17,12 @@ import re
 from typing import Any
 
 from .models import Manifest
+from .packs import PACKS, TABLES as PACK_TABLES
 
 # Reports in the demo inventory: which template slides (by position in the sample) each one keeps.
 REPORTS: list[dict[str, Any]] = [
+    # the four standard packs (otpl/packs.py): decks of their own, new, so nobody receives them yet
+    *({"slug": slug, "pack": True, "used_by": [], **{k: p[k] for k in ("cover", "name", "cadence", "purpose")}} for slug, p in PACKS.items()),
     {"slug": "quarterly-investment-report", "cover": "house-cover", "name": "Quarterly investment report", "keep": None, "cadence": "Quarterly",
      "purpose": "The full pack: summary, activity, holdings, performance, funds and commentary.", "used_by": ["GBP", "GGP"]},
     {"slug": "portfolio-snapshot", "cover": "plain-cover", "name": "Portfolio snapshot", "keep": [0, 2, 4, 9], "cadence": "Monthly",
@@ -39,9 +42,9 @@ CLIENTS: list[dict[str, Any]] = [
     {"id": "GBP", "client": "Northwind Family Office", "name": "Global Balanced Portfolio", "segment": "Family office", "new": False},
     {"id": "GGP", "client": "Woodgrove Foundation", "name": "Global Growth Portfolio", "segment": "Foundation", "new": False},
     {"id": "CPF", "client": "Contoso Pension Fund", "name": "Contoso Liability-Driven Portfolio", "segment": "Pension", "new": True,
-     "like": "GGP", "benchmark": "BM-GROWTH", "tables": ["portfolios", "allocation", "holdings", "performance", "returns"]},
+     "like": "GGP", "benchmark": "BM-GROWTH", "tables": ["portfolios", "allocation", "holdings", "performance", "returns", "bonds"]},
     {"id": "FCT", "client": "Fabrikam Charitable Trust", "name": "Fabrikam Endowment Portfolio", "segment": "Foundation", "new": True,
-     "like": "GBP", "benchmark": None, "tables": ["portfolios", "allocation", "transactions", "commentary"]},
+     "like": "GBP", "benchmark": None, "tables": ["portfolios", "allocation", "transactions", "commentary", "ledger", "lots", "fees", *(t for t in PACK_TABLES if t.startswith("e") and t != "equity_facts")]},
 ]
 
 
@@ -54,16 +57,21 @@ def client(cid: str) -> dict:
 
 @functools.lru_cache(maxsize=1)
 def workbook() -> bytes:
+    from .packs import add_to_workbook
     from .sample import sample_data_workbook
 
-    return sample_data_workbook([c for c in CLIENTS if c["new"]])
+    data = sample_data_workbook([c for c in CLIENTS if c["new"]])
+    return add_to_workbook(data, [{"id": c["id"], "like": c.get("like", c["id"]), "tables": c.get("tables")} for c in CLIENTS])
 
 
-@functools.lru_cache(maxsize=1)
-def bindings() -> str:
-    """The sample's SQL rules without the disclosures: in the inventory's reports those come from the shared pages."""
+@functools.lru_cache(maxsize=None)
+def bindings(slug: str | None = None) -> str:
+    """A report's SQL rules without the disclosures: in the inventory's reports those come from the shared pages."""
+    from . import packs
     from .sample import SAMPLE_BINDINGS
 
+    if slug in PACKS:
+        return packs.bindings(slug)
     return SAMPLE_BINDINGS.split("  disclosures:\n")[0]
 
 
@@ -72,6 +80,7 @@ def report(slug: str) -> dict:
     """{template: bytes, manifest: dict, slides: [titles]} for one inventory report (built once, then cached)."""
     from pptx import Presentation
 
+    from . import packs
     from .analyze import analyze
     from .ooxml import delete_slide
     from .sample import build_template, sample_manifest
@@ -79,22 +88,26 @@ def report(slug: str) -> dict:
     spec = next((r for r in REPORTS if r["slug"] == slug), None)
     if spec is None:
         raise KeyError(f"no report '{slug}'")
-    base = sample_manifest()
-    prs = Presentation(io.BytesIO(build_template()))
-    if spec["keep"] is not None:
-        for k, s in reversed(list(enumerate(prs.slides))):
-            if k not in spec["keep"]:
-                delete_slide(prs, s)
-    for sh in prs.slides[0].shapes:  # the cover names this report
-        if sh.has_text_frame:
-            for p in sh.text_frame.paragraphs:
-                for run in p.runs:
-                    if run.text.strip() == "QUARTERLY INVESTMENT REPORT":
-                        run.text = spec["name"].upper()
-    buf = io.BytesIO()
-    prs.save(buf)
-    data = buf.getvalue()
-    m = analyze(data, slug, base)["manifest"]
+    if spec.get("pack"):
+        data = packs.build(slug)
+        m = packs.manifest(slug, data)
+    else:
+        base = sample_manifest()
+        prs = Presentation(io.BytesIO(build_template()))
+        if spec["keep"] is not None:
+            for k, s in reversed(list(enumerate(prs.slides))):
+                if k not in spec["keep"]:
+                    delete_slide(prs, s)
+        for sh in prs.slides[0].shapes:  # the cover names this report
+            if sh.has_text_frame:
+                for p in sh.text_frame.paragraphs:
+                    for run in p.runs:
+                        if run.text.strip() == "QUARTERLY INVESTMENT REPORT":
+                            run.text = spec["name"].upper()
+        buf = io.BytesIO()
+        prs.save(buf)
+        data = buf.getvalue()
+        m = analyze(data, slug, base)["manifest"]
     m["template"] = slug
     toc = next((x["locator"]["slide_id"] for x in m["slots"] if x["type"] == "toc"), None)
     ids = [x["slide_id"] for x in m["slides"] if x["slide_id"] != toc]
@@ -117,7 +130,7 @@ def _label(path: str, m: Manifest) -> str:
 
 
 TABLES = {"portfolios", "allocation", "transactions", "holdings", "performance", "returns", "funds", "commentary",
-          "portfolio_benchmarks", "benchmarks"}
+          "portfolio_benchmarks", "benchmarks", *PACK_TABLES}
 _FROM = re.compile(r"\b(?:FROM|JOIN)\s+([A-Za-z_]\w*)", re.I)
 
 
@@ -137,7 +150,7 @@ def readiness(slug: str, cid: str) -> dict:
 
     r = report(slug)
     m = Manifest.model_validate(r["manifest"])
-    j = journey(m, bindings(), workbook(), params={"portfolio_id": cid})
+    j = journey(m, bindings(slug), workbook(), params={"portfolio_id": cid})
     fields = [n for n in j["nodes"] if n["id"].startswith("f:") and n.get("required", True)]
     gaps, needs = [], []
     for n in fields:
@@ -174,7 +187,7 @@ def inventory() -> dict:
         r = report(spec["slug"])
         m = Manifest.model_validate(r["manifest"])
         reports.append({k: spec[k] for k in ("slug", "name", "purpose", "cadence", "used_by")}
-                       | {"slides": r["slides"], "fields": len(contract_summary(m))})
+                       | {"pack": bool(spec.get("pack")), "slides": r["slides"], "fields": len(contract_summary(m))})
     return {"reports": reports, "clients": [{k: c[k] for k in ("id", "client", "name", "segment", "new")} for c in CLIENTS]}
 
 

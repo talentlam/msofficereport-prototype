@@ -283,7 +283,15 @@ The full review, the 10 iterations and the recommendation are in `docs/UX-REVIEW
 **Guided journeys** in the menu: A · Checklist, B · Connection map, C · Assistant plan. Each works from a
 report (the deck open in the editor) or for a client (the demo inventory).
 
-- **Demo inventory** (`otpl/inventory.py`): 6 reports cut from the sample (slides deleted with `ooxml.delete_slide`,
+- **Four standard packs** (`otpl/packs.py`): fixed income, equity, accounting, sustainability. Each is a list of slides
+  from one catalogue with its own SQL; a field has the same columns and SQL in every report (`tests/test_packs.py`), so
+  a slide can later be lent to another report. New, so no client receives them yet.
+- **Client request flow: SUGGESTED, NOT BUILT, waiting for the product owner** (`docs/ONBOARDING-FLOW.md`): read the
+  client's sample, match it page by page to our reports, start from the closest, build only what's new. Evidence and
+  scripts in `experiments/onboarding/` (not part of the app). Gotchas found: `analyze.carry_over` matches by position,
+  so when a slide is replaced by another with one table, remove the old slide's slots from the base manifest first;
+  slide ids repeat across decks, so give a lent slide's slots their new slide id; lent slides keep the old footer and accent.
+- **Demo inventory** (`otpl/inventory.py`): the four packs, and 6 reports cut from the sample (slides deleted with `ooxml.delete_slide`,
   cover renamed) and 4 clients. CPF and FCT are new, with partial data:
   `sample_data_workbook(extra_clients)` writes only the tables they "have". The sample workbook itself is
   unchanged: tests pin its two portfolios.
@@ -312,7 +320,8 @@ report (the deck open in the editor) or for a client (the demo inventory).
 - An approved change starts on its **effective date** (the day the deck goes out counts) and can be tried before it.
 - `otpl/shared.py` is pure: `resolve()` (what applies, with reasons) -> `compose()` (puts it into template, manifest,
   payload) -> the unchanged `engine.render()`. `render_with(pages, ...)` wraps them. Storage and HTTP: `api_shared.py`,
-  table `shared_docs` (one row per revision). No database (the hosted app today): the browser keeps the document and
+  table `shared_docs` (one row per revision). The hosted app has Postgres, so shared pages are
+  saved there for everyone (releases and filled-in client details stay in the browser). No database: the browser keeps the document and
   sends it as `doc`.
 - A client detail that a rule needs and nobody filled in is "unknown", never "no": the deck is an error and held back.
 - `audience: {"clients": []}` is nobody; `{}` is everybody. Approval needs a passing test of the same content hash.

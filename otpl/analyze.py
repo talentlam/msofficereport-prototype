@@ -39,7 +39,7 @@ def _field_kind(sh) -> str | None:
     return None
 
 
-_DATAISH = re.compile(r"(\d[\d,.]*\s*%?|\$\s?\d|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\bq[1-4]\b|\b20\d\d\b)", re.I)
+_DATAISH = re.compile(r"(\d[\d,.]*\s*%?|\$\s?\d|\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)\b|\bq[1-4]\b|\b20\d\d\b)", re.I)
 
 
 def slugify(name: str) -> str:

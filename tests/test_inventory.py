@@ -27,7 +27,7 @@ def test_recommendations_follow_the_clients_data():
 def test_inventory_endpoints():
     c = TestClient(app)
     inv = c.get("/api/demo/inventory").json()
-    assert len(inv["reports"]) == 6 and {x["id"] for x in inv["clients"]} == {"GBP", "GGP", "CPF", "FCT"}
+    assert len(inv["reports"]) == 10 and sum(r["pack"] for r in inv["reports"]) == 4 and {x["id"] for x in inv["clients"]} == {"GBP", "GGP", "CPF", "FCT"}
     snap = next(r for r in inv["reports"] if r["slug"] == "portfolio-snapshot")
     assert snap["slides"][0] == "Portfolio Snapshot" and "Top 10 holdings" in snap["slides"]
     assert c.get("/api/demo/recommend/FCT").json()["client"]["client"] == "Fabrikam Charitable Trust"

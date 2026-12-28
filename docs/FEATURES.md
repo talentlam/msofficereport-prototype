@@ -689,7 +689,8 @@ Then compare three ways of guiding:
   isn't Contoso Pension Fund's performance review ready?", "What does this report need?"). Simple rules read it
   today. The plan lists tasks with an owner (You, Assistant, Data team); nothing changes until you approve.
 
-The inventory and clients are demo data generated in code (`otpl/inventory.py`); assigning is not saved yet. The
+The inventory has four standard packs (fixed income, equity, accounting, sustainability; `otpl/packs.py`) and six smaller
+reports. They and the clients are demo data generated in code (`otpl/inventory.py`); assigning is not saved yet. The
 review behind them is in `docs/UX-REVIEW.md`.
 
 ## 14c. Shared pages, effective dates and releases

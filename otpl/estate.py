@@ -91,7 +91,8 @@ def reports() -> list[dict]:
 @functools.lru_cache(maxsize=16)
 def _data(like: str) -> dict:
     from .data import resolve_bindings
-    from .inventory import bindings, workbook
+    from .inventory import workbook
+    from .packs import bindings  # every report's rules: the standard packs' included
 
     return resolve_bindings(bindings(), workbook(), {"portfolio_id": like})[0]
 
@@ -109,14 +110,14 @@ def data_for(c: dict, bindings: str | None = None, workbook: bytes | None = None
     return d
 
 
-def data_so_far(c: dict) -> tuple[dict, list[str]]:
+def data_so_far(c: dict, slug: str = "quarterly-investment-report") -> tuple[dict, list[str]]:
     """What there is for a client whose data isn't complete, and the fields nothing fills yet. Never another
     client's numbers: a field without data is left out."""
     from .inventory import _no_rows, bindings, workbook
     from .pipeline import journey
 
-    m = next(r["manifest"] for r in reports() if r["slug"] == "quarterly-investment-report")
-    j = journey(m, bindings(), workbook(), params={"portfolio_id": c.get("like") or c["id"]})
+    m = next(r["manifest"] for r in reports() if r["slug"] == slug)
+    j = journey(m, bindings(slug), workbook(), params={"portfolio_id": c.get("like") or c["id"]})
     d = copy.deepcopy(j["payload"])
     if isinstance(d.get("client"), dict):
         d["client"]["name"] = c["name"]
