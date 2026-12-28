@@ -61,14 +61,22 @@ def current() -> dict:
 
 
 def pages_for(m: Manifest, spec: dict | None) -> S.Pages | None:
-    """What a render needs from {client: id | {...}, on, trial, doc}; None when the report has no shared places."""
-    if m.shared is None:
-        return None
+    """What a render needs from {client: id | {...}, on, trial, doc, report, details}; None when there is nothing to put in or
+    leave out. `report` is which report this is (for the pages switched off per client); `details` are client details
+    that aren't saved on the server, {client id: {...}}."""
     spec = spec or {}
+    details = spec.get("details") or {}
+
+    def find(cid: str) -> dict | None:
+        c = E.client(cid)
+        return {**c, **(details.get(cid) or {})} if c else None
+
     c = spec.get("client")
     if isinstance(c, str) and c:
-        c = E.client(c) or {"id": c, "name": c}
-    return S.Pages(doc=spec.get("doc") or current(), on=_day(spec.get("on")), client=c or None, trial=spec.get("trial"), find=E.client)
+        c = find(c) or {"id": c, "name": c}
+    if m.shared is None and not spec.get("report"):
+        return None
+    return S.Pages(doc=spec.get("doc") or current(), on=_day(spec.get("on")), client=c or None, trial=spec.get("trial"), find=find, report=spec.get("report"))
 
 
 @router.get("/shared")
@@ -156,7 +164,7 @@ def estate():
 
 
 class UsageBody(BaseModel):
-    details: Optional[dict[str, dict[str, Any]]] = Field(None, description="Client details filled in or reports assigned since: {client id: {region, type, holds, reports}}")
+    details: Optional[dict[str, dict[str, Any]]] = Field(None, description="Client details filled in or reports assigned since: {client id: {region, type, holds, reports, off}}")
 
 
 @router.post("/reports/usage")
@@ -174,6 +182,7 @@ class ReceiversBody(UsageBody):
     region: str = ""
     offset: int = Field(0, ge=0)
     limit: int = Field(25, ge=1, le=200)
+    off: bool = Field(False, description="Only the clients with pages of this report switched off")
     check: list[str] = Field([], description="Client ids: the answer's `among` says which of them get it")
 
 
@@ -184,13 +193,13 @@ def receivers_ep(body: ReceiversBody):
         raise HTTPException(400, "name a report, or say who receives it")
     if body.report is not None:
         _report(body.report)
-    return E.receivers(body.report, body.details, body.audience, body.without, body.q, body.type, body.region, body.offset, body.limit, body.check)
+    return E.receivers(body.report, body.details, body.audience, body.without, body.q, body.type, body.region, body.offset, body.limit, body.check, body.off)
 
 
 # ------------------------------------------------------------------ what applies, and who a change reaches
 class ResolveBody(BaseModel):
     manifest: Optional[dict[str, Any]] = None
-    report: Optional[str] = Field(None, description="An inventory report, instead of a manifest")
+    report: Optional[str] = Field(None, description="An inventory report, instead of a manifest; or with one, which report it is a version of")
     client: Any = Field(None, description="A client id, or their details {id, name, region, type, holds}")
     on: Optional[str] = None
     trial: Optional[dict[str, int]] = None
@@ -209,6 +218,7 @@ def resolve_ep(body: ResolveBody):
     """The cover and disclosures one deck gets on a day, with the reason for each (and what was left out, and why)."""
     m = Manifest.model_validate(body.manifest) if body.manifest else _report(body.report)["manifest"]
     c = E.client(body.client) if isinstance(body.client, str) else body.client
+    m = S.without(m, S.pages_off(c or None, body.report, m))
     return S.resolve(body.doc or current(), m, c or None, _day(body.on), body.trial)
 
 
@@ -219,6 +229,7 @@ class ImpactBody(BaseModel):
     details: Optional[dict[str, dict[str, Any]]] = Field(None, description="Client details filled in but not saved: {client id: {...}}")
     report: Optional[str] = Field(None, description="Look at everyone who receives this report instead (for a change to the report itself)")
     manifest: Optional[dict[str, Any]] = Field(None, description="The edited report, or a new one nobody receives yet")
+    base: Optional[str] = Field(None, description="For a report started from one of the inventory's: which. Pages switched off there stay off")
     audience: Optional[dict[str, Any]] = Field(None, description="Who will receive a new report, or which of a report's clients: {rules: [...]} or {clients: [ids]}")
 
 
@@ -240,7 +251,7 @@ def impact_ep(body: ImpactBody):
             clients = [c for c in clients if S.applies(body.audience, c, [])[0] == "yes"]
     elif edited is not None:  # a new report: whoever was chosen
         reports = [{"slug": "new", "name": edited.template, "kind": "new", "manifest": edited}]
-        clients = [{**c, "reports": ["new"]} for c in clients if body.audience is not None and S.applies(body.audience, c, [])[0] == "yes"]
+        clients = [{**c, "reports": ["new"], "off": {"new": (c.get("off") or {}).get(body.base or "") or []}} for c in clients if body.audience is not None and S.applies(body.audience, c, [])[0] == "yes"]
     before = _without(doc, body.trial) if body.trial else None
     return S.impact(doc, reports, clients, on or today(), body.trial, base=before, same_words=bool(body.report or edited))
 
@@ -289,6 +300,7 @@ async def try_ep(client: str = Form(..., description="A client id, or their deta
                  data: UploadFile | None = File(None), template_blob: str = Form(""), data_blob: str = Form(""),
                  before_template: UploadFile | None = File(None, description="The report as clients get it today, when it isn't one of the inventory's"),
                  before_template_blob: str = Form(""), before_manifest: str = Form(""), before_bindings: str = Form(""),
+                 base: str = Form("", description="Which of the inventory's reports this is a version of, when `report` isn't given: pages switched off there stay off"),
                  files: bool = Query(False, description="Also return both decks and their slides")):
     """One client's deck on a future day, without and with a change, and which slides differ. The change is a version
     of a shared page (`trial`), an edited report (`template` + `manifest`), or both. Nothing is saved or sent."""
@@ -319,8 +331,8 @@ async def try_ep(client: str = Form(..., description="A client id, or their deta
         sent = _json(payload, "payload", {}) if edited else {}
         cand_values = _merge(sent, E.data_for(c, bindings, wb) if bindings and wb else values) if edited else values
         base_values = _merge(sent, E.data_for(c, before_bindings, wb) if before_bindings and wb else values) if before_manifest else values
-        after_deck, after_rep, after_used = _render(cand_t, cand_m, cand_values, base_doc, c, day, tr)
-        before = _render(base_t, base_m, base_values, _without(base_doc, tr) if tr else base_doc, c, day, None) if base_m else None
+        after_deck, after_rep, after_used = _render(cand_t, cand_m, cand_values, base_doc, c, day, tr, report or base)
+        before = _render(base_t, base_m, base_values, _without(base_doc, tr) if tr else base_doc, c, day, None, report or base) if base_m else None
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001 - bad data for this client is the answer, not a crash
@@ -349,8 +361,8 @@ def _merge(a: dict, b: dict) -> dict:
     return out
 
 
-def _render(tpl: bytes, m: Manifest, values: dict, doc: dict, c: dict, day: str, trial: dict | None):
-    pages = S.Pages(doc=doc, on=day, client=c, trial=trial) if m.shared else None
+def _render(tpl: bytes, m: Manifest, values: dict, doc: dict, c: dict, day: str, trial: dict | None, report: str = ""):
+    pages = S.Pages(doc=doc, on=day, client=c, trial=trial, report=report) if m.shared or report else None
     deck, rep = S.render_with(pages, tpl, m, values, validate_ooxml=False)
     return deck, rep, pages.used if pages else None
 

@@ -137,6 +137,61 @@ def applies(a: dict | None, client: dict | None, shows: list[str]) -> tuple[str,
     return "yes", "; ".join(why) or "every client"
 
 
+# ------------------------------------------------------------------ pages switched off for a client
+def fixed_pages(m: Manifest) -> dict[int, str]:
+    """The pages nobody can switch off: {slide id: "cover" | "contents" | "disclosures"}."""
+    out: dict[int, str] = {m.slides[0].slide_id: "cover"} if m.slides else {}
+    disclosures = m.shared.disclosures.slot if m.shared and m.shared.disclosures else "disclosures"
+    for s in m.slots:
+        if s.type == "toc" or s.id == disclosures:
+            out[s.locator.slide_id] = "contents" if s.type == "toc" else "disclosures"
+    if m.shared and m.shared.cover:
+        out[m.shared.cover.slide_id] = "cover"
+    return out
+
+
+def pages_off(client: dict | None, report: str | None, m: Manifest) -> tuple[int, ...]:
+    """The pages of this report a client doesn't get. They are kept with the client, by slide id: ``off: {report: [ids]}``.
+    Ids the report no longer has, and pages that can't be switched off, are ignored."""
+    want = set(((client or {}).get("off") or {}).get(report or "") or [])
+    fixed = fixed_pages(m) if want else {}
+    return tuple(s.slide_id for s in m.slides if s.slide_id in want and s.slide_id not in fixed)
+
+
+def without(m: Manifest, off: Iterable[int]) -> Manifest:
+    """The report's manifest without some pages (their parts too, so their data isn't asked for)."""
+    off = set(off)
+    if not off:
+        return m
+    out = m.model_copy(deep=True)
+    out.slides = [s for s in out.slides if s.slide_id not in off]
+    out.slots = [s for s in out.slots if s.locator.slide_id not in off]
+    return out
+
+
+def leave_out(template: bytes, m: Manifest, off: Iterable[int]) -> tuple[bytes, Manifest]:
+    """The report without some pages: the same report, minus the slides, before anything is filled in."""
+    from pptx import Presentation
+
+    from .ooxml import delete_slide
+
+    off = set(off)
+    if not off:
+        return template, m
+    out = without(m, off)
+    prs = Presentation(io.BytesIO(template))
+    gone: set[str] = set()
+    for s in list(prs.slides):
+        if s.slide_id in off:
+            gone |= _tokens(s)
+            delete_slide(prs, s)
+    still = {t for s in prs.slides for t in _tokens(s)}
+    out.tokens = [t for t in m.tokens if t not in gone or t in still]
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue(), out
+
+
 # ------------------------------------------------------------------ what goes into one deck
 def resolve(doc: dict, m: Manifest, client: dict | None, on: str, trial: dict[str, int] | None = None,
             shows: list[str] | None = None) -> dict:
@@ -457,16 +512,19 @@ def impact(doc: dict, reports: list[dict], clients: list[dict], on: str, trial: 
     listed even if its shared pages don't change (for a change to the report itself).
 
     Clients whose decks would show the same thing are one group; testing one client per group covers them all.
+    With `same_words`, clients with pages switched off are tested apart from the rest, and counted in `off`.
     A client with a missing detail that decides a disclosure is in no group: their deck can't go out until it is
     filled in, with or without this change, so they are listed in `cannot_tell` and don't hold up anyone else."""
     before_doc = base or doc
     rep = {r["slug"]: r for r in reports}
-    shows = {s: topics(r["manifest"]) for s, r in rep.items()}
+    shows: dict[tuple, list[str]] = {}
     old = {s: r.get("before_manifest") or r["manifest"] for s, r in rep.items()}  # an edited report: as it is today
     memo: dict[tuple, tuple] = {}
 
-    def pages(d: dict, tr, slug: str, c: dict, m: Manifest) -> tuple:
-        r = resolve(d, m, c, on, tr, shows[slug])
+    def pages(d: dict, tr, slug: str, c: dict, m: Manifest, off: tuple) -> tuple:
+        if (slug, off) not in shows:
+            shows[slug, off] = topics(without(rep[slug]["manifest"], off))
+        r = resolve(d, m, c, on, tr, shows[slug, off])
         cov = r["cover"]
         return ((cov["id"], cov.get("v")) if cov else None, tuple((x["id"], x["v"]) for x in r["disclosures"]), tuple(x["id"] for x in r["unknown"]))
 
@@ -477,13 +535,16 @@ def impact(doc: dict, reports: list[dict], clients: list[dict], on: str, trial: 
     named = {c for d in (doc, before_doc) for p in d["pages"] for v in p["versions"] for c in (v.get("audience") or {}).get("clients") or []}
     names = {p["id"]: p["name"] for p in [*before_doc["pages"], *doc["pages"]]}
     decks = 0
+    skips: dict[int, int] = {}
+    skippers = 0
     for c in clients:
         for slug in c["reports"]:
             if slug not in rep:
                 continue
-            k = (slug, c.get("region"), c.get("type"), tuple(c.get("holds") or ()), c["id"] if c["id"] in named else None)
+            off = pages_off(c, slug, rep[slug]["manifest"]) if c.get("off") else ()
+            k = (slug, off, c.get("region"), c.get("type"), tuple(c.get("holds") or ()), c["id"] if c["id"] in named else None)
             if k not in memo:
-                memo[k] = (pages(before_doc, None, slug, c, old[slug]), pages(doc, trial, slug, c, rep[slug]["manifest"]))
+                memo[k] = (pages(before_doc, None, slug, c, old[slug], off), pages(doc, trial, slug, c, rep[slug]["manifest"], off))
             a, b = memo[k]
             if b[2]:  # this deck is held back anyway until the client's details are filled in: say so, but don't test it
                 if same_words or a[:2] != b[:2] or any(i in b[2] for i in trial or {}):
@@ -495,7 +556,11 @@ def impact(doc: dict, reports: list[dict], clients: list[dict], on: str, trial: 
             hit.add(c["id"])
             br = by_report.setdefault(slug, {"slug": slug, "name": rep[slug]["name"], "kind": rep[slug]["kind"], "clients": 0})
             br["clients"] += 1
-            g = groups.setdefault((slug, a, b, c.get("like") if same_words else None), {"report": slug, "report_name": rep[slug]["name"], "clients": 0, "sample": [],
+            if off:
+                skippers += 1
+                for i in off:
+                    skips[i] = skips.get(i, 0) + 1
+            g = groups.setdefault((slug, a, b, c.get("like") if same_words else None, off if same_words else ()), {"off": list(off) if same_words else [], "report": slug, "report_name": rep[slug]["name"], "clients": 0, "sample": [],
                                                 "changes": _describe(a, b, names), "like": c.get("like"), "pages": [names.get(i, i) for i, _ in b[1]]})
             g["clients"] += 1
             if len(g["sample"]) < 5:
@@ -504,7 +569,7 @@ def impact(doc: dict, reports: list[dict], clients: list[dict], on: str, trial: 
     for n, g in enumerate(order):
         g["key"] = f"g{n + 1}"
     return {"on": on, "clients": len(hit), "decks": decks, "all_clients": len(clients), "reports": sorted(by_report.values(), key=lambda r: -r["clients"]),
-            "groups": order, "cannot_tell": {"count": len(blocked), "sample": list(blocked.values())[:8]}}
+            "groups": order, "off": {"clients": skippers, "pages": skips} if same_words else None, "cannot_tell": {"count": len(blocked), "sample": list(blocked.values())[:8]}}
 
 
 def reach(doc: dict, reports: list[dict], clients: list[dict], on: str) -> dict[str, dict]:
@@ -518,9 +583,10 @@ def reach(doc: dict, reports: list[dict], clients: list[dict], on: str) -> dict[
         for slug in c["reports"]:
             if slug not in rep:
                 continue
-            k = (slug, c.get("region"), c.get("type"), tuple(c.get("holds") or ()), c["id"] if c["id"] in named else None)
+            off = pages_off(c, slug, rep[slug]["manifest"]) if c.get("off") else ()
+            k = (slug, off, c.get("region"), c.get("type"), tuple(c.get("holds") or ()), c["id"] if c["id"] in named else None)
             if k not in memo:
-                r = resolve(doc, rep[slug]["manifest"], c, on)
+                r = resolve(doc, without(rep[slug]["manifest"], off), c, on)
                 memo[k] = [x["id"] for x in ([r["cover"]] if r["cover"] else []) + r["disclosures"]]
             for i in memo[k]:
                 if i in got:
@@ -633,12 +699,14 @@ def apply_op(doc: dict, op: dict, today: str) -> dict:
 # ------------------------------------------------------------------ around the render
 @dataclasses.dataclass
 class Pages:
-    """The shared pages of a run: which set, for which client, on which day. `find` looks a client up by id."""
+    """The shared pages of a run: which set, for which client, on which day. `find` looks a client up by id; `report`
+    says which report this is, so the pages switched off for the client are left out."""
     doc: dict
     on: str
     client: dict | None = None
     trial: dict[str, int] | None = None
     find: Any = None
+    report: str | None = None
     used: dict | None = None
 
     def for_client(self, cid: Any) -> "Pages":
@@ -652,9 +720,17 @@ def render_with(pages: Pages | None, template: bytes, m: Manifest, payload: dict
 
     if pages is None:
         return render(template, m, payload, **kw)
-    r = pages.used = resolve(pages.doc, m, pages.client, pages.on, pages.trial)
+    off = pages_off(pages.client, pages.report, m)
+    names = [s.section or "a page" for s in m.slides if s.slide_id in off]
+    shows = topics(without(m, off))  # the same answer impact() gives, which only has the manifest
+    template, m = leave_out(template, m, off)
+    r = pages.used = resolve(pages.doc, m, pages.client, pages.on, pages.trial, shows)
     tpl, m2, data = compose(template, m, payload, r)
     deck, rep = render(tpl, m2, data, **kw)
+    if off:
+        rep.add("info", "pages_off", f"left out for {pages.client['name']}: {', '.join(names)}")
+        if not any(s.slide_id not in fixed_pages(m) for s in m.slides):
+            rep.add("error", "pages_off", f"every page of this report is switched off for {pages.client['name']}")
     if r["cover"] and r["cover"].get("missing"):
         rep.add("error", "shared_cover", f"the cover '{r['cover']['name']}' has no approved version for {pages.on}: the report's own cover is shown")
     if r["unknown"] and not pages.client:

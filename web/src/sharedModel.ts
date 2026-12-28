@@ -7,10 +7,12 @@ export type Version = { v: number; effective: string; status: "draft" | "approve
 export type Page = { id: string; kind: "cover" | "disclosure"; name: string; owner: string; about?: string; order: number; versions: Version[] };
 export type Doc = { pages: Page[] };
 export type FieldDef = { label: string; about: "client" | "report"; words: string; values: string[] };
-export type Client = { id: string; name: string; region: string | null; type: string | null; holds: string[]; reports: string[]; like: string; new: boolean };
+export type Client = { id: string; name: string; region: string | null; type: string | null; holds: string[]; reports: string[]; like: string; new: boolean;
+  off?: Record<string, number[]> }; // pages switched off for them, by report
 export type Group = { key: string; report: string; report_name: string; clients: number; sample: { id: string; name: string }[]; like?: string;
-  changes: { what: string; how: string; name: string }[]; pages: string[] };
+  changes: { what: string; how: string; name: string }[]; pages: string[]; off?: number[] };
 export type Impact = { on: string; clients: number; decks: number; all_clients: number; reports: { slug: string; name: string; kind: string; clients: number }[];
+  off?: { clients: number; pages: Record<string, number> } | null; // clients of a standard report with pages switched off
   groups: Group[]; cannot_tell: { count: number; sample: { id: string; name: string; missing: string[] }[] } };
 /** What the open report is: one from the inventory (standard or custom), or a new one nobody receives yet. */
 export type Origin = { slug: string | null; name: string; kind: "standard" | "custom" | "new"; clients: number; who?: string[];
@@ -97,7 +99,7 @@ export function diffWords(a: string, b: string): { t: string; k: "same" | "out" 
 /** What sets one combination apart: the disclosures not every combination gets. */
 export function pagesText(g: Group, all: Group[]): string {
   const extra = (g.pages ?? []).filter((p) => !all.every((x) => x.pages?.includes(p)));
-  const twin = all.slice(0, all.indexOf(g)).some((x) => x.pages?.join() === g.pages?.join());
+  const twin = all.slice(0, all.indexOf(g)).some((x) => x.pages?.join() === g.pages?.join() && String(x.off ?? "") === String(g.off ?? ""));
   return (extra.length ? `The usual ones and ${extra.join(", ")}` : "The usual ones") + (twin ? " (different data)" : "");
 }
 export function changesText(g: Group): string {

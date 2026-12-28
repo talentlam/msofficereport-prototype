@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { acceptSure, nextOpen, outcome, outcomeText, toDecide, whyText, type Compared, type SamplePage, type Suggestion } from "../src/compareModel.ts";
+import { acceptSure, decideKind, firstLook, guess, nextOpen, outcome, outcomeText, toDecide, whyText, type Compared, type SamplePage, type Suggestion } from "../src/compareModel.ts";
 
 const page = (slide: number, title: string, match: SamplePage["match"], shared: SamplePage["shared"] = null): SamplePage => ({ slide, title, match, shared, picture: false, closest: [{ key: `r/${slide}`, score: 0.9 }] });
 const c = (choices: Compared["choices"] = {}, also: number[] = []): Compared => ({ file: null as unknown as File, name: "Sample", choices, also,
@@ -24,10 +24,32 @@ test("the reasons name the columns", () => {
   assert.deepEqual(whyText({ key: "k", score: 1, both: ["Rating", "Weight"], theirs_only: ["Issues"] }), { both: "Both show Rating and Weight.", missing: "Not found on ours: Issues." });
 });
 test("the outcome says what to add, build and take out, and what the standard report would lack", () => {
-  const s: Suggestion = { start: "ours", report: { slug: "r", name: "Equity pack", covers: [1], extra: ["r/3"] }, wanted: 2, lend: [], build: [2], missing_data: [{ key: "r/1", fields: ["Sectors"], fix: ["holdings"] }] };
+  const s: Suggestion = { start: "ours", report: { slug: "r", name: "Equity pack", covers: [1], extra: ["r/3"], extra_ids: [3] }, wanted: 2, lend: [], build: [2], missing_data: [{ key: "r/1", fields: ["Sectors"], fix: ["holdings"] }] };
   const o = outcome(s, c({ 1: { use: "ours", key: "r/1" }, 2: { use: "theirs" }, 3: { use: "out" } }), () => "R", (t) => t);
-  assert.match(o.why, /1 of the 2 pages/);
-  assert.deepEqual(o.todo.map((t) => t.label), ["Build new, like theirs", "Take out, they didn't ask for it", "Data this client doesn't have yet"]);
+  assert.equal(o.title, "Our Equity pack has 1 of the 2 pages they asked for");
+  assert.match(o.why, /^It doesn't have Page 3 \(no title\)\. Send the standard report without it, or make a custom report\.$/);
+  assert.deepEqual(o.todo.map((t) => t.label), ["In none of our reports", "Switched off for them, they didn't ask for it", "Data this client doesn't have yet"]);
   assert.deepEqual(o.without, ["Page 3 (no title)"]);
-  assert.match(outcomeText(o, "Contoso"), /^Contoso: Make them their own report/);
+  assert.match(outcomeText(o, "Contoso"), /^Contoso: Our Equity pack has 1 of the 2 pages/);
+});
+
+const near = (covers: number[], wanted: number): Suggestion => ({ start: "ours", report: covers.length ? { slug: "r", name: "Equity pack", covers, extra: ["r/3"], extra_ids: [3] } : null, wanted, lend: [], build: [], missing_data: null });
+test("the first decision leans on how much of the request one report has, and names what it lacks", () => {
+  assert.deepEqual(guess(c()), { 1: { use: "ours", key: "r/1" }, 2: { use: "theirs" }, 3: { use: "ours", key: "r/3" } });
+  const f = firstLook(near([1, 3], 3), c());
+  assert.deepEqual([f.lean, f.title, f.rest], ["standard", "This is partly like our Equity pack", ["Page 3 (no title)"]]);
+  assert.match(firstLook(near([1, 2, 3], 3), c()).title, /close to our Equity pack/);
+  assert.equal(firstLook(near([1], 3), c()).lean, "custom");
+  assert.equal(firstLook(near([], 3), c()).lean, "custom");
+});
+test("choosing settles the clear pages and leaves the doubtful ones to a person", () => {
+  assert.deepEqual(decideKind(c(), "standard").choices, { 1: { use: "ours", key: "r/1" } });
+  assert.deepEqual(decideKind(c(), "custom").choices, { 1: { use: "ours", key: "r/1" }, 2: { use: "theirs" } });
+});
+test("pages they didn't ask for are switched off unless someone keeps them; custom stays custom", () => {
+  const s: Suggestion = { ...near([1], 1), start: "standard", report: { ...near([1], 1).report!, extra: ["r/2", "r/3"], extra_ids: [2, 3] } };
+  const all = c({ 1: { use: "ours", key: "r/1" }, 2: { use: "out" }, 3: { use: "out" } });
+  assert.equal(outcome(s, all, () => "R", (t) => t).title, "Send the standard Equity pack, without Ours 2 and Ours 3");
+  assert.equal(outcome(s, all, () => "R", (t) => t, ["r/2"]).title, "Send the standard Equity pack, without Ours 3");
+  assert.match(outcome(s, { ...all, kind: "custom" }, () => "R", (t) => t).title, /^Make them a custom report/);
 });

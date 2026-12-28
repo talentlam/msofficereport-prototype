@@ -115,7 +115,7 @@ export function BeforeAfter({ r, left, right }: { r: TryResult; left: string; ri
 export type TryOne = (clientId: string, report: string, files: boolean) => Promise<TryResult>;
 
 /** Try a change: one real deck per different combination of clients, so a handful of decks covers thousands. */
-export function TryIt({ impact, tryOne, left, right, onDone, passed, note }: { impact: Impact; tryOne: TryOne; left: string; right: string; note?: React.ReactNode;
+export function TryIt({ impact, tryOne, left, right, onDone, passed, note, without }: { impact: Impact; without?: (off: number[]) => string; tryOne: TryOne; left: string; right: string; note?: React.ReactNode;
   onDone: (r: { ok: boolean; decks: number; clients: number; tested: string[] }) => void; passed: boolean }) {
   const [results, setResults] = useState<Record<string, TryResult>>({});
   const [busy, setBusy] = useState(false);
@@ -160,7 +160,7 @@ export function TryIt({ impact, tryOne, left, right, onDone, passed, note }: { i
   const rows = more || impact.groups.length <= 8 ? impact.groups : [...v.bad, ...impact.groups.filter((g) => !v.bad.includes(g))].slice(0, 6);
   return (
     <div className="sp-try">
-      {!few && <p>{plural(impact.clients, "client")} fall into <b>{plural(impact.groups.length, "combination")}</b> of {impact.reports.length > 1 ? "report, disclosures and data" : "disclosures and data"}. One deck of each, dated {day(impact.on)}, covers them all. Each client's own numbers are still checked when their report runs.</p>}
+      {!few && <p>{plural(impact.clients, "client")} fall into <b>{plural(impact.groups.length, "combination")}</b> of {impact.reports.length > 1 ? "report, disclosures and data" : impact.off?.clients ? "pages, disclosures and data" : "disclosures and data"}. One deck of each, dated {day(impact.on)}, covers them all. Each client's own numbers are still checked when their report runs.</p>}
       {(!few || v.bad.length > 0) && <div className="row">
         <button onClick={runAll} disabled={busy} className={v.finished || passed ? "secondary" : ""}>{busy ? `Making deck ${v.done + 1} of ${impact.groups.length}…` : v.finished || passed ? "Run the test decks again" : `Make the ${impact.groups.length} test decks`}</button>
         {(busy || v.done > 0) && <span className="sp-prog" aria-label={`${v.done} of ${impact.groups.length} done`}><i style={{ width: `${100 * v.done / impact.groups.length}%` }} /></span>}
@@ -172,7 +172,7 @@ export function TryIt({ impact, tryOne, left, right, onDone, passed, note }: { i
         <tbody>{rows.map((g) => {
           const r = results[g.key];
           return (<tr key={g.key} className={open?.key === g.key ? "on" : ""}>
-            {impact.reports.length > 1 && <td>{g.report_name}</td>}<td className="small">{same ? pagesText(g, impact.groups) : changesText(g)}</td>{!few && <td>{g.clients.toLocaleString("en-US")}</td>}<td>{few ? g.sample.map((x) => x.name).join(", ") : g.sample[0].name}</td>
+            {impact.reports.length > 1 && <td>{g.report_name}</td>}<td className="small">{same ? pagesText(g, impact.groups) : changesText(g)}{!!g.off?.length && without && <>; <b>{without(g.off)}</b></>}</td>{!few && <td>{g.clients.toLocaleString("en-US")}</td>}<td>{few ? g.sample.map((x) => x.name).join(", ") : g.sample[0].name}</td>
             <td>{!r ? <span className="muted small">{passed && !busy ? "passed earlier" : "not yet"}</span> : r.ok ? <Badge tone="good">{r.changed.length ? `${plural(r.changed.length, "slide")} change` : r.slides_before === null ? "fine" : "no slide changes"}</Badge> : <><Badge tone="bad">problem</Badge> <span className="small">{r.problems[0]}</span></>}</td>
             <td><button className="link" onClick={() => show(g.key, g.sample[0].id, g.report)}>See the slides</button></td></tr>);
         })}</tbody>

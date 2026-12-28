@@ -7,7 +7,7 @@ import { Client, Doc, FieldDef, Release, todayIso } from "./sharedModel";
 function read<T>(key: string, fallback: T): T { try { return JSON.parse(localStorage.getItem(key) ?? "null") ?? fallback; } catch { return fallback; } }
 function write(key: string, v: unknown) { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* private mode */ } }
 
-export type Details = Record<string, Partial<Pick<Client, "region" | "type" | "holds" | "reports">>>;
+export type Details = Record<string, Partial<Pick<Client, "region" | "type" | "holds" | "reports" | "off">>>;
 export type Viewer = { client: Client | null; on: string };
 export type SharedStore = {
   ready: boolean; error: string | null; doc: Doc; saved: boolean; today: string; fields: Record<string, FieldDef>; designs: Record<string, string>;
@@ -51,9 +51,10 @@ export function useShared(on: boolean): SharedStore {
   }), [state, error, today, details, releases, change, setDetails]);
 }
 
-/** The `shared` form field of a render: who the deck is for and the day it goes out. */
-export function sharedArg(manifest: Json, store: SharedStore, viewer: Viewer): string | undefined {
-  return manifest?.shared ? JSON.stringify({ client: viewer.client, on: viewer.on, doc: store.sent }) : undefined;
+/** The `shared` form field of a render: who the deck is for, the day it goes out, and which standard report it is. */
+export function sharedArg(manifest: Json, store: SharedStore, viewer: Viewer, report?: string): string | undefined {
+  const details = Object.keys(store.details).length ? store.details : undefined;
+  return manifest?.shared || report ? JSON.stringify({ client: viewer.client, on: viewer.on, doc: store.sent, report, details }) : undefined;
 }
 
 // Report versions released from this browser keep their file here, so they can be opened again.

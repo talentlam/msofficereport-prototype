@@ -5,10 +5,11 @@ export type OurPage = { key: string; title: string; reports: string[]; report: s
 export type Comparison = { pages: SamplePage[]; slide_size: [number, number]; ours: OurPage[] };
 export type Choice = { use: "ours" | "theirs" | "out"; key?: string };
 export type Choices = Record<number, Choice>;
-export type Suggestion = { start: "standard" | "ours" | "sample" | null; report: { slug: string; name: string; covers: number[]; extra: string[] } | null; wanted: number;
+export type Suggestion = { start: "standard" | "ours" | "sample" | null; report: { slug: string; name: string; covers: number[]; extra: string[]; extra_ids: number[] } | null; wanted: number;
   lend: string[]; build: number[]; missing_data: { key: string; fields: string[]; fix: string[] }[] | null };
 /** One comparison in progress; `also` are the cover-like pages someone wants compared after all. */
-export type Compared = { file: File; name: string; res: Comparison; choices: Choices; also: number[] };
+export type Compared = { file: File; name: string; res: Comparison; choices: Choices; also: number[];
+  kind?: "standard" | "custom" }; // the first decision: start from a standard report, or make a custom one
 
 export function pageName(p: SamplePage): string { return p.title || `Page ${p.slide + 1} (no title)`; }
 
@@ -28,14 +29,39 @@ export function nextOpen(c: Compared, choices: Choices, after: number | null): n
   return [...all.slice(i + 1), ...all.slice(0, i + 1)].find((s) => !choices[s]) ?? null;
 }
 
+/** Before anyone decides anything: taking the closest of ours for every page where something was found. */
+export function guess(c: Compared): Choices {
+  const { look, sure } = toDecide(c);
+  return Object.fromEntries([...look, ...sure].map((p) => [p.slide, p.match === "none" ? { use: "theirs" } : { use: "ours", key: p.closest[0].key }] as [number, Choice]));
+}
+export type First = { lean: "standard" | "custom"; title: string; why: string; rest: string[] };
+/** The first decision, with what speaks for it: is one of our reports close enough? `rest`: their pages it doesn't have. */
+export function firstLook(s: Suggestion, c: Compared): First {
+  const n = s.report?.covers.length ?? 0, of = s.wanted, name = s.report?.name ?? "";
+  const { look, sure } = toDecide(c);
+  const rest = [...look, ...sure].filter((p) => !s.report?.covers.includes(p.slide)).map(pageName);
+  if (!n) return { lean: "custom", title: "This looks like a custom report", why: "We found nothing close to their pages in our reports.", rest };
+  const has = n === of ? (of === 1 ? "It has the page they sent" : `It has something close to all ${of} of their pages`) : `${n} of their ${of} pages look like pages in it`;
+  if (4 * n >= 3 * of) return { lean: "standard", title: `This is close to our ${name}`, why: `${has}.`, rest };
+  if (2 * n >= of) return { lean: "standard", title: `This is partly like our ${name}`, why: `${has}. Ask if they can do without the rest.`, rest };
+  return { lean: "custom", title: "This looks like a custom report", why: `Our closest is ${name}: only ${n} of their ${of} pages look like pages in it.`, rest };
+}
+/** Taking the first decision settles the clear pages; the others still need a person. */
+export function decideKind(c: Compared, kind: "standard" | "custom"): Compared {
+  const { look } = toDecide(c);
+  return { ...c, kind, choices: { ...(kind === "custom" ? Object.fromEntries(look.filter((p) => p.match === "none").map((p) => [p.slide, { use: "theirs" } as Choice])) : {}), ...acceptSure(c) } };
+}
+
 export const list = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 export function whyText(n: Near): { both: string; missing: string } {
   return { both: n.both?.length ? `Both show ${list(n.both)}.` : "", missing: n.theirs_only?.length ? `Not found on ours: ${n.theirs_only.join(", ")}.` : "" };
 }
 
+export const SWITCHED_OFF = "Switched off for them, they didn't ask for it";
 export type Outcome = { title: string; why: string; todo: { label: string; items: string[] }[]; without: string[] };
 /** The suggestion in words. `without`: what the client would go without if they got the closest standard report as it is. */
-export function outcome(s: Suggestion, c: Compared, reportName: (slug: string) => string, sourceName: (t: string) => string): Outcome {
+export function outcome(s: Suggestion, c: Compared, reportName: (slug: string) => string, sourceName: (t: string) => string, keep: string[] = []): Outcome {
+  if (c.kind === "custom" && s.start) s = { ...s, start: "sample" };
   const ours = new Map(c.res.ours.map((p) => [p.key, p]));
   const page = (n: number) => pageName(c.res.pages[n]);
   const title = (k: string) => ours.get(k)?.title ?? k;
@@ -43,16 +69,16 @@ export function outcome(s: Suggestion, c: Compared, reportName: (slug: string) =
   const without = Object.entries(c.choices).filter(([k, v]) => v.use !== "out" && !s.report?.covers.includes(Number(k))).map(([k]) => page(Number(k)));
   const todo: Outcome["todo"] = [];
   const add = (label: string, items: string[]) => { if (items.length) todo.push({ label, items }); };
-  if (s.start === "ours") add("Add from our other reports", s.lend.map((k) => `${title(k)} (${reportName(ours.get(k)!.report)})`));
+  if (s.start === "ours") add("Not in it, but in our other reports", s.lend.map((k) => `${title(k)} (${reportName(ours.get(k)!.report)})`));
   if (s.start === "sample") add("Pages we already have, with their data", Object.values(c.choices).filter((v) => v.use === "ours").map((v) => `${title(v.key!)} (${reportName(ours.get(v.key!)!.report)})`));
-  if (s.start !== "standard") add("Build new, like theirs", s.build.map(page));
-  if (s.start === "ours") add("Take out, they didn't ask for it", s.report!.extra.map(title));
-  if (s.start === "standard") add("They also get", s.report!.extra.map(title));
+  if (s.start !== "standard") add(s.start === "ours" ? "In none of our reports" : "Build new, like theirs", s.build.map(page));
+  const off = s.report?.extra.filter((k) => !keep.includes(k)).map(title) ?? [];
+  if (s.start !== "sample") { add(SWITCHED_OFF, off); add("They also get", s.report!.extra.filter((k) => keep.includes(k)).map(title)); }
   add("Data this client doesn't have yet", (s.missing_data ?? []).map((m) => `${title(m.key)}: ${list(m.fix.map(sourceName))}`));
   const pages = (k: number) => `${k} page${k === 1 ? "" : "s"}`;
-  if (s.start === "standard") return { title: `Send the standard ${s.report!.name}`, why: s.wanted === 1 ? "It has the page they asked for, so there is no extra report to look after." : `It has all ${pages(s.wanted)} they asked for, so there is no extra report to look after.`, todo, without: [] };
-  if (s.start === "ours") return { title: `Make them their own report, starting from our ${s.report!.name}`, why: `It already has ${n} of the ${pages(s.wanted)} they asked for.`, todo, without };
-  return { title: "Make them their own report, starting from their sample", why: s.report ? `Our closest report, ${s.report.name}, has only ${n} of the ${pages(s.wanted)} they asked for.` : "None of our reports has a page they asked for.", todo, without };
+  if (s.start === "standard") return { title: `Send the standard ${s.report!.name}${off.length ? `, without ${list(off)}` : ""}`, why: s.wanted === 1 ? "It has the page they asked for, so there is no extra report to look after." : `It has all ${pages(s.wanted)} they asked for, so there is no extra report to look after.`, todo, without: [] };
+  if (s.start === "ours") return { title: `Our ${s.report!.name} has ${n} of the ${pages(s.wanted)} they asked for`, why: `It doesn't have ${list(without)}. Send the standard report without ${without.length === 1 ? "it" : "them"}, or make a custom report.`, todo, without };
+  return { title: "Make them a custom report, with our cover, contents and disclosures", why: c.kind === "custom" && s.report ? `You chose to start from their sample. ${s.report.name} has ${n} of the ${pages(s.wanted)} they asked for.` : s.report ? `Our closest report, ${s.report.name}, has only ${n} of the ${pages(s.wanted)} they asked for.` : "None of our reports has a page they asked for.", todo, without };
 }
 export function outcomeText(o: Outcome, who: string): string {
   return [`${who ? `${who}: ` : ""}${o.title}. ${o.why}`, ...o.todo.map((t) => `${t.label}:\n${t.items.map((i) => `- ${i}`).join("\n")}`)].join("\n\n");
