@@ -421,7 +421,7 @@ FIELDS: dict[str, dict] = {
     "exclusions": _q(f"SELECT policy, limit_pct AS \"limit\", portfolio, CASE WHEN portfolio > limit_pct THEN 'Above limit' ELSE 'Within limit' END AS result FROM exclusions {_W} ORDER BY sort"),
 }
 TABLES = ("bonds", "sector_weights", "country_weights", "equity_facts", "contribution", "ledger", "lots", "fees", "esg_summary", "esg_scores", "carbon",
-          "emitters", "engagement", "exclusions")
+          "emitters", "engagement", "exclusions", "tax_lots")  # tax_lots: no report of ours shows it (a client's own page can)
 
 
 @functools.lru_cache(maxsize=None)
@@ -507,6 +507,11 @@ def tables(pid: str, like: str) -> dict[str, list[list]]:
         out["engagement"].append([pid, co, t, rng.randrange(1, 5), rng.choice(["In progress", "Target agreed", "Completed"])])
     for k, (p, lim, v) in enumerate([("Tobacco producers", 0.0, 0.0), ("Thermal coal", .05, .012), ("Controversial weapons", 0.0, 0.0), ("Oil sands", .05, round(rng.uniform(0, .06), 3))]):
         out["exclusions"].append([pid, p, lim, v, k])
+    more = random.Random(f"lots-{like}")  # of its own, so the other tables' figures stay as they are
+    for h in more.sample(d["holdings"], min(8, len(d["holdings"]))):
+        value, qty = h["market_value"], more.randrange(200, 9000, 100)
+        cost = round(value * more.uniform(.7, 1.1), -2)
+        out["tax_lots"].append([pid, h["security"], dt.date(2026, 6, 30) - dt.timedelta(days=more.randrange(90, 2400)), qty, cost, value, value - cost])
     return out
 
 
@@ -519,6 +524,7 @@ COLUMNS = {
     "esg_scores": ["pillar", "portfolio", "benchmark", "sort"], "carbon": ["year", "portfolio", "benchmark", "sort"],
     "emitters": ["security", "sector", "weight", "intensity", "share"], "engagement": ["company", "topic", "meetings", "status"],
     "exclusions": ["policy", "limit_pct", "portfolio", "sort"],
+    "tax_lots": ["security", "bought", "quantity", "cost", "market_value", "unrealised_gain"],
 }
 TEXTS = {
     "bond_commentary": "Government bond yields **fell** over the quarter as inflation eased.\n- Corporate bonds did better than government bonds\n- The portfolio's longer duration added to returns\n_All figures are mock data for illustration._",

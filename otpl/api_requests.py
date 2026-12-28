@@ -86,6 +86,45 @@ async def insert_ep(report: str = Form("", description="One of our reports, to t
         raise HTTPException(400, str(exc)) from exc
 
 
+class ConnectBody(BaseModel):
+    client: str
+    title: str = Field("", description="The page's title: helps to guess the source")
+    part: dict[str, Any] = Field(description="One of the insert's `parts`")
+    link: Optional[dict[str, Any]] = Field(None, description="{source, columns: {their column: ours, or null to leave it blank}, where?: {column, value}, total?: [their columns]}. Without it, the best guess is made")
+
+
+@router.post("/connect")
+def connect_ep(body: ConnectBody) -> dict[str, Any]:
+    """What a part of a client's own page can be filled from, and what it would show. `link` comes back as given or
+    guessed (null: nothing of ours is close). Nothing is stored: the caller keeps the link in the insert's part."""
+    from . import connect as K, estate as E
+
+    c, part = E.client(body.client), body.part
+    if not c:
+        raise HTTPException(404, f"no client '{body.client}'")
+    if not part.get("slot"):
+        raise HTTPException(400, "this can't be filled from data: leave it as it is, or take it off the page")
+    try:
+        have = E.sources(c)
+        link = body.link or K.suggested(part, body.title, have)
+        src = next((s for s in have if s["id"] == link["source"]), None) if link else None
+        if link and body.link and not link.get("columns") and src and part["kind"] != "text":  # another source was chosen: match its columns
+            link = {"total": K.totals(part, src), **link, "columns": K.match(part, body.title, src)}
+        out: dict[str, Any] = {"sources": [{k: v for k, v in s.items() if k not in ("columns", "total")} for s in K.ranked(part, body.title, have)], "link": link,
+                               "columns": src["columns"] if src else [], "picks": E.picks(c, link["source"]) if src else [], "rows": 0, "shows": {}, "wrong": []}
+        if link and not src:
+            out["wrong"] = [f"{c['name']} has no data in it"] if link["source"].startswith(("field:", "text:")) else ["we no longer have this data"]
+        elif link:
+            value = E.link_value(c, part, link) if part["kind"] == "text" or any((link.get("columns") or {}).values()) else []
+            shows, wrong = K.check(part, value)
+            total = (part.get("total") or {}).get("label") if link.get("total") else None
+            first = part["columns"][0]["name"] if part["columns"] else ""
+            out.update(shows=shows, wrong=wrong, rows=1 if isinstance(value, str) else sum(r.get("row_type", "detail") != "total" and not (total and r.get(first) == total) for r in value or []))
+        return out
+    except (KeyError, ValueError, TypeError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 class Choice(BaseModel):
     slide: int = Field(description="The page of the sample, counted from 0")
     use: Literal["ours", "theirs", "out"]

@@ -53,15 +53,31 @@ try {
     await out.getByText("Send the standard Accounting report with 1 insert, without Fees and charges").waitFor();
   });
 
-  await check("standard with an insert: their page is in the deck after its page, and held back until someone settles it", async () => {
+  await check("standard with an insert: their page goes in after its page, and is filled from our data", async () => {
     await out.getByRole("button", { name: /^Set it up for Fabrikam/ }).click();
     const row = page.locator(".gj-recs li", { hasText: "Accounting report" });
     await row.getByText("Without Fees and charges, with Tax lots still held").waitFor();
     await row.getByRole("button", { name: "Change the pages of Accounting report" }).click();
-    await row.getByText(/deck is held back/).waitFor();
+    // our data has it under another name: found, matched column by column, and shown with their numbers
+    await row.getByLabel("Where Acquired comes from").waitFor();
+    assert.equal(await row.getByLabel("Where Acquired comes from").inputValue(), "bought");
+    await row.getByText(/8 rows for Fabrikam/).waitFor();
+    await row.getByText(/deck is held back/).waitFor(); // a guess isn't a decision
     assert.equal(await row.getByLabel("Where Tax lots still held goes").locator("option:checked").innerText(), "Realised gains and losses");
     await shot("insert");
-    await row.getByLabel("Nothing on this page changes from period to period").check();
+    await row.getByRole("button", { name: "It's right, use it" }).click();
+    await row.getByText(/deck is held back/).waitFor({ state: "detached" });
+    await shot("insert-ready");
+    await row.getByLabel("Where Quantity comes from").selectOption(""); // undecided: held back
+    await row.getByText(/deck is held back/).waitFor();
+    await row.getByText(/Choose where Quantity comes from/).waitFor();
+    await row.getByLabel("Where Quantity comes from").selectOption("-");
+    await row.getByText(/deck is held back/).waitFor({ state: "detached" });
+    await row.getByLabel("Where Quantity comes from").selectOption("quantity");
+    await row.getByLabel("Table", { exact: true }).selectOption({ label: "Realised gains" }); // another source: matched again
+    await row.getByText(/Choose where Quantity and Unrealised gain come from/).waitFor();
+    await row.getByLabel("Table", { exact: true }).selectOption({ label: "Tax lots" });
+    await row.getByText("8 rows for Fabrikam", { exact: false }).waitFor();
     await row.getByText(/deck is held back/).waitFor({ state: "detached" });
     // and one of our own pages, from another report
     await row.getByRole("button", { name: "Insert a page from another report" }).click();

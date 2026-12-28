@@ -697,8 +697,10 @@ mapping file) to where that data comes from. Pick where you start:
   comparison) or from another of our reports (**Insert a page from another report**, same places as switching pages off).
   Choose which page each comes after. Our pages stay ours and keep getting our changes; the insert is theirs alone. It gets
   the report's footer, page number and contents line, and any disclosure it needs. A page from our reports comes with its
-  data. A page from their file still shows what was typed in it, so that client's deck is held back until you confirm that
-  nothing on it changes (connecting it to data isn't built). **4 · Release** lists who has inserts and which need a look.
+  data. A page from their file is filled from our data too: for each table, chart or text box the app looks for the closest
+  data we have, matches it column by column and shows the first row for that client. Confirm it, choose something else, leave a
+  column blank, pick only some rows, or say that a part stays as typed or comes off the page. Until each part is decided, only
+  that client's deck is held back. Values are written the way theirs were ($, %, dates), with thousands and millions in full. **4 · Release** lists who has inserts and which need a look.
 - **The open report:** the deck in the editor and its data.
 - **For a client:** reports from the inventory, recommended by how much of each the client's data fills and
   which similar clients receive it. The home page's **Set up reports for a client** goes straight here.

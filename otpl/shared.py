@@ -516,6 +516,7 @@ def impact(doc: dict, reports: list[dict], clients: list[dict], on: str, trial: 
     with inserts is tested alone and listed in `inserts` (`lost`: the page an insert follows is gone; `waiting`: not ready, so that client's deck is held back and in no group).
     A client with a missing detail that decides a disclosure is in no group: their deck can't go out until it is
     filled in, with or without this change, so they are listed in `cannot_tell` and don't hold up anyone else."""
+    from .connect import ready
     from .inserts import inserts_of, lost_places, manifest_with
 
     before_doc = base or doc
@@ -560,7 +561,7 @@ def impact(doc: dict, reports: list[dict], clients: list[dict], on: str, trial: 
             if not same_words and a[:2] == b[:2]:
                 continue
             if ins:
-                waiting = [i["title"] for i in ins if not i.get("ready")]
+                waiting = [i["title"] for i in ins if not ready(i)]
                 inserted.append({"id": c["id"], "name": c["name"], "pages": [i["title"] for i in ins], "lost": lost_places(rep[slug]["manifest"], ins), "waiting": waiting})
                 if waiting:  # held back with or without this change, like a missing detail: it doesn't hold up anyone else
                     continue
@@ -736,6 +737,7 @@ def render_with(pages: Pages | None, template: bytes, m: Manifest, payload: dict
 
     if pages is None:
         return render(template, m, payload, **kw)
+    from .connect import linked, ready
     from .inserts import inserts_of, manifest_with, put_in, with_insert_data
 
     off, ins = pages_off(pages.client, pages.report, m), inserts_of(pages.client, pages.report)
@@ -745,6 +747,7 @@ def render_with(pages: Pages | None, template: bytes, m: Manifest, payload: dict
     template, m = leave_out(template, m, off)
     if ins:
         extra = pages.data(pages.client, pages.report) if pages.data else {}
+        empty = [i["title"] for i in ins if any(p["id"] not in extra for p in linked(i))]
         payload = with_insert_data(payload, extra, ins, renamed)
     r = pages.used = resolve(pages.doc, m, pages.client, pages.on, pages.trial, shows)
     tpl, m2, data = compose(template, m, payload, r)
@@ -756,8 +759,10 @@ def render_with(pages: Pages | None, template: bytes, m: Manifest, payload: dict
     if ins:
         rep.add("info", "inserts", f"inserted for {pages.client['name']}: {', '.join(i['title'] for i in ins)}")
     for i in ins:
-        if not i.get("ready"):
-            rep.add("error", "insert_typed", f"the insert '{i['title']}' still shows what was typed in the client's file: connect it to data, or confirm that nothing on it changes")
+        if not ready(i):
+            rep.add("error", "insert_typed", f"the insert '{i['title']}' still shows what was typed in the client's file: connect it to data, or say what stays as typed")
+        elif i["title"] in empty:
+            rep.add("error", "insert_no_data", f"the insert '{i['title']}' has no data for {pages.client['name']}")
     for t in moved:
         rep.add("warning", "insert_moved", f"the page before the insert '{t}' is no longer in the report: the insert comes last, before the disclosures")
     if r["cover"] and r["cover"].get("missing"):

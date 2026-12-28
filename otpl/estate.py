@@ -8,6 +8,7 @@ import copy
 import datetime as dt
 import functools
 import random
+import threading
 from collections import Counter
 from typing import Any
 
@@ -175,11 +176,127 @@ def data_so_far(c: dict, slug: str = "quarterly-investment-report") -> tuple[dic
 
 
 def insert_data(c: dict, slug: str) -> dict:
-    """The data an insert may need beyond the report's own: all there is for the client."""
+    """The data an insert may need beyond the report's own: all there is for the client, and what fills the parts of
+    pages from their own file. A part with no rows for the client is left out."""
+    from .connect import linked
+
+    out = _all_data(c)
+    for i in (c.get("inserts") or {}).get(slug) or []:
+        for p in linked(i):
+            v = link_value(c, p, p["link"], out)
+            if v:
+                out[p["id"]] = v
+    return out
+
+
+def _all_data(c: dict) -> dict:
+    """Everything our reports can show for the client. One whose data isn't complete gets what there is."""
     try:
         return data_for(c)
     except ValueError:
-        return data_so_far(c)[0]
+        d = copy.deepcopy(_each_field(c.get("like") or c["id"]))
+        d.setdefault("client", {})["name"] = c["name"]
+        return d
+
+
+@functools.lru_cache(maxsize=64)
+def _each_field(pid: str) -> dict:
+    """Every field of our reports that has data for this portfolio, each on its own, so one without data doesn't stop the rest."""
+    import yaml
+
+    from .data import _put, resolve_bindings
+    from .packs import bindings
+
+    spec, out = yaml.safe_load(bindings()), {}
+    for name, rule in spec["fields"].items():
+        try:
+            with _LOCK:
+                got = resolve_bindings({**spec, "fields": {"v": rule}}, None, {"portfolio_id": pid}, {"workbook": _tables()[0]})[0]["v"]
+        except ValueError:
+            continue
+        if got not in (None, "", [], {}) and not (isinstance(got, dict) and all(v is None for v in got.values())):
+            _put(out, name, got)
+    return out
+
+
+@functools.lru_cache(maxsize=1)
+def _tables():
+    """Our tables, loaded once: (source, {table: columns}) for those that have rows per portfolio."""
+    from .data import DuckDBSource
+    from .inventory import workbook
+
+    src = DuckDBSource(workbook())
+    cols: dict[str, list[str]] = {}
+    for t, c in src.con.execute("SELECT table_name, column_name FROM information_schema.columns ORDER BY table_name, ordinal_position").fetchall():
+        cols.setdefault(t, []).append(c)
+    return src, {t: [x for x in c if x != "portfolio_id"] for t, c in cols.items() if "portfolio_id" in c}
+
+
+_LOCK = threading.Lock()  # one connection, used from the server's threads
+
+
+def _query(c: dict, name: str, rule: dict):
+    from .data import resolve_bindings
+
+    with _LOCK:
+        return resolve_bindings({"fields": {name: rule}}, None, {"portfolio_id": c.get("like") or c["id"]}, {"workbook": _tables()[0]})[0].get(name)
+
+
+def link_value(c: dict, part: dict, link: dict, data: dict | None = None):
+    """What fills a part of a client's own page (otpl/connect.py), for this client."""
+    from . import connect as K
+
+    kind, _, name = link["source"].partition(":")
+    if kind == "field":
+        rows = (data if data is not None else _all_data(c)).get(name)
+        return K.every_cell(part, K.from_rows(part, link, rows if isinstance(rows, list) else []))
+    if kind not in ("table", "text"):
+        raise ValueError(f"unknown source '{link['source']}'")
+    has = _tables()[1].get(name if kind == "table" else "commentary")
+    if has is None:
+        raise ValueError(f"we have no table '{name}'")
+    return K.every_cell(part, _query(c, part["id"], K.rule(part, link, has)))
+
+
+def sources(c: dict) -> list[dict]:
+    """What a client's own page can be filled from: {id, name, columns, rows (for this client)}."""
+    from .connect import columns_of
+
+    def human(s: str) -> str:
+        return s.replace("_", " ").capitalize().replace("Esg", "ESG")
+
+    data, out = _all_data(c), []
+    for k, v in data.items():
+        if isinstance(v, list) and v and isinstance(v[0], dict):
+            out.append({"id": f"field:{k}", "name": human(k), "columns": columns_of(v), "rows": sum((r.get("row_type") or "detail") == "detail" for r in v),
+                        "total": [x for r in v if r.get("row_type") == "total" for x in r if x != "row_type"]})
+    with _LOCK:
+        con, pid = _tables()[0].con, c.get("like") or c["id"]
+        for t, cols in _tables()[1].items():
+            if t == "commentary":
+                out += [{"id": f"text:{k}", "name": human(k), "columns": [], "rows": 1} for (k,) in con.execute("SELECT DISTINCT key FROM commentary WHERE portfolio_id = ? ORDER BY key", [pid]).fetchall()]
+            else:
+                n = con.execute(f'SELECT COUNT(*) FROM "{t}" WHERE portfolio_id = ?', [pid]).fetchone()[0]
+                out.append({"id": f"table:{t}", "name": human(t), "columns": cols, "rows": n})
+    return out
+
+
+def picks(c: dict, source: str) -> list[dict]:
+    """The columns that split a source's rows into a few kinds ("statement": income, net_assets), to fill from one of them only."""
+    kind, _, name = source.partition(":")
+    if kind == "field":
+        rows = [r for r in _all_data(c).get(name) or [] if (r.get("row_type") or "detail") == "detail"]
+    elif kind == "table" and name in _tables()[1]:
+        rows = _query(c, "rows", {"query": f'SELECT * FROM "{name}" WHERE portfolio_id = :portfolio_id', "shape": "rows"}) or []
+    else:
+        return []
+    out = []
+    for col in dict.fromkeys(k for r in rows for k in r if k not in ("row_type", "portfolio_id")):
+        vals = [r[col] for r in rows if r.get(col) is not None]
+        kinds = sorted({v for v in vals if isinstance(v, str)})
+        if len(kinds) > 1 and len(kinds) <= 12 and len(kinds) * 2 <= len(vals) and all(isinstance(v, str) for v in vals):
+            out.append({"column": col, "values": kinds})
+    return out
 
 
 # ------------------------------------------------------------------ the starting set of shared pages
