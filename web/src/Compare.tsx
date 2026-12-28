@@ -5,6 +5,8 @@ import { getBlob, getJson, postForm, postJson, PPTX } from "./api";
 import { Badge, FilePick } from "./components";
 import { useSlideImages } from "./slideRender";
 import { plural } from "./sharedModel";
+import { makeInsert } from "./ClientPages";
+import type { Insert } from "./pagesModel";
 import { sourceLabel } from "./guidedModel";
 import { decideKind, firstLook, guess, list, nextOpen, SWITCHED_OFF, outcome, outcomeText, pageName, toDecide, whyText, type Choice, type Compared, type OurPage, type SamplePage, type Suggestion } from "./compareModel";
 
@@ -38,7 +40,7 @@ function OurShot({ page }: { page: OurPage }) {
 }
 
 type Props = { value: Compared | null; set: (c: Compared | null) => void; clients: { id: string; name: string }[]; cid: string; setCid: (id: string) => void; reportName: (slug: string) => string;
-  setUp: (slug: string, clientId: string, off?: number[]) => void; openSample: (f: File) => void };
+  setUp: (slug: string, clientId: string, mine?: { off: number[]; inserts: Insert[] }) => void; openSample: (f: File) => void };
 
 export function CompareStep(p: Props) {
   const [samples, setSamples] = useState<{ id: string; name: string; client: string }[]>([]);
@@ -73,7 +75,7 @@ function Decide({ c, set, clients, cid, setCid, reportName, setUp, openSample }:
   const left = all.filter((x) => !c.choices[x.slide]).length;
   const choose = (n: number, ch: Choice) => { const choices = { ...c.choices, [n]: ch }; set({ ...c, choices }); setAt(nextOpen(c, choices, n)); };
   const ours = useMemo(() => new Map(c.res.ours.map((x) => [x.key, x])), [c.res]);
-  const said = (x: SamplePage) => { const ch = c.choices[x.slide]; if (!ch) return null; return ch.use === "out" ? "Left out" : ch.use === "theirs" ? "Build a page like theirs" : <>Use ours: <b>{ours.get(ch.key!)?.title}</b> <span className="muted">from {reportName(ours.get(ch.key!)!.report)}</span></>; };
+  const said = (x: SamplePage) => { const ch = c.choices[x.slide]; if (!ch) return null; return ch.use === "out" ? "Left out" : ch.use === "theirs" ? "Use their page" : <>Use ours: <b>{ours.get(ch.key!)?.title}</b> <span className="muted">from {reportName(ours.get(ch.key!)!.report)}</span></>; };
   const row = (x: SamplePage) => (
     <li key={x.slide} className={`${at === x.slide ? "open" : ""} ${c.choices[x.slide] ? "done" : ""}`}>
       <button className="gj-step-head" aria-expanded={at === x.slide} onClick={() => setAt(at === x.slide ? null : x.slide)}><span className="gj-num">{c.choices[x.slide] ? "✓" : x.slide + 1}</span>
@@ -111,7 +113,7 @@ function First({ c, ours, reportName, pick }: { c: Compared; ours: Map<string, O
     <h3>{f.title}</h3><p>{f.why}</p>
     <div className="cp-ways">
       <div className={std ? "on" : ""}><b>Start from {s.report ? `our ${s.report.name}` : "a standard report"}</b>{std && <Badge tone="info">Suggested</Badge>}
-        <ul><li>Pages that match stay ours and keep getting our changes</li><li>Pages they don't want are switched off</li>{f.rest.length > 0 && <li>It doesn't have {list(f.rest)}</li>}</ul>
+        <ul><li>Pages that match stay ours and keep getting our changes</li><li>Pages they don't want are switched off</li>{f.rest.length > 0 && <li>It doesn't have {list(f.rest)}: inserted for this client if they need {f.rest.length === 1 ? "it" : "them"}</li>}</ul>
         <button className={std ? "" : "secondary"} disabled={!s.report} onClick={() => pick("standard")}>Start from the standard</button></div>
       <div className={std ? "" : "on"}><b>Make a custom report</b>{!std && <Badge tone="info">Suggested</Badge>}
         <ul><li>Every page is the way they want it</li><li>Our cover, contents and disclosures are used</li><li>Someone looks after every page of it, for one client</li><li>Changes to our reports won't reach it</li></ul>
@@ -141,7 +143,7 @@ function Pair({ x, c, ours, reportName, choose }: { x: SamplePage; c: Compared; 
         <select aria-label="Another of our pages" value={others.some((o) => o.key === key) ? key : ""} onChange={(e) => e.target.value && setKey(e.target.value)}><option value="">Another of our pages…</option>
           {[...new Set(others.map((o) => o.report))].map((r) => <optgroup key={r} label={reportName(r)}>{others.filter((o) => o.report === r).map((o) => <option key={o.key} value={o.key}>{o.title}</option>)}</optgroup>)}</select></div>
     </div>
-    <div className="cp-do row"><button disabled={!key} onClick={() => choose({ use: "ours", key })}>Use ours</button><button className="secondary" onClick={() => choose({ use: "theirs" })}>Build theirs</button><button className="secondary" onClick={() => choose({ use: "out" })}>Leave out</button></div>
+    <div className="cp-do row"><button disabled={!key} onClick={() => choose({ use: "ours", key })}>Use ours</button><button className="secondary" onClick={() => choose({ use: "theirs" })}>Use theirs</button><button className="secondary" onClick={() => choose({ use: "out" })}>Leave out</button></div>
   </div>);
 }
 
@@ -150,6 +152,8 @@ function Outcome({ c, cid, who, reportName, setUp, custom, openSample }: { c: Co
   const [err, setErr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [keep, setKeep] = useState<string[]>([]); // pages they didn't ask for but get anyway
+  const [busy, setBusy] = useState(false);
+  const [fail, setFail] = useState<string | null>(null);
   const { look, sure } = toDecide(c);
   const body = JSON.stringify({ choices: [...look, ...sure].map((x) => ({ slide: x.slide, ...c.choices[x.slide] })), client: cid || null });
   useEffect(() => { let live = true; setS(null); setErr(null); setCopied(false); postJson("/api/requests/suggest", JSON.parse(body)).then((r) => { if (live) setS(r); }).catch((e) => { if (live) setErr(String(e.message ?? e)); }); return () => { live = false; }; }, [body]);
@@ -159,8 +163,17 @@ function Outcome({ c, cid, who, reportName, setUp, custom, openSample }: { c: Co
   const o = outcome(s, c, reportName, sourceLabel, keep);
   const start = c.kind === "custom" ? "sample" : s.start, extra = s.report?.extra ?? [];
   const off = extra.flatMap((k, i) => (keep.includes(k) ? [] : [s.report!.extra_ids[i]]));
+  /** Set up on the standard report; with `add`, the pages it doesn't have are made into inserts first. */
+  async function send(add: boolean) {
+    setBusy(true); setFail(null);
+    try {
+      const inserts: Insert[] = [];
+      for (const x of add ? s!.inserts : []) inserts.push(await makeInsert(s!.report!.slug, x.after, x.report ? { report: x.report, page: x.page } : { file: c.file, page: x.page, title: pageName(c.res.pages[x.slide]) }));
+      setUp(s!.report!.slug, cid, { off, inserts });
+    } catch (e) { setFail(String((e as Error).message ?? e).replace(/^\d+: /, "")); setBusy(false); }
+  }
   const title = (k: string) => c.res.ours.find((x) => x.key === k)?.title ?? k;
-  const setUpButton = (cls: string, text = "Set it up for") => <button className={cls} disabled={!cid} title={cid ? undefined : "Choose the client first"} onClick={() => setUp(s.report!.slug, cid, off)}>{text} {who || "a client"}</button>;
+  const setUpButton = (cls: string, add = false, text = `Set it up for ${who || "a client"}`) => <button className={cls} disabled={!cid || busy} title={cid ? undefined : "Choose the client first"} onClick={() => void send(add)}>{busy && add ? "Setting it up…" : text}</button>;
   return (<section className="cp-out" aria-label="What to start from">
     <h3>{o.title}</h3><p>{o.why}</p>
     {start !== "sample" && extra.length > 0 && <fieldset className="po"><legend>Pages they didn't ask for</legend>{extra.map((k) => <label key={k}><input type="checkbox" checked={keep.includes(k)} onChange={() => setKeep(keep.includes(k) ? keep.filter((x) => x !== k) : [...keep, k])} /> {title(k)}</label>)}
@@ -168,10 +181,11 @@ function Outcome({ c, cid, who, reportName, setUp, custom, openSample }: { c: Co
     {o.todo.filter((t) => start === "sample" || ![SWITCHED_OFF, "They also get"].includes(t.label)).map((t) => <div key={t.label} className="cp-todo"><b>{t.label}</b><ul>{t.items.map((i) => <li key={i}>{i}</li>)}</ul></div>)}
     {cid && s.missing_data?.length === 0 && <p className="small"><Badge tone="good">Data ready</Badge> {who} has the data for every page of ours you chose.</p>}
     {!cid && <p className="small muted">Choose the client above to see whether they have the data.</p>}
-    <div className="row">{start !== "sample" ? setUpButton("", start === "ours" ? "Send the standard to" : undefined) : <button onClick={() => openSample(c.file)}>Open their sample</button>}
+    <div className="row">{start !== "sample" ? setUpButton("", start === "ours") : <button onClick={() => openSample(c.file)}>Open their sample</button>}
       <button className="secondary" onClick={() => { void navigator.clipboard?.writeText(outcomeText(o, who)).catch(() => undefined); setCopied(true); }}>{copied ? "Copied" : "Copy this list"}</button></div>
     {start === "sample" && <p className="muted small">The pages aren't put together for you yet: the list is what's left to do by hand.</p>}
-    {start === "ours" && <div className="cp-or"><b>Can't they do without {o.without.length === 1 ? "it" : "them"}?</b> <button className="link" onClick={custom}>Make it a custom report</button> instead: every page the way they want it, but changes to our reports won't reach it.</div>}
+    {fail && <p className="error-text">{fail}</p>}
+    {start === "ours" && <div className="cp-or"><b>Can they do without {o.without.length === 1 ? "it" : "them"}?</b> {setUpButton("link", false, "Send the standard report alone")} <b>Do they want our pages changed too?</b> <button className="link" onClick={custom}>Make it a custom report</button></div>}
     {start === "sample" && s.report && <div className="cp-or"><b>Or keep them on the standard {s.report.name}.</b> {o.without.length > 0 && `They would go without ${list(o.without)}. `}{extra.length > 0 && `${list(extra.map(title))} would be switched off. `}{setUpButton("link")}</div>}
   </section>);
 }

@@ -296,12 +296,11 @@ report (the deck open in the editor) or for a client (the demo inventory).
 - **Client request flow** (`docs/ONBOARDING-FLOW.md`; the product owner said to build the comparison): read the
   client's sample, match it page by page to our reports, start from the closest, build only what's new. **Step 1 is
   built** ("From a client's sample"): `otpl/compare.py` (matching, `suggest`), `otpl/api_requests.py` (`/api/requests/*`),
-  `otpl/sample_requests.py` (made-up samples), UI `web/src/Compare.tsx`, `compareModel.ts`. **Not built:** inserts
-  (pages for one client added to a standard report), lending pages between reports, the stop on typed values, one door for requests, library reports instead of the demo ones; so the
+  `otpl/sample_requests.py` (made-up samples), UI `web/src/Compare.tsx`, `compareModel.ts`. **Not built:** connecting
+  an inserted page to data, assembling a custom report, the stop on typed values, one door for requests, library reports instead of the demo ones; so the
   outcome is a to-do list to copy, not an assembled deck.
   - **First decision** (`firstLook`, `decideKind` in `compareModel.ts`): close enough to a standard report, or custom, decided
-    before any page. The product owner's four kinds: **standard**, **standard with pages turned off**, **standard with inserts**
-    (not settled: don't build it before they decide), **custom** with the standard cover, contents and disclosures. Use these words.
+    before any page. The product owner's four kinds: **standard**, **standard with pages turned off**, **standard with inserts**, **custom** with the standard cover, contents and disclosures. Use these words.
   - The comparison lives in `App` state: it survives opening a report, not a reload. The sample is never stored.
   - A match is "sure" only when most of their columns are ours, a column other than portfolio/benchmark matches, and
     the runner-up is clearly behind. `tests/test_compare.py` fails on any confident mistake: don't loosen it for recall.
@@ -353,6 +352,17 @@ report (the deck open in the editor) or for a client (the demo inventory).
   - `impact` groups clients by pages off only for a change to the report itself (`same_words`), not for a shared page.
   - Kept in this browser with the client's other details and sent along (`details`), so a batch or library run started
     outside the browser doesn't know them. Move them to the server with the other client details.
+- **Inserts** (`otpl/inserts.py`; the product owner kept this kind because most custom reports are one client's): `inserts:
+  {report slug: [{id, title, from, after, ready, typed, deck, manifest}]}` on the client, `deck` a one-page .pptx in base64
+  (about 40 KB, 1 MB at most). Order in `render_with`: `put_in`, then `leave_out`, `compose`, `engine.render`.
+  - A lent page is a copy: later changes to the report it came from don't reach it. Its data still does, by field name
+    (`Pages.data`, `estate.insert_data`); a part whose id the report already has is renamed and filled from the same field.
+  - A page from the client's file has no connected parts. `ready` is false until someone confirms nothing changes; the deck is
+    an error, and `impact` lists the client as `waiting` instead of testing them, so they don't block everyone's release.
+  - Footer, date and page number are taken off the insert and copied from the report's own first page, by shape name
+    (`footer`, `page_number`) or placeholder type. A deck with other names keeps the insert without a footer.
+  - `ooxml.import_slide` copies charts, pictures and links; SmartArt, video and embedded files are refused when adding.
+  - Inserts live in the browser's storage (about 5 MB in all). Move them to the server with the other client details.
 - `audience: {"clients": []}` is nobody; `{}` is everybody. Approval needs a passing test of the same content hash.
 - A new draft starts from the latest approved version, including a scheduled one, or it would undo it.
 - A shared cover adds its own placeholders to `manifest.tokens`; re-analysis must keep them (`_carry_shared`).

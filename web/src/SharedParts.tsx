@@ -73,6 +73,7 @@ export function Reach({ impact, what, store }: { impact: Impact; what: string; s
         <tr key={r.slug}><td>{r.name}{r.kind === "custom" && <> <Badge>custom</Badge></>}</td><td><i style={{ width: `${Math.max(1.5, 100 * r.clients / max)}%` }} /></td><td>{r.clients.toLocaleString("en-US")}</td></tr>
       ))}</tbody></table>}
       <Held impact={impact} store={store} />
+      {impact.off === null && (impact.inserts ?? []).some((x) => x.waiting.length) && <p className="sp-warn"><b>Held back anyway:</b> {impact.inserts!.filter((x) => x.waiting.length).map((x) => `${x.name} (the insert ${x.waiting.join(", ")} still shows typed values)`).join("; ")}.</p>}
     </div>
   );
 }
@@ -172,7 +173,7 @@ export function TryIt({ impact, tryOne, left, right, onDone, passed, note, witho
         <tbody>{rows.map((g) => {
           const r = results[g.key];
           return (<tr key={g.key} className={open?.key === g.key ? "on" : ""}>
-            {impact.reports.length > 1 && <td>{g.report_name}</td>}<td className="small">{same ? pagesText(g, impact.groups) : changesText(g)}{!!g.off?.length && without && <>; <b>{without(g.off)}</b></>}</td>{!few && <td>{g.clients.toLocaleString("en-US")}</td>}<td>{few ? g.sample.map((x) => x.name).join(", ") : g.sample[0].name}</td>
+            {impact.reports.length > 1 && <td>{g.report_name}</td>}<td className="small">{same ? pagesText(g, impact.groups) : changesText(g)}{!!g.off?.length && without && <>; <b>{without(g.off)}</b></>}{!!g.inserts?.length && <>; <b>with {g.inserts.join(", ")}</b></>}</td>{!few && <td>{g.clients.toLocaleString("en-US")}</td>}<td>{few ? g.sample.map((x) => x.name).join(", ") : g.sample[0].name}</td>
             <td>{!r ? <span className="muted small">{passed && !busy ? "passed earlier" : "not yet"}</span> : r.ok ? <Badge tone="good">{r.changed.length ? `${plural(r.changed.length, "slide")} change` : r.slides_before === null ? "fine" : "no slide changes"}</Badge> : <><Badge tone="bad">problem</Badge> <span className="small">{r.problems[0]}</span></>}</td>
             <td><button className="link" onClick={() => show(g.key, g.sample[0].id, g.report)}>See the slides</button></td></tr>);
         })}</tbody>

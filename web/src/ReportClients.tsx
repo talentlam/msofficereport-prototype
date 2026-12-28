@@ -4,8 +4,8 @@ import { postJson } from "./api";
 import { Badge } from "./components";
 import { day, ownReports, plural, type Release } from "./sharedModel";
 import type { SharedStore } from "./useShared";
-import { PagesOff } from "./PagesOff";
-import { names, offTitles, type ReportPage } from "./pagesModel";
+import { ClientPages } from "./ClientPages";
+import { difference, type ReportPage } from "./pagesModel";
 
 type Row = { key: string; name: string; kind: string; clients: number; purpose: string; cadence?: string; own?: Release };
 type Split = { value: string; clients: number }[];
@@ -82,17 +82,17 @@ function Receivers({ r, store, pick, canSetUp, setUp, pages, open, openOwn }: Pr
       <p className="sp-big"><b>{plural(got.total, "client")}</b> {later ? <>will get this report from <b>{day(r.own!.effective)}</b></> : got.total === 1 ? "gets this report" : "get this report"}.</p>
       {got.total > PAGE && <div className="rc-split">{bars("Client type", got.types, type, setType)}{bars("Region", got.regions, region, setRegion)}</div>}
       {got.total > PAGE && <div className="row"><input className="rc-find" type="search" aria-label="Find a client" placeholder="Find a client by name" value={q} onChange={(e) => narrow(() => setQ(e.target.value))} />
-        <span className="small" aria-live="polite">{filtered ? <><b>{got.matching.toLocaleString("en-US")}</b> of {plural(got.total, "client")}{type && ` · ${type}`}{region && ` · ${region === NOT_SET ? "region not filled in" : region}`}{fewer && " · pages switched off"} <button className="link" onClick={() => narrow(() => { setQ(""); setType(""); setRegion(""); setFewer(false); })}>Show everyone</button></> : "Click a type or region to narrow the list."}</span></div>}
-      {!r.own && got.with_off > 0 && !fewer && <p className="small"><button className="link" onClick={() => narrow(() => setFewer(true))}>{plural(got.with_off, "client")}</button> {got.with_off === 1 ? "has" : "have"} pages switched off.</p>}
+        <span className="small" aria-live="polite">{filtered ? <><b>{got.matching.toLocaleString("en-US")}</b> of {plural(got.total, "client")}{type && ` · ${type}`}{region && ` · ${region === NOT_SET ? "region not filled in" : region}`}{fewer && " · pages switched off or inserted"} <button className="link" onClick={() => narrow(() => { setQ(""); setType(""); setRegion(""); setFewer(false); })}>Show everyone</button></> : "Click a type or region to narrow the list."}</span></div>}
+      {!r.own && got.with_off > 0 && !fewer && <p className="small"><button className="link" onClick={() => narrow(() => setFewer(true))}>{plural(got.with_off, "client")}</button> {got.with_off === 1 ? "has" : "have"} pages switched off or inserted.</p>}
       {got.matching === 0 ? <p className="muted">No client matches.</p> : <div className="sp-scroll"><table className={`grid ${busy ? "rc-busy" : ""}`}><thead><tr><th>Client</th><th>Type</th><th>Region</th><th>Also gets</th>{!r.own && <th>Pages</th>}<th /></tr></thead><tbody>
-        {got.items.map((c) => { const off = { ...c.off, ...store.details[c.id]?.off }, left = offTitles(pgs, off[r.key]); // what was just ticked, before the list is read again
+        {got.items.map((c) => { const off = { ...c.off, ...store.details[c.id]?.off }, inserts = store.details[c.id]?.inserts ?? {}, diff = difference(pgs, off[r.key], inserts[r.key]); // what was just ticked, before the list is read again
            return <Fragment key={c.id}><tr><td><b>{c.name}</b></td><td>{c.type ?? NOT_SET}</td>
           <td>{c.region ?? <select className="rc-unset" aria-label={`Region of ${c.name}`} title="It decides which disclosures they get. Their deck is held back until it's filled in." value="" onChange={(e) => store.setDetails(c.id, { region: e.target.value })}>
             <option value="">Not filled in</option>{store.fields.region?.values.map((v) => <option key={v}>{v}</option>)}</select>}</td>
           <td className="small">{c.also.join(", ") || <span className="muted">Nothing else</span>}</td>
-          {!r.own && <td className="small">{left.length ? <>Without <b>{names(left)}</b></> : "All"} <button className="link small" aria-expanded={picking === c.id} aria-label={`Change the pages of ${c.name}`} onClick={() => setPicking(picking === c.id ? "" : c.id)}>{picking === c.id ? "Done" : "Change"}</button></td>}
+          {!r.own && <td className="small">{diff ? <b>{diff.replace(/^./, (x) => x.toUpperCase())}</b> : "All"} <button className="link small" aria-expanded={picking === c.id} aria-label={`Change the pages of ${c.name}`} onClick={() => setPicking(picking === c.id ? "" : c.id)}>{picking === c.id ? "Done" : "Change"}</button></td>}
           <td>{!r.own && <button className="secondary small" aria-label={`See the deck of ${c.name}`} onClick={() => open(r.key, c)}>See their deck</button>}</td></tr>
-          {picking === c.id && <tr><td colSpan={6}><PagesOff pages={pgs} off={off[r.key] ?? []} who={c.name} set={(x) => store.setDetails(c.id, { off: { ...off, [r.key]: x } })} /></td></tr>}</Fragment>; })}</tbody></table></div>}
+          {picking === c.id && <tr><td colSpan={6}><ClientPages report={r.key} pages={pgs} off={off[r.key] ?? []} inserts={inserts[r.key] ?? []} who={c.name} set={(d) => store.setDetails(c.id, { ...(d.off && { off: { ...off, [r.key]: d.off } }), ...(d.inserts && { inserts: { ...inserts, [r.key]: d.inserts } }) })} /></td></tr>}</Fragment>; })}</tbody></table></div>}
       {got.matching > got.items.length && <div className="row"><button className="secondary" disabled={busy || n >= 200} onClick={() => setN(n + PAGE)}>Show {Math.min(PAGE, got.matching - got.items.length)} more</button>
         <span className="muted small">{got.items.length} of {got.matching.toLocaleString("en-US")} shown{n >= 200 ? ". Search or narrow the list to see others" : ""}.</span></div>}
     </>}

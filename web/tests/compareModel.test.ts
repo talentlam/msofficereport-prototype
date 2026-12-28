@@ -24,16 +24,16 @@ test("the reasons name the columns", () => {
   assert.deepEqual(whyText({ key: "k", score: 1, both: ["Rating", "Weight"], theirs_only: ["Issues"] }), { both: "Both show Rating and Weight.", missing: "Not found on ours: Issues." });
 });
 test("the outcome says what to add, build and take out, and what the standard report would lack", () => {
-  const s: Suggestion = { start: "ours", report: { slug: "r", name: "Equity pack", covers: [1], extra: ["r/3"], extra_ids: [3] }, wanted: 2, lend: [], build: [2], missing_data: [{ key: "r/1", fields: ["Sectors"], fix: ["holdings"] }] };
+  const s: Suggestion = { start: "ours", report: { slug: "r", name: "Equity pack", covers: [1], extra: ["r/3"], extra_ids: [3] }, wanted: 2, lend: [], inserts: [], build: [2], missing_data: [{ key: "r/1", fields: ["Sectors"], fix: ["holdings"] }] };
   const o = outcome(s, c({ 1: { use: "ours", key: "r/1" }, 2: { use: "theirs" }, 3: { use: "out" } }), () => "R", (t) => t);
-  assert.equal(o.title, "Our Equity pack has 1 of the 2 pages they asked for");
-  assert.match(o.why, /^It doesn't have Page 3 \(no title\)\. Send the standard report without it, or make a custom report\.$/);
-  assert.deepEqual(o.todo.map((t) => t.label), ["In none of our reports", "Switched off for them, they didn't ask for it", "Data this client doesn't have yet"]);
+  assert.equal(o.title, "Send the standard Equity pack with 1 insert, without Ours 3");
+  assert.match(o.why, /^It has 1 of the 2 pages.*Page 3 \(no title\) is put in for this client only\.$/);
+  assert.deepEqual(o.todo.map((t) => t.label), ["Inserted, from their file", "Switched off for them, they didn't ask for it", "Data this client doesn't have yet"]);
   assert.deepEqual(o.without, ["Page 3 (no title)"]);
-  assert.match(outcomeText(o, "Contoso"), /^Contoso: Our Equity pack has 1 of the 2 pages/);
+  assert.match(outcomeText(o, "Contoso"), /^Contoso: Send the standard Equity pack with 1 insert/);
 });
 
-const near = (covers: number[], wanted: number): Suggestion => ({ start: "ours", report: covers.length ? { slug: "r", name: "Equity pack", covers, extra: ["r/3"], extra_ids: [3] } : null, wanted, lend: [], build: [], missing_data: null });
+const near = (covers: number[], wanted: number): Suggestion => ({ start: "ours", report: covers.length ? { slug: "r", name: "Equity pack", covers, extra: ["r/3"], extra_ids: [3] } : null, wanted, lend: [], inserts: [], build: [], missing_data: null });
 test("the first decision leans on how much of the request one report has, and names what it lacks", () => {
   assert.deepEqual(guess(c()), { 1: { use: "ours", key: "r/1" }, 2: { use: "theirs" }, 3: { use: "ours", key: "r/3" } });
   const f = firstLook(near([1, 3], 3), c());

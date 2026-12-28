@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from . import estate as E
 from . import shared as S
+from .inserts import inserts_of, manifest_with
 from .models import Manifest
 
 router = APIRouter(prefix="/api", tags=["shared pages"])
@@ -76,7 +77,7 @@ def pages_for(m: Manifest, spec: dict | None) -> S.Pages | None:
         c = find(c) or {"id": c, "name": c}
     if m.shared is None and not spec.get("report"):
         return None
-    return S.Pages(doc=spec.get("doc") or current(), on=_day(spec.get("on")), client=c or None, trial=spec.get("trial"), find=find, report=spec.get("report"))
+    return S.Pages(doc=spec.get("doc") or current(), on=_day(spec.get("on")), client=c or None, trial=spec.get("trial"), find=find, report=spec.get("report"), data=E.insert_data)
 
 
 @router.get("/shared")
@@ -182,7 +183,7 @@ class ReceiversBody(UsageBody):
     region: str = ""
     offset: int = Field(0, ge=0)
     limit: int = Field(25, ge=1, le=200)
-    off: bool = Field(False, description="Only the clients with pages of this report switched off")
+    off: bool = Field(False, description="Only the clients with pages of this report switched off or inserted")
     check: list[str] = Field([], description="Client ids: the answer's `among` says which of them get it")
 
 
@@ -218,7 +219,7 @@ def resolve_ep(body: ResolveBody):
     """The cover and disclosures one deck gets on a day, with the reason for each (and what was left out, and why)."""
     m = Manifest.model_validate(body.manifest) if body.manifest else _report(body.report)["manifest"]
     c = E.client(body.client) if isinstance(body.client, str) else body.client
-    m = S.without(m, S.pages_off(c or None, body.report, m))
+    m = manifest_with(S.without(m, S.pages_off(c or None, body.report, m)), inserts_of(c or None, body.report))
     return S.resolve(body.doc or current(), m, c or None, _day(body.on), body.trial)
 
 
@@ -251,7 +252,7 @@ def impact_ep(body: ImpactBody):
             clients = [c for c in clients if S.applies(body.audience, c, [])[0] == "yes"]
     elif edited is not None:  # a new report: whoever was chosen
         reports = [{"slug": "new", "name": edited.template, "kind": "new", "manifest": edited}]
-        clients = [{**c, "reports": ["new"], "off": {"new": (c.get("off") or {}).get(body.base or "") or []}} for c in clients if body.audience is not None and S.applies(body.audience, c, [])[0] == "yes"]
+        clients = [{**c, "reports": ["new"], "off": {"new": (c.get("off") or {}).get(body.base or "") or []}, "inserts": {"new": (c.get("inserts") or {}).get(body.base or "") or []}} for c in clients if body.audience is not None and S.applies(body.audience, c, [])[0] == "yes"]
     before = _without(doc, body.trial) if body.trial else None
     return S.impact(doc, reports, clients, on or today(), body.trial, base=before, same_words=bool(body.report or edited))
 
@@ -362,7 +363,7 @@ def _merge(a: dict, b: dict) -> dict:
 
 
 def _render(tpl: bytes, m: Manifest, values: dict, doc: dict, c: dict, day: str, trial: dict | None, report: str = ""):
-    pages = S.Pages(doc=doc, on=day, client=c, trial=trial, report=report) if m.shared or report else None
+    pages = S.Pages(doc=doc, on=day, client=c, trial=trial, report=report, data=E.insert_data) if m.shared or report else None
     deck, rep = S.render_with(pages, tpl, m, values, validate_ooxml=False)
     return deck, rep, pages.used if pages else None
 

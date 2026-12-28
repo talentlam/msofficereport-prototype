@@ -232,11 +232,28 @@ def compare(sample: bytes, doc: dict, on: str) -> dict:
     return {"pages": pages, "slide_size": a["slide_size"], "ours": public_pages()}
 
 
+def _inserts(want: list[dict], slug: str, ours: dict) -> list[dict]:
+    """Their pages the report doesn't have, as pages to insert: each follows the page of ours that comes before it in
+    their own order. {slide, report | None (their file), page, after}."""
+    from . import inventory as I
+
+    pages = I.pages(slug)
+    first = next((i for i, p in enumerate(pages) if not p["fixed"]), len(pages))
+    after = pages[first - 1]["id"] if first else None
+    out = []
+    for c in sorted(want, key=lambda c: c["slide"]):
+        p = ours[c["key"]] if c["use"] == "ours" else None
+        if p and slug in p["ids"]:
+            after = p["ids"][slug]
+        else:
+            out.append({"slide": c["slide"], "report": p["report"] if p else None, "page": p["ids"][p["report"]] if p else c["slide"], "after": after})
+    return out
+
+
 def suggest(choices: list[dict], client: str | None = None) -> dict:
     """What to start from, once someone has decided each page: choices are {slide, use: ours | theirs | out, key?}.
 
-    Every page they want in one report: send that report, with the pages they didn't ask for (`extra`) switched off. Half or more: their own report, started from ours. Less:
-    their own report, started from the sample."""
+    Every page they want in one report: send that report, with the pages they didn't ask for (`extra`) switched off. Half or more: the same, with the pages it doesn't have as `inserts` for this client. Less: a custom report, started from the sample."""
     from . import inventory as I
 
     ours = our_pages()
@@ -257,7 +274,7 @@ def suggest(choices: list[dict], client: str | None = None) -> dict:
     start = None if not want else "standard" if n == of else "ours" if 2 * n >= of else "sample"
     out = {"start": start, "report": best if n else None, "wanted": of,
            "lend": [k for k in keys if best["slug"] not in ours[k]["reports"]], "build": [c["slide"] for c in want if c["use"] == "theirs"],
-           "missing_data": None}
+           "missing_data": None, "inserts": _inserts(want, best["slug"], ours) if start == "ours" else []}
     if client and keys:
         I.client(client)
         gaps = []

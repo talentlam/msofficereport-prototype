@@ -438,7 +438,7 @@ export default function App() {
           {manifest && origin && store.ready && (["template", "data", "render", "release"] as Step[]).includes(step) && (
             <ReportBar origin={origin} edited={edited} store={store} viewer={viewer} setClient={(c) => void run("Getting their data", () => previewFor(c))} setOn={(on) => setViewer({ ...viewer, on })}
               release={step === "release"} versions={store.releases[reportKey] ?? []} goRelease={() => nav("release")} openVersion={(v) => void openVersionOf(v)} leave={leaveReport} seeClients={seeClients}
-              pages={pagesOf(manifest)} setOff={(off) => setDetail({ off: { ...viewer.client?.off, [standardOf(origin)!]: off } })} />
+              pages={pagesOf(manifest)} setMine={setDetail} />
           )}
           {step === "shared" && wordingFor && <div className="banner info">Extra wording for {wordingFor}. <button className="link" onClick={() => { setWordingFor(null); nav("guided"); }}>Back to setting up {wordingFor}</button></div>}
           {step === "shared" && <SharedArea store={store} open={sharedOpen} setOpen={setSharedOpen} />}

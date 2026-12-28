@@ -56,6 +56,36 @@ def report_deck(slug: str):
     return Response(deck, media_type=PPTX, headers={"Cache-Control": "public, max-age=300"})
 
 
+@router.post("/insert", dependencies=[_key()])
+async def insert_ep(report: str = Form("", description="One of our reports, to take a page from"), page: int = Form(..., description="Its slide id; for a client's file, the page counted from 0"),
+                    title: str = Form(""), into: str = Form("", description="The standard report it goes into: checks that it fits"),
+                    template: UploadFile | None = File(None), template_blob: str = Form("")) -> dict[str, Any]:
+    """One page made into an insert for one client. The caller keeps it with the client's details and sends it along
+    (`inserts: {report: [insert + after]}`); nothing is stored here."""
+    from . import inserts as X, inventory as I
+    from .api import _read
+    from .models import Manifest
+
+    def checked(ins: dict) -> dict:
+        if into:
+            r = I.report(into)
+            X.put_in(r["template"], Manifest.model_validate(r["manifest"]), [ins])
+        return ins
+
+    try:
+        if report:
+            r = I.report(report)
+            name = next(x["name"] for x in I.REPORTS if x["slug"] == report)
+            t = next((p["title"] for p in I.pages(report) if p["id"] == page), "")
+            return checked(X.from_report(r["template"], Manifest.model_validate(r["manifest"]), page, title or t, name))
+        data = await _read(template, "sample", blob_ref=template_blob)
+        return checked(X.from_file(data, page, title or f"Page {page + 1}", "the client's file"))
+    except KeyError as exc:
+        raise HTTPException(404, f"no report '{report or into}'") from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 class Choice(BaseModel):
     slide: int = Field(description="The page of the sample, counted from 0")
     use: Literal["ours", "theirs", "out"]

@@ -76,10 +76,10 @@ def _by_id() -> dict[str, dict]:
 
 
 def with_details(overrides: dict[str, dict] | None) -> list[dict]:
-    """The clients with details someone filled in ({id: {region, type, holds, reports, off}})."""
+    """The clients with details someone filled in ({id: {region, type, holds, reports, off, inserts}})."""
     if not overrides:
         return clients()
-    return [{**c, **{k: v for k, v in overrides[c["id"]].items() if k in ("region", "type", "holds", "reports", "off")}} if c["id"] in overrides else c
+    return [{**c, **{k: v for k, v in overrides[c["id"]].items() if k in ("region", "type", "holds", "reports", "off", "inserts")}} if c["id"] in overrides else c
             for c in clients()]
 
 
@@ -92,7 +92,7 @@ def receivers(slug: str | None = None, details: dict[str, dict] | None = None, a
 
     The report is one of the inventory's (`slug`), or one started by a user (`audience`: who was chosen). `without` are
     groups that have moved to a version of their own. Each breakdown counts what the other filters leave, so a number
-    is always what choosing it would show. `check`: which of these client ids are among them. `off`: only those with pages switched off."""
+    is always what choosing it would show. `check`: which of these client ids are among them. `off`: only those with pages switched off or inserted."""
     from .shared import applies
 
     names = {r["slug"]: r["name"] for r in REPORTS}
@@ -102,7 +102,7 @@ def receivers(slug: str | None = None, details: dict[str, dict] | None = None, a
     ql = q.strip().lower()
     found = [c for c in gets if not ql or ql in c["name"].lower() or ql == c["id"].lower()]
     want = {"type": type_, "region": region}
-    fewer = [c for c in found if (c.get("off") or {}).get(slug or "")]
+    fewer = [c for c in found if (c.get("off") or {}).get(slug or "") or (c.get("inserts") or {}).get(slug or "")]
     if off:
         found = fewer
 
@@ -172,6 +172,14 @@ def data_so_far(c: dict, slug: str = "quarterly-investment-report") -> tuple[dic
     if isinstance(d.get("client"), dict):
         d["client"]["name"] = c["name"]
     return d, sorted(n["name"] for n in j["nodes"] if n["id"].startswith("f:") and (n.get("status") != "ok" or _no_rows(n.get("output"))))
+
+
+def insert_data(c: dict, slug: str) -> dict:
+    """The data an insert may need beyond the report's own: all there is for the client."""
+    try:
+        return data_for(c)
+    except ValueError:
+        return data_so_far(c)[0]
 
 
 # ------------------------------------------------------------------ the starting set of shared pages
