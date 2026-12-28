@@ -20,6 +20,45 @@ try {
   await page.evaluate(() => localStorage.clear());
   await page.reload();
 
+  await check("a report shows who gets it, without opening a deck or picking a client", async () => {
+    await page.getByRole("button", { name: "See who gets a report" }).click();
+    await page.getByRole("button", { name: "Quarterly investment report" }).click();
+    await page.getByText("5,000 clients").first().waitFor();
+    await shot("report-clients");
+    const uk = page.getByRole("group", { name: "Region" }).getByRole("button", { name: /^UK/ });
+    const n = (await uk.innerText()).match(/[\d,]+$/)[0];
+    await uk.click();
+    await page.getByText(`${n} of 5,000 clients`).waitFor();
+    await page.getByRole("button", { name: "Show everyone" }).click();
+    await page.getByLabel("Find a client").fill("northwind");
+    await page.getByText("1 of 5,000 clients").waitFor();
+  });
+
+  await check("from a report: one that nobody gets is set up for a client, with that report ticked", async () => {
+    await page.getByRole("button", { name: /All reports/ }).click();
+    await page.getByRole("button", { name: "Sustainability report" }).click();
+    await page.getByText("No client gets this report yet.").waitFor();
+    await page.getByLabel("Set it up for").selectOption("CPF");
+    await page.locator(".gj-recs li", { hasText: "Sustainability report" }).waitFor({ timeout: 30000 });
+    assert.equal(await page.locator(".gj-recs li.on").count(), 1);
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+  });
+
+  await check("from a report: any client's deck opens from the list, and the open report leads back to its clients", async () => {
+    await page.getByRole("button", { name: "See who gets Fund review" }).click();
+    await page.getByRole("button", { name: /^See the deck of/ }).first().click();
+    await page.getByRole("button", { name: /receives it$/ }).waitFor({ timeout: 60000 });
+    await page.getByRole("button", { name: "Use this deck's own" }).click(); // a change that isn't released yet
+    await page.getByText("your changes are a draft").waitFor();
+    await page.getByRole("button", { name: /receives it$/ }).click();
+    await page.getByRole("button", { name: /^See the deck of/ }).first().click();
+    await page.getByText(/^Showing your changes for/).waitFor({ timeout: 30000 });
+    await page.getByText("your changes are a draft").waitFor(); // still there
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+  });
+
   await check("a new client starts from the home page, and nothing is picked for them", async () => {
     await page.getByRole("button", { name: "Set up reports for a client" }).click();
     await page.getByRole("radio", { name: /For a client/ }).waitFor();

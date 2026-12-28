@@ -113,3 +113,8 @@ export function verdict(groups: Group[], results: Record<string, TryResult>): { 
 }
 /** Different report versions a client list gets when a change starts with a few first. */
 export type Release = { report?: Origin; v: number; effective: string; by: string; on: string; note: string; clients: number; pilot?: { clients: string[]; until: string } };
+
+/** Reports started in this browser (new ones, and a standard report changed for some clients), at their latest version. */
+export function ownReports(releases: Record<string, Release[]>): { key: string; r: Release }[] {
+  return Object.keys(releases).map((key) => ({ key, r: [...releases[key]].sort((a, b) => b.v - a.v)[0] })).filter((x) => !!x.r?.report && !x.r.report.slug);
+}

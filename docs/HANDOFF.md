@@ -283,6 +283,13 @@ The full review, the 10 iterations and the recommendation are in `docs/UX-REVIEW
 **Guided journeys** in the menu: A · Checklist, B · Connection map, C · Assistant plan. Each works from a
 report (the deck open in the editor) or for a client (the demo inventory).
 
+- **Three starts:** "From a report" (who gets it; no client, no open deck), "For a client", "The open report" (the deck in
+  the editor and its data; it used to be called "From a report"). The first is `web/src/ReportClients.tsx` on
+  `POST /api/reports/usage` and `/api/reports/clients` (`estate.usage`, `estate.receivers`): counting, breakdown and paging
+  happen on the server. They are POST because details and assignments are kept in the browser and sent along.
+  A breakdown counts what the other filters leave, so a number is what clicking it shows. Clients who moved to a version of
+  their own (a release for some clients) leave the standard report's list on its start date; `/api/estate` and Release
+  still count them there.
 - **Four standard packs** (`otpl/packs.py`): fixed income, equity, accounting, sustainability. Each is a list of slides
   from one catalogue with its own SQL; a field has the same columns and SQL in every report (`tests/test_packs.py`), so
   a slide can later be lent to another report. New, so no client receives them yet.

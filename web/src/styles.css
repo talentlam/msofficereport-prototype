@@ -851,3 +851,14 @@ button.good { color: #fff; }
 .sp-held li { flex-wrap: wrap; } .sp-scroll { overflow-x: auto; }
 @media (max-width: 800px) { .sp-clip { max-width: 240px; } .sp-pop { right: auto; left: 0; } .sp-list th:nth-child(4), .sp-list td:nth-child(4) { display: none; } }
 .sp-extra { margin-bottom: 10px; max-width: none; } .sp-extra ul { margin: 6px 0 0; padding-left: 18px; } .sp-extra li > span:first-child { margin-right: 10px; } .sp-sub td { border-top: none !important; padding-top: 0 !important; } .sp-sub select { width: auto; padding: 2px 6px; }
+
+/* ---- start from a report: who gets it ---- */
+.rc-list { max-width: 860px; } .rc-list td:last-child { white-space: nowrap; width: 220px; } .rc-list button.link { padding: 0; text-align: left; }
+.rc-back { padding-left: 0; } .rc-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; } .rc-head h3 { margin: 4px 0 0; } .rc-head p { margin: 2px 0 10px; max-width: 760px; } .rc-head button { flex: none; }
+.rc-split { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; max-width: 860px; margin: 10px 0; } .rc-split h4 { margin: 4px 0; font-size: 13px; }
+.rc-bars { display: flex; flex-direction: column; } .rc-bars button { display: grid; grid-template-columns: 110px 1fr 48px; gap: 10px; align-items: center; background: none; border: none; color: var(--ink); font-weight: 400; text-align: left; padding: 3px 6px; border-radius: var(--radius-sm); }
+.rc-bars button:hover { background: #f1f5f9; filter: none !important; } .rc-bars button.on { background: #dbeafe; font-weight: 600; } .rc-bars button > span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.rc-bar i { display: block; height: 10px; border-radius: 2px; background: var(--accent); } .rc-bars .unset .rc-bar i { background: #f59e0b; }
+.rc-find { width: 260px; } .rc-busy { opacity: .6; } .rc table.grid { max-width: 1080px; } .rc table.grid td { vertical-align: middle; } .rc select { width: auto; } .rc-unset { border-color: #f59e0b; background: #fffbeb; padding: 3px 8px; }
+.rc-add { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
+@media (max-width: 800px) { .rc-split { grid-template-columns: 1fr; gap: 8px; } .rc-head { flex-direction: column; } }

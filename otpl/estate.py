@@ -8,6 +8,7 @@ import copy
 import datetime as dt
 import functools
 import random
+from collections import Counter
 from typing import Any
 
 from .inventory import CLIENTS, REPORTS
@@ -74,6 +75,46 @@ def with_details(overrides: dict[str, dict] | None) -> list[dict]:
         return clients()
     return [{**c, **{k: v for k, v in overrides[c["id"]].items() if k in ("region", "type", "holds", "reports")}} if c["id"] in overrides else c
             for c in clients()]
+
+
+NOT_SET = "Not filled in"
+
+
+def receivers(slug: str | None = None, details: dict[str, dict] | None = None, audience: dict | None = None, without: list[dict] | None = None,
+              q: str = "", type_: str = "", region: str = "", offset: int = 0, limit: int = 25, check: list[str] | None = None) -> dict:
+    """Who gets one report: how many, of which types and in which regions, and the clients themselves.
+
+    The report is one of the inventory's (`slug`), or one started by a user (`audience`: who was chosen). `without` are
+    groups that have moved to a version of their own. Each breakdown counts what the other filters leave, so a number
+    is always what choosing it would show. `check`: which of these client ids are among them."""
+    from .shared import applies
+
+    names = {r["slug"]: r["name"] for r in REPORTS}
+    gets = [c for c in with_details(details)
+            if (slug is None or slug in c["reports"]) and (audience is None or applies(audience, c, [])[0] == "yes")
+            and not any(applies(a, c, [])[0] == "yes" for a in without or [])]
+    ql = q.strip().lower()
+    found = [c for c in gets if not ql or ql in c["name"].lower() or ql == c["id"].lower()]
+    want = {"type": type_, "region": region}
+
+    def ok(c: dict, skip: str = "") -> bool:
+        return all(k == skip or not v or (c.get(k) or NOT_SET) == v for k, v in want.items())
+
+    def split(key: str) -> list[dict]:
+        n = Counter(c.get(key) or NOT_SET for c in found if ok(c, key))
+        return [{"value": v, "clients": k} for v, k in sorted(n.items(), key=lambda x: (x[0] == NOT_SET, -x[1], x[0]))]
+
+    hits = [c for c in found if ok(c)]
+    return {"total": len(gets), "matching": len(hits), "types": split("type"), "regions": split("region"), "among": [c["id"] for c in gets if c["id"] in set(check or [])],
+            "items": [{k: c[k] for k in ("id", "name", "type", "region", "new")} | {"also": [names[s] for s in c["reports"] if s != slug and s in names]}
+                      for c in hits[offset:offset + limit]]}
+
+
+def usage(details: dict[str, dict] | None = None) -> list[dict]:
+    """Every report with how many clients get it, the most used first."""
+    n = Counter(s for c in with_details(details) for s in c["reports"])
+    return sorted(({"slug": r["slug"], "name": r["name"], "purpose": r["purpose"], "cadence": r["cadence"], "kind": kind(r["slug"]), "clients": n[r["slug"]]}
+                   for r in REPORTS), key=lambda r: -r["clients"])
 
 
 def reports() -> list[dict]:

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { audienceChosen, audienceText, beforeIt, day, diffWords, inForce, latest, pagesText, plural, scheduled, standing, suggestStart, verdict } from "../src/sharedModel.ts";
+import { audienceChosen, audienceText, beforeIt, day, diffWords, inForce, latest, ownReports, pagesText, plural, scheduled, standing, suggestStart, verdict } from "../src/sharedModel.ts";
 import type { FieldDef, Group, Page, TryResult } from "../src/sharedModel.ts";
 
 const page = (versions: Partial<Page["versions"][number]>[]): Page => ({ id: "p", kind: "disclosure", name: "P", owner: "Compliance", order: 1,
@@ -62,4 +62,10 @@ test("dates and counts as people write them", () => {
   assert.equal(day("2027-03-01"), "1 Mar 2027");
   assert.equal(plural(1, "client"), "1 client");
   assert.equal(plural(5000, "client"), "5,000 clients");
+});
+
+test("reports started here are listed at their latest version; releases of our own reports are not", () => {
+  const rel = (v: number, slug: string | null) => ({ v, effective: "2027-01-01", by: "A", on: "2026-12-01", note: "", clients: v, report: { slug, name: `R${v}`, kind: "custom" as const, clients: v } });
+  const got = ownReports({ "quarterly:GBP": [rel(2, null), rel(1, null)], quarterly: [rel(1, "quarterly")], gone: [] });
+  assert.deepEqual(got.map((x) => [x.key, x.r.v]), [["quarterly:GBP", 2]]);
 });

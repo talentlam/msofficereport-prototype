@@ -12,16 +12,18 @@ import { defaultChoice, fieldLabel, gapsAcross, Need, needsFromJourney, ownerOf,
 import { ClientDetails, type Resolved, WhyList } from "./ReportShared";
 import { type Client as ClientFacts, day, plural, suggestStart } from "./sharedModel";
 import type { SharedStore } from "./useShared";
+import { ReportClients } from "./ReportClients";
 import { postJson } from "./api";
 
 type Go = (step: string, sub?: string) => void;
-export type GuidedProps = { prefer?: { start: "report" | "client"; n: number } | null; manifest: Json; analysis: Json; bindings: string; dataWb: File | null; payload: Json; deckName?: string;
-  loadSample: () => Promise<void>; openReport: (slug: string, clientName?: string, clientId?: string) => Promise<void>; go: Go; store: SharedStore;
+export type GuidedProps = { prefer?: { start: Start; report?: string; n: number } | null; manifest: Json; analysis: Json; bindings: string; dataWb: File | null; payload: Json; deckName?: string;
+  loadSample: () => Promise<void>; openReport: (slug: string, clientName?: string, clientId?: string) => Promise<void>; openOwn: (key: string) => void; go: Go; store: SharedStore;
   addWording: (c: ClientFacts, on: string, reports: string[]) => void };
 type Client = { id: string; client: string; name: string; segment: string; new: boolean };
 type Inventory = { reports: { slug: string; name: string; purpose: string; cadence: string; used_by: string[]; slides: string[]; fields: number }[]; clients: Client[] };
 type Proto = "A" | "B" | "C";
-type Start = "report" | "client";
+/** Where you start: "uses" one of our reports and who gets it, "client" a client and what they could get, "report" the open deck and its data. */
+export type Start = "uses" | "client" | "report";
 
 function useStored<T extends string>(key: string, initial: T): [T, (v: T) => void] {
   const [v, setV] = useState<T>(() => { try { return (localStorage.getItem(key) as T) || initial; } catch { return initial; } });
@@ -79,8 +81,9 @@ function OwnerChip({ who }: { who: string }) {
 export function GuidedStep(p: GuidedProps) {
   const [proto, setProto] = useStored<Proto>("otpl.gj.proto", "A");
   const [startPref, setStart] = useStored<Start>("otpl.gj.start", "report");
-  useEffect(() => { if (p.prefer) setStart(p.prefer.start); }, [p.prefer]); // eslint-disable-line react-hooks/exhaustive-deps
-  const start: Start = p.manifest ? startPref : "client";
+  const [uses, setUses] = useStored<string>("otpl.gj.uses", "");
+  useEffect(() => { if (p.prefer) { setStart(p.prefer.start); if (p.prefer.start === "uses") setUses(p.prefer.report ?? ""); } }, [p.prefer]); // eslint-disable-line react-hooks/exhaustive-deps
+  const start: Start = startPref === "report" && !p.manifest ? "uses" : startPref;
   const [cid, setCid] = useStored<string>("otpl.gj.client", "");
   const [tryCid, setTryCid] = useStored<string>("otpl.gj.try", "GBP");
   const { inv, err } = useInventory();
@@ -88,6 +91,14 @@ export function GuidedStep(p: GuidedProps) {
   const tryOk = fromInventory(p) || !inv || inv.clients.some((x) => x.id === tryCid && !x.new);
   const deck = useDeckNeeds(p, tryOk ? tryCid : "GBP");
   const open = (slug: string, id: string) => { setTryCid(id); setStart("report"); void p.openReport(slug, clientName(inv, id), id); };
+  /** From a report to setting it up for one more client: that report is ticked, the rest of the path is the client's. */
+  const setUp = (slug: string, id: string) => {
+    try {
+      const k = `otpl.gj.chosen.${id}`, had = (localStorage.getItem(k) ?? "").split(",").filter(Boolean);
+      localStorage.setItem(k, [...new Set([...had, slug])].join(",")); localStorage.setItem("otpl.gj.confirmed", "");
+    } catch { /* private mode: they tick it themselves */ }
+    setProto("A"); setCid(id); setStart("client");
+  };
   const ctx: Ctx = { p, inv, rec, busy, deck, cid, setCid, tryCid: tryOk ? tryCid : "GBP", setTryCid, start, open };
 
   return (
@@ -95,29 +106,33 @@ export function GuidedStep(p: GuidedProps) {
       <div className="card-head">
         <div>
           <h2>Guided journeys <Badge tone="info">prototypes to review</Badge></h2>
-          <p className="muted small gj-lede">Three ways to walk from <b>a report</b> to <b>the data it needs</b> (the mapping file) to <b>where that data comes from</b>. Pick where you start, then compare the three.</p>
+          <p className="muted small gj-lede">{start === "uses" ? <>Start from one of our reports: see <b>which clients get it</b>, look at any of their decks, or set it up for one more.</> : <>Three ways to walk from <b>a report</b> to <b>the data it needs</b> (the mapping file) to <b>where that data comes from</b>. Pick where you start, then compare the three.</>}</p>
         </div>
       </div>
       <div className="gj-bar">
         <div className="gj-start" role="radiogroup" aria-label="Where you start">
-          <button role="radio" aria-checked={start === "report"} className={start === "report" ? "on" : ""} onClick={() => setStart("report")} disabled={!p.manifest}
-            title={p.manifest ? undefined : "Open a report first (Load sample or Upload .pptx)"}>
-            <b>From a report</b><small>{p.manifest ? (p.deckName ?? "the deck in the editor") : "open a deck first"}</small></button>
+          <button role="radio" aria-checked={start === "uses"} className={start === "uses" ? "on" : ""} onClick={() => { if (start === "uses") setUses(""); setStart("uses"); }}>
+            <b>From a report</b><small>see which clients get it</small></button>
           <button role="radio" aria-checked={start === "client"} className={start === "client" ? "on" : ""} onClick={() => setStart("client")}>
             <b>For a client</b><small>reports recommended from the inventory</small></button>
+          <button role="radio" aria-checked={start === "report"} className={start === "report" ? "on" : ""} onClick={() => setStart("report")} disabled={!p.manifest}
+            title={p.manifest ? undefined : "Open a report first (Load sample or Upload .pptx)"}>
+            <b>The open report</b><small>{p.manifest ? <>{p.deckName ?? "the deck in the editor"}: its data</> : "open a deck first"}</small></button>
           {!p.manifest && <button className="secondary" onClick={p.loadSample}>Load the sample report</button>}
         </div>
-        <div className="tabs" role="tablist" aria-label="Prototype">
+        {start !== "uses" && <div className="tabs" role="tablist" aria-label="Prototype">
           {([["A", "A · Checklist"], ["B", "B · Connection map"], ["C", "C · Assistant plan"]] as const).map(([k, l]) => (
             <button key={k} role="tab" aria-selected={proto === k} className={proto === k ? "tab on" : "tab"} onClick={() => setProto(k)}>{l}</button>
           ))}
-        </div>
+        </div>}
       </div>
       {err && <p className="bad small">The report inventory is not available: {err}</p>}
-      {proto === "A" && <Checklist {...ctx} />}
-      {proto === "B" && <ConnectionMap {...ctx} />}
-      {proto === "C" && <AssistantPlan {...ctx} />}
-      <ReviewNotes proto={proto} />
+      {start === "uses" ? <ReportClients store={p.store} picked={uses} pick={setUses} canSetUp={(inv?.clients ?? []).map((c) => ({ id: c.id, name: c.client }))} setUp={setUp}
+        pages={(slug) => inv?.reports.find((r) => r.slug === slug)?.slides ?? []} open={(slug, c) => void p.openReport(slug, c?.name, c?.id)} openOwn={p.openOwn} /> : <>
+        {proto === "A" && <Checklist {...ctx} />}
+        {proto === "B" && <ConnectionMap {...ctx} />}
+        {proto === "C" && <AssistantPlan {...ctx} />}
+        <ReviewNotes proto={proto} /></>}
     </section>
   );
 }

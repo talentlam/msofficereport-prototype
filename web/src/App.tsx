@@ -14,7 +14,7 @@ import { Journey } from "./Journey";
 import { DagGraph } from "./DagGraph";
 import { DagPull } from "./DagPull";
 import { DagRecipe } from "./DagRecipe";
-import { GuidedStep } from "./Guided";
+import { GuidedStep, type Start } from "./Guided";
 import { LiveReports, ReportBar, SharedCard, SharedStrip, useResolved, WhyList } from "./ReportShared";
 import { ReleaseStep } from "./Release";
 import { SharedArea } from "./SharedArea";
@@ -60,7 +60,7 @@ const STEPS: { id: Step; n?: number; label: string; hint: string }[] = [
   { id: "shared", label: "Shared pages", hint: "Covers and disclosures, for every report" },
   { id: "catalog", label: "Data catalog", hint: "Which reports a data point touches" },
   { id: "setup", label: "Setup", hint: "Fonts and the preview renderer" },
-  { id: "guided", label: "Guided journeys", hint: "Report → data, three ways" },
+  { id: "guided", label: "Guided journeys", hint: "From a report or a client" },
 ];
 /** Bottom-left: when this version of the app was built and which commit the server runs, so testers can say
  *  exactly what they tested. */
@@ -97,7 +97,7 @@ export default function App() {
   useEffect(() => { setThemeColors(analysis?.theme_colors); }, [analysis]);
   const [manifest, setManifest] = useState<Json>(null);
   const [contractTick, setContractTick] = useState(0); // bumped to open the Data contract view
-  const [guidedPrefer, setGuidedPrefer] = useState<{ start: "report" | "client"; n: number } | null>(null);
+  const [guidedPrefer, setGuidedPrefer] = useState<{ start: Start; report?: string; n: number } | null>(null);
   const [dataJump, setDataJump] = useState<{ mode: string; n: number } | null>(null); // opens a tab of the Data step
   const [payload, setPayload] = useState<Json>(null);
   const [bindings, setBindings] = useState("");
@@ -182,7 +182,15 @@ export default function App() {
   }
 
   /** Opens a report from the demo inventory in the editor, with the inventory's data workbook (all clients). */
-  async function openReport(slug: string, clientName?: string, clientId = "GBP") {
+  async function openReport(slug: string, clientName?: string, clientId?: string) {
+    const c = clientId && origin?.slug === slug && edited ? await findClient(clientId) : null;
+    if (c) { // the same report with changes not released yet: keep them, and show them for this client
+      setStep("template");
+      await run("Getting their data", () => previewFor(c));
+      setNotice(`Showing your changes for ${c.name}. Clients keep today's version until you release them.`);
+      return;
+    }
+    if (!mayLeave()) return;
     await run("Opening report", async () => {
       const r = await getJson(`/api/demo/report/${slug}`);
       setGuidedPrefer(null); // coming back to the guided journeys shows this report, not the client start
@@ -192,7 +200,7 @@ export default function App() {
       setDataWb(b64ToFile(r.files.data, "inventory-data.xlsx", XLSX)); setSampleV2(null); setStep("template");
       const info = (await getJson("/api/estate")).reports.find((x: Json) => x.slug === slug);
       const few = info.clients <= 5 ? (await getJson(`/api/clients?report=${slug}&limit=5`)).items : [];
-      const who = few.length && clientId === "GBP" ? { ...few[0], ...store.details[few[0].id] } : await findClient(clientId);
+      const who = few.length && !clientId ? { ...few[0], ...store.details[few[0].id] } : await findClient(clientId ?? "GBP");
       opened({ slug, name: info.name, kind: info.kind, clients: info.clients, who: few.map((x: Json) => x.name) }, t, r.manifest, r.bindings, who);
       const gone = who ? (await previewFor(who)).filter((f) => r.manifest.tokens.includes(f) || r.manifest.slots.some((s: Json) => s.id === f)) : [];
       if (clientName) setNotice(gone.length ? `Opened with the data ${clientName} has so far (made up). Still missing: ${gone.map((f) => fieldLabel(f).toLowerCase()).join(", ")}.` : `Opened with ${clientName}'s data (made up).`);
@@ -320,9 +328,12 @@ export default function App() {
     });
   }
   /** Back to the start, to open or upload another report. */
-  function leaveReport() {
+  function mayLeave() {
     const unsaved = edited || (origin?.kind === "new" && past.length > 0);
-    if (unsaved && !window.confirm("Leave this report? Your unreleased changes will be lost.")) return;
+    return !unsaved || window.confirm("Leave this report? Your unreleased changes will be lost.");
+  }
+  function leaveReport() {
+    if (!mayLeave()) return;
     setManifest(null); setTemplate(null); setAnalysis(null); setPayload(null); setBindings(""); setDataWb(null); setLink(null); setOrigin(null); setBaseline(null); setPast([]); setFuture([]);
     nav("template");
   }
@@ -339,6 +350,13 @@ export default function App() {
       setNotice(`Opened version ${v}${r ? `, which starts ${day(r.effective)}. The previews are dated that day` : ""}.`);
     });
   }
+
+  /** The latest version of a report started in this browser. */
+  function openOwn(key: string) {
+    const r = [...(store.releases[key] ?? [])].sort((a, b) => b.v - a.v)[0];
+    if (r?.report && mayLeave()) void openVersionOf(r.v, key, r.report);
+  }
+  function seeClients(report?: string) { setGuidedPrefer((g) => ({ start: "uses", report, n: (g?.n ?? 0) + 1 })); nav("guided"); }
 
   const ready = { template: !!manifest, data: !!payload };
 
@@ -407,7 +425,7 @@ export default function App() {
 
           {manifest && origin && store.ready && (["template", "data", "render", "release"] as Step[]).includes(step) && (
             <ReportBar origin={origin} edited={edited} store={store} viewer={viewer} setClient={(c) => void run("Getting their data", () => previewFor(c))} setOn={(on) => setViewer({ ...viewer, on })}
-              release={step === "release"} versions={store.releases[reportKey] ?? []} goRelease={() => nav("release")} openVersion={(v) => void openVersionOf(v)} leave={leaveReport} />
+              release={step === "release"} versions={store.releases[reportKey] ?? []} goRelease={() => nav("release")} openVersion={(v) => void openVersionOf(v)} leave={leaveReport} seeClients={seeClients} />
           )}
           {step === "shared" && wordingFor && <div className="banner info">Extra wording for {wordingFor}. <button className="link" onClick={() => { setWordingFor(null); nav("guided"); }}>Back to setting up {wordingFor}</button></div>}
           {step === "shared" && <SharedArea store={store} open={sharedOpen} setOpen={setSharedOpen} />}
@@ -430,13 +448,14 @@ export default function App() {
           {!manifest && step === "template" && (
             <section className="card hero">
               <h1>Start a new report</h1>
-              <p>Start from a finished PowerPoint report. The parts that change each period (tables, charts, text, placeholders like <code>{"{{client.name}}"}</code>) become the <b>mapping file</b>: the list of data the report needs. Connect each item to your data once, then every period and every client gets its own deck. Or start from a client: see which reports in the library their data can already fill.</p>
+              <p>Start from a finished PowerPoint report. The parts that change each period (tables, charts, text, placeholders like <code>{"{{client.name}}"}</code>) become the <b>mapping file</b>: the list of data the report needs. Connect each item to your data once, then every period and every client gets its own deck. Or start from a client: see which reports in the library their data can already fill. Or from a report: see which clients get it.</p>
               <div className="row"><button onClick={loadSample}>Load the sample deck</button><FilePick label="Upload your own .pptx" accept=".pptx" onFile={uploadTemplate} />
-                {health?.ok && <button className="secondary" onClick={() => { setGuidedPrefer((g) => ({ start: "client", n: (g?.n ?? 0) + 1 })); setStep("guided"); }}>Set up reports for a client</button>}</div>
+                {health?.ok && <button className="secondary" onClick={() => { setGuidedPrefer((g) => ({ start: "client", n: (g?.n ?? 0) + 1 })); setStep("guided"); }}>Set up reports for a client</button>}
+                {health?.ok && <button className="secondary" onClick={() => seeClients()}>See who gets a report</button>}</div>
               <p className="muted small">For designers: name shapes <code>slot:&lt;id&gt;</code> in PowerPoint's Selection Pane to bind them, put <code>{"{{.field|currency}}"}</code> in a table's prototype rows, and <code>{"{{path|formatter}}"}</code> anywhere in text. Files stay in your browser; the hosted API is stateless.</p>
             </section>
           )}
-          {!manifest && step === "template" && health?.ok && <LiveReports releases={store.releases} today={store.today} open={(slug) => void openReport(slug)} openOwn={(key, r) => void openVersionOf(r.v, key, r.report!)} />}
+          {!manifest && step === "template" && health?.ok && <LiveReports releases={store.releases} today={store.today} open={(slug) => void openReport(slug)} openOwn={openOwn} seeClients={seeClients} />}
 
           {manifest && step === "template" && (
             <TemplateStep shared={shared} managed={<SharedCard payload={payload} manifest={manifest} setManifest={setManifest} file={template} store={store} viewer={viewer} resolved={resolved} editTemplate={editTemplate as never}
@@ -456,7 +475,7 @@ export default function App() {
           )}
           {(step === "guided" || (step === "shared" && wordingFor)) && (<div hidden={step !== "guided"}>
             <GuidedStep store={store} addWording={(c, on, reports) => void addWording(c, on, reports)} prefer={guidedPrefer} manifest={manifest} analysis={analysis} bindings={bindings} dataWb={dataWb} payload={payload} deckName={template?.name?.replace(/\.pptx$/i, "")}
-              loadSample={loadSample} openReport={openReport}
+              loadSample={loadSample} openReport={openReport} openOwn={openOwn}
               go={(to, sub) => {
                 if (to === "guided-client") { setGuidedPrefer((g) => ({ start: "client", n: (g?.n ?? 0) + 1 })); return; }
                 setStep(to as Step);
