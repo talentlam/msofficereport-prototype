@@ -78,7 +78,7 @@ Render QA, visual diffs and high-fidelity previews need LibreOffice (`soffice`) 
 | Contract and payloads | `otpl/contract.py`, `otpl/flat.py`, `otpl/data.py` (Excel, SQL via DuckDB), `otpl/datamap.py` |
 | Parameters (before SQL) | `otpl/params.py`, `otpl/formula.py`; spec and agent guide `docs/PARAMETERS.md` |
 | Run pipeline, data journey | `otpl/pipeline.py` (`journey()` dry run, `run()` settings -> deck); UI `web/src/Journey.tsx`; as a graph of steps (prototypes) `web/src/dagModel.ts`, `DagShared.tsx`, `DagGraph.tsx`, `DagPull.tsx`, `DagRecipe.tsx` |
-| Guided journeys (prototypes), report inventory | `otpl/inventory.py` (demo reports and clients, readiness, recommendations; `/api/demo/*`), `otpl/packs.py` (the four standard packs); suggested client-request flow `docs/ONBOARDING-FLOW.md`; UI `web/src/Guided.tsx`, `web/src/guidedModel.ts`; review `docs/UX-REVIEW.md` |
+| Guided journeys (prototypes), report inventory | `otpl/inventory.py` (demo reports and clients, readiness, recommendations; `/api/demo/*`), `otpl/packs.py` (the four standard packs); suggested client-request flow `docs/ONBOARDING-FLOW.md`; UI `web/src/Guided.tsx`, `ReportClients.tsx` (start from a report: who gets it), `web/src/guidedModel.ts`; review `docs/UX-REVIEW.md` |
 | Shared pages (covers, disclosures), effective dates, releases | `otpl/shared.py` (pure), `otpl/api_shared.py`, `otpl/estate.py` (made-up clients); UI `web/src/SharedArea.tsx`, `SharedParts.tsx`, `ReportShared.tsx`, `Release.tsx`, `sharedModel.ts`, `useShared.ts` |
 | Rendering | `otpl/engine.py`, `otpl/render.py`, `otpl/layout.py`, `otpl/text.py`, `otpl/styles.py`, `otpl/ooxml.py` |
 | Template edits | `otpl/template_edit.py`, `otpl/manifest_ops.py`, `otpl/components.py` |

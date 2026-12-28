@@ -155,6 +155,38 @@ def estate():
                                                       "shows": S.topics(r["manifest"])} for r in E.reports()]}
 
 
+class UsageBody(BaseModel):
+    details: Optional[dict[str, dict[str, Any]]] = Field(None, description="Client details filled in or reports assigned since: {client id: {region, type, holds, reports}}")
+
+
+@router.post("/reports/usage")
+def usage_ep(body: UsageBody):
+    """Every report with how many clients get it, the most used first."""
+    return {"reports": E.usage(body.details)}
+
+
+class ReceiversBody(UsageBody):
+    report: Optional[str] = Field(None, description="An inventory report")
+    audience: Optional[dict[str, Any]] = Field(None, description="Or, for a report started by a user, who was chosen: {rules: [...]} or {clients: [ids]}")
+    without: list[dict[str, Any]] = Field([], description="Audiences that have moved to a version of their own")
+    q: str = ""
+    type: str = ""
+    region: str = ""
+    offset: int = Field(0, ge=0)
+    limit: int = Field(25, ge=1, le=200)
+    check: list[str] = Field([], description="Client ids: the answer's `among` says which of them get it")
+
+
+@router.post("/reports/clients")
+def receivers_ep(body: ReceiversBody):
+    """Who gets a report: the count, a breakdown by client type and region, and the clients (searchable, in pages)."""
+    if (body.report is None) == (body.audience is None):
+        raise HTTPException(400, "name a report, or say who receives it")
+    if body.report is not None:
+        _report(body.report)
+    return E.receivers(body.report, body.details, body.audience, body.without, body.q, body.type, body.region, body.offset, body.limit, body.check)
+
+
 # ------------------------------------------------------------------ what applies, and who a change reaches
 class ResolveBody(BaseModel):
     manifest: Optional[dict[str, Any]] = None

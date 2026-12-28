@@ -674,11 +674,16 @@ Locally, nothing is needed: the library uses SQLite at `.otpl/library.db` and fi
 ## 14b. Guided journeys (prototypes): from a report to its data, or from a client to reports
 **Guided journeys** in the menu (under Prototypes) walks a business user from a report to the data it needs (the
 mapping file) to where that data comes from. Pick where you start:
-- **From a report:** the deck in the editor.
+- **From a report:** no client and no open deck needed. Pick one of the reports (each shows how many clients get it) to see
+  who they are: how many, by client type and region (click one to narrow the list), and a searchable list with what
+  else each client gets. **See their deck** opens the report with that client's data. **Set it up for another client**
+  continues with that client, with the report ticked. Also on the home page (**See who gets a report**, or a report's client
+  count) and from an open report (its client count).
+- **The open report:** the deck in the editor and its data.
 - **For a client:** reports from the inventory, recommended by how much of each the client's data fills and
   which similar clients receive it. The home page's **Set up reports for a client** goes straight here.
 
-Then compare three ways of guiding:
+For a client or the open report, compare three ways of guiding:
 - **A · Checklist:** five steps, each opening the screen that does the work. For a client: pick the client,
   choose reports (recommended ones ticked), close the gaps (grouped by what to fix, with the owner and a
   copyable request), preview, assign.
@@ -715,7 +720,7 @@ can't be edited there; the contents page is made from the report's sections.
 - **Onboarding a client** (Guided journeys): "Confirm the client's details" shows the disclosures they get and why.
 
 API: `/api/shared`, `/api/shared/change`, `resolve`, `impact`, `reach`, `count`, `try`, `detect`, `page`;
-`/api/clients`, `/api/estate` (made-up clients). Renders take `shared` = `{client, on, trial, doc}`. Limits: §16.
+`/api/clients`, `/api/estate`, `/api/reports/usage` and `/api/reports/clients` (who gets a report; made-up clients). Renders take `shared` = `{client, on, trial, doc}`. Limits: §16.
 
 ## 15. Interfaces: UI, CLI, API
 

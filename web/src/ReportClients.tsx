@@ -1,0 +1,96 @@
+/** Start from a report: every report with how many clients get it, then who they are. Nothing is opened or changed by looking. */
+import { useEffect, useMemo, useState } from "react";
+import { postJson } from "./api";
+import { Badge } from "./components";
+import { day, ownReports, plural, type Release } from "./sharedModel";
+import type { SharedStore } from "./useShared";
+
+type Row = { key: string; name: string; kind: string; clients: number; purpose: string; cadence?: string; own?: Release };
+type Split = { value: string; clients: number }[];
+type Got = { total: number; matching: number; types: Split; regions: Split; among: string[]; items: { id: string; name: string; type: string | null; region: string | null; new: boolean; also: string[] }[] };
+const PAGE = 25;
+const NOT_SET = "Not filled in";
+
+type Props = { store: SharedStore; picked: string; pick: (key: string) => void; canSetUp: { id: string; name: string }[]; setUp: (slug: string, clientId: string) => void;
+  pages: (slug: string) => string[]; open: (slug: string, c?: { id: string; name: string }) => void; openOwn: (key: string) => void };
+
+export function ReportClients(p: Props) {
+  const { store } = p;
+  const [list, setList] = useState<Row[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    postJson("/api/reports/usage", { details: store.details }).then((r) => { if (live) setList(r.reports.map((x: Row & { slug: string }) => ({ ...x, key: x.slug }))); }).catch((e) => { if (live) setErr(String(e.message ?? e)); });
+    return () => { live = false; };
+  }, [store.details]);
+  const rows = useMemo<Row[]>(() => [...(list ?? []), ...ownReports(store.releases).map(({ key, r }) => ({ key, name: r.report!.name, kind: r.report!.kind, clients: r.clients, purpose: "Started here.", own: r }))]
+    .sort((a, b) => b.clients - a.clients), [list, store.releases]);
+  if (err) return <p className="error-text">The reports can't be listed right now: {err}</p>;
+  if (!list) return <p className="muted">Getting the reports…</p>;
+  const r = rows.find((x) => x.key === p.picked);
+  if (r) return <Receivers key={r.key} {...p} r={r} />;
+  const used = rows.filter((x) => x.clients > 0), none = rows.filter((x) => !x.clients);
+  const table = (xs: Row[]) => (
+    <table className="grid rc-list"><thead><tr><th>Report</th><th>Who gets it</th></tr></thead><tbody>
+      {xs.map((x) => <tr key={x.key}><td><button className="link" onClick={() => p.pick(x.key)}><b>{x.name}</b></button><div className="muted small">{x.purpose}</div></td>
+        <td>{x.clients ? plural(x.clients, "client") : <span className="muted">Nobody yet</span>} <Badge tone={x.kind === "standard" ? "info" : "neutral"}>{x.kind === "standard" ? "Standard" : "Custom"}</Badge></td></tr>)}</tbody></table>);
+  return (<div>
+    <h3>Pick a report</h3>{table(used)}
+    {none.length > 0 && <><h3>No client gets these yet</h3>{table(none)}</>}
+    <p className="muted small">Made-up reports and clients.</p></div>);
+}
+
+function Receivers({ r, store, pick, canSetUp, setUp, pages, open, openOwn }: Props & { r: Row }) {
+  const [q, setQ] = useState("");
+  const [type, setType] = useState("");
+  const [region, setRegion] = useState("");
+  const [n, setN] = useState(PAGE);
+  const [got, setGot] = useState<Got | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(true);
+  // clients who moved from this standard report to a version of their own
+  const forks = ownReports(store.releases).filter((x) => x.key.startsWith(`${r.key}:`));
+  const gone = forks.filter((x) => x.r.effective <= store.today).map((x) => x.r.report!.aud ?? { clients: [] });
+  const body = JSON.stringify({ ...(r.own ? { audience: r.own.report!.aud ?? { clients: [] } } : { report: r.key, without: gone }), details: store.details, q, type, region, limit: Math.min(n, 200), check: canSetUp.map((c) => c.id) });
+  useEffect(() => {
+    let live = true; setBusy(true);
+    const t = setTimeout(() => postJson("/api/reports/clients", JSON.parse(body)).then((x) => { if (live) { setGot(x); setErr(null); } }).catch((e) => { if (live) setErr(String(e.message ?? e)); }).finally(() => { if (live) setBusy(false); }), q ? 200 : 0);
+    return () => { live = false; clearTimeout(t); };
+  }, [body]); // eslint-disable-line react-hooks/exhaustive-deps
+  const narrow = (f: () => void) => { f(); setN(PAGE); };
+  const titles = r.own ? [] : pages(r.key);
+  const more = got ? canSetUp.filter((c) => !got.among.includes(c.id)) : [];
+  const filtered = !!(q || type || region);
+  const later = r.own && r.own.effective > store.today;
+  const bars = (title: string, xs: Split, on: string, set: (v: string) => void) => {
+    const max = Math.max(1, ...xs.map((x) => x.clients));
+    return (<div><h4>{title}</h4><div className="rc-bars" role="group" aria-label={title}>{xs.map((x) => (
+      <button key={x.value} aria-pressed={on === x.value} className={`${on === x.value ? "on" : ""} ${x.value === NOT_SET ? "unset" : ""}`} onClick={() => narrow(() => set(on === x.value ? "" : x.value))}>
+        <span>{x.value}</span><span className="rc-bar"><i style={{ width: `${Math.max(1.5, 100 * x.clients / max)}%` }} /></span><span>{x.clients.toLocaleString("en-US")}</span></button>))}</div></div>);
+  };
+  return (<div className="rc">
+    <button className="link rc-back" onClick={() => pick("")}>‹ All reports</button>
+    <div className="rc-head"><div><h3>{r.name} <Badge tone={r.kind === "standard" ? "info" : "neutral"}>{r.kind === "standard" ? "Standard" : "Custom"}</Badge></h3>
+      <p className="muted small">{r.purpose}{r.cadence ? ` ${r.cadence}.` : ""}{titles.length ? ` Pages: ${titles.slice(1).join(", ")}.` : ""}</p></div>
+      <button className="secondary" onClick={() => (r.own ? openOwn(r.key) : open(r.key))}>Open the report</button></div>
+    {err && <p className="error-text">{err}</p>}
+    {!got ? !err && <p className="muted">Finding the clients…</p> : got.total === 0 ? <p className="sp-big">No client gets this report{later ? "" : " yet"}.</p> : <>
+      <p className="sp-big"><b>{plural(got.total, "client")}</b> {later ? <>will get this report from <b>{day(r.own!.effective)}</b></> : got.total === 1 ? "gets this report" : "get this report"}.</p>
+      {got.total > PAGE && <div className="rc-split">{bars("Client type", got.types, type, setType)}{bars("Region", got.regions, region, setRegion)}</div>}
+      {got.total > PAGE && <div className="row"><input className="rc-find" type="search" aria-label="Find a client" placeholder="Find a client by name" value={q} onChange={(e) => narrow(() => setQ(e.target.value))} />
+        <span className="small" aria-live="polite">{filtered ? <><b>{got.matching.toLocaleString("en-US")}</b> of {plural(got.total, "client")}{type && ` · ${type}`}{region && ` · ${region === NOT_SET ? "region not filled in" : region}`} <button className="link" onClick={() => narrow(() => { setQ(""); setType(""); setRegion(""); })}>Show everyone</button></> : "Click a type or region to narrow the list."}</span></div>}
+      {got.matching === 0 ? <p className="muted">No client matches.</p> : <div className="sp-scroll"><table className={`grid ${busy ? "rc-busy" : ""}`}><thead><tr><th>Client</th><th>Type</th><th>Region</th><th>Also gets</th><th /></tr></thead><tbody>
+        {got.items.map((c) => <tr key={c.id}><td><b>{c.name}</b></td><td>{c.type ?? NOT_SET}</td>
+          <td>{c.region ?? <select className="rc-unset" aria-label={`Region of ${c.name}`} title="It decides which disclosures they get. Their deck is held back until it's filled in." value="" onChange={(e) => store.setDetails(c.id, { region: e.target.value })}>
+            <option value="">Not filled in</option>{store.fields.region?.values.map((v) => <option key={v}>{v}</option>)}</select>}</td>
+          <td className="small">{c.also.join(", ") || <span className="muted">Nothing else</span>}</td>
+          <td>{!r.own && <button className="secondary small" aria-label={`See the deck of ${c.name}`} onClick={() => open(r.key, c)}>See their deck</button>}</td></tr>)}</tbody></table></div>}
+      {got.matching > got.items.length && <div className="row"><button className="secondary" disabled={busy || n >= 200} onClick={() => setN(n + PAGE)}>Show {Math.min(PAGE, got.matching - got.items.length)} more</button>
+        <span className="muted small">{got.items.length} of {got.matching.toLocaleString("en-US")} shown{n >= 200 ? ". Search or narrow the list to see others" : ""}.</span></div>}
+    </>}
+    {forks.length > 0 && <p className="small">{forks.map((x) => <span key={x.key}>{plural(x.r.clients, "client")} {x.r.effective > store.today ? `move${x.r.clients === 1 ? "s" : ""} to a version of their own on ${day(x.r.effective)}` : `${x.r.clients === 1 ? "has" : "have"} a version of their own`}: <button className="link" onClick={() => pick(x.key)}>{x.r.report!.name}</button>. </span>)}</p>}
+    {!r.own && more.length > 0 && <div className="rc-add"><label><b>Set it up for another client</b>{" "}
+      <select value="" aria-label="Set it up for" onChange={(e) => e.target.value && setUp(r.key, e.target.value)}><option value="">Choose a client…</option>{more.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+      <span className="muted small">Checks their data and details first. The demo has data for these clients only.</span></div>}
+  </div>);
+}

@@ -207,6 +207,38 @@ def test_the_data_no_longer_has_to_send_what_the_shared_pages_fill():
 
 
 # ---------------------------------------------------------------- how far a change reaches
+def test_starting_from_a_report_shows_who_gets_it():
+    use = {r["slug"]: r["clients"] for r in http.post("/api/reports/usage", json={}).json()["reports"]}
+    assert len(use) == 10 and use["quarterly-investment-report"] == 5000 and use["fund-review"] == 1 and use["equity-pack"] == 0
+    ask = lambda **k: http.post("/api/reports/clients", json={"report": "quarterly-investment-report", **k})  # noqa: E731
+    r = ask(check=["GBP", "CPF"]).json()
+    assert r["total"] == r["matching"] == 5000 and len(r["items"]) == 25 and r["among"] == ["GBP"]
+    assert sum(x["clients"] for x in r["types"]) == sum(x["clients"] for x in r["regions"]) == 5000
+    assert r["regions"][-1]["value"] == "Not filled in"  # listed last, whatever its size
+    assert "Quarterly investment report" not in r["items"][0]["also"]
+    # a breakdown's number is what choosing it shows, with the other filter on too
+    uk = ask(region="UK").json()
+    n = next(x["clients"] for x in uk["types"] if x["value"] == "Pension")
+    both = ask(region="UK", type="Pension", limit=200).json()
+    assert both["matching"] == n and all(c["region"] == "UK" and c["type"] == "Pension" for c in both["items"])
+    unset = ask(region="Not filled in").json()
+    who = unset["items"][0]
+    assert who["region"] is None
+    assert ask(region="Not filled in", details={who["id"]: {"region": "US"}}).json()["matching"] == unset["matching"] - 1
+    assert ask(q="northwind").json()["items"][0]["id"] == "GBP"
+
+
+def test_who_gets_a_report_follows_assignments_and_versions_of_their_own():
+    ask = lambda **k: http.post("/api/reports/clients", json=k)  # noqa: E731
+    assert ask(report="equity-pack").json()["total"] == 0
+    got = ask(report="equity-pack", details={"CPF": {"reports": ["equity-pack"]}}).json()
+    assert [c["id"] for c in got["items"]] == ["CPF"] and got["items"][0]["also"] == []
+    assert ask(report="quarterly-investment-report", without=[{"clients": ["GBP"]}]).json()["total"] == 4999
+    assert [c["id"] for c in ask(audience={"clients": ["GGP"]}).json()["items"]] == ["GGP"]
+    assert ask(audience={"clients": []}).json()["total"] == 0
+    assert ask().status_code == 400 and ask(report="nope").status_code == 404
+
+
 def test_the_demo_estate_has_a_standard_report_for_5000_and_custom_ones_for_a_few():
     kinds = {r["slug"]: (r["kind"], r["clients"]) for r in E.reports()}
     assert max(n for k, n in kinds.values() if k == "standard") == 5000

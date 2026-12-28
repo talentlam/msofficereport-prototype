@@ -4,7 +4,7 @@ import { getJson, Json, postForm, postJson } from "./api";
 import { Badge } from "./components";
 import { ClientSearch } from "./SharedParts";
 import { CoverThumb } from "./SharedArea";
-import { Client, day, inForce, Origin, plural, Release, scheduled, suggestStart } from "./sharedModel";
+import { Client, day, inForce, Origin, ownReports, plural, Release, scheduled, suggestStart } from "./sharedModel";
 import type { SharedStore, Viewer } from "./useShared";
 
 export type Resolved = { on: string; cover: { id: string; name: string; owner?: string; v?: number; effective?: string; missing?: boolean } | null;
@@ -23,14 +23,14 @@ export function useResolved(manifest: Json, store: SharedStore, viewer: Viewer):
 }
 
 /** Always in view while working on a report: what it is, who gets it, and whose deck (on which day) the previews show. */
-export function ReportBar({ origin, edited, store, viewer, setClient, setOn, release, versions, goRelease, openVersion, leave }: { origin: Origin; edited: boolean; store: SharedStore; viewer: Viewer;
-  setClient: (c: Client) => void; setOn: (d: string) => void; release: boolean; versions: Release[]; goRelease: () => void; openVersion: (v: number) => void; leave: () => void }) {
+export function ReportBar({ origin, edited, store, viewer, setClient, setOn, release, versions, goRelease, openVersion, leave, seeClients }: { origin: Origin; edited: boolean; store: SharedStore; viewer: Viewer;
+  setClient: (c: Client) => void; setOn: (d: string) => void; release: boolean; versions: Release[]; goRelease: () => void; openVersion: (v: number) => void; leave: () => void; seeClients: (key: string) => void }) {
   const next = versions.filter((v) => v.effective > store.today).sort((a, b) => (a.effective < b.effective ? -1 : 1))[0];
   const kind = origin.kind === "new" ? "New report" : origin.kind === "custom" ? "Custom report" : "Standard report";
   const who = origin.kind === "new" ? "nobody receives it yet" : origin.clients === 1 ? `only ${origin.who?.[0] ?? "1 client"} receives it` : `${plural(origin.clients, "client")} receive it`;
   return (
     <section className="card sp-bar" aria-label="This report">
-      <div><b>{origin.name}</b> <Badge tone={origin.kind === "standard" ? "info" : "neutral"}>{kind}</Badge> <span>{who}</span>
+      <div><b>{origin.name}</b> <Badge tone={origin.kind === "standard" ? "info" : "neutral"}>{kind}</Badge> {origin.slug && origin.clients > 0 ? <button className="link" title="See who they are" onClick={() => seeClients(origin.slug!)}>{who}</button> : <span>{who}</span>}
         {edited && origin.kind !== "new" && <span className="muted small"> · your changes are a draft; clients keep today's version until you release them</span>}
         {next && <span className="small"> · version {next.v} starts {day(next.effective)} <button className="link" onClick={() => openVersion(next.v)}>open it</button></span>} <button className="link small" onClick={leave}>Switch report</button></div>
       {!release && <div className="row small">
@@ -43,18 +43,18 @@ export function ReportBar({ origin, edited, store, viewer, setClient, setOn, rel
 }
 
 /** The way in to a report clients already get: what it is and how many a change would reach. */
-export function LiveReports({ open, openOwn, releases, today }: { open: (slug: string) => void; openOwn: (key: string, r: Release) => void; releases: Record<string, Release[]>; today: string }) {
+export function LiveReports({ open, openOwn, releases, today, seeClients }: { open: (slug: string) => void; openOwn: (key: string) => void; seeClients: (key: string) => void; releases: Record<string, Release[]>; today: string }) {
   const [list, setList] = useState<Json[]>([]);
   useEffect(() => { let live = true; getJson("/api/estate").then((r) => { if (live) setList(r.reports); }).catch(() => {}); return () => { live = false; }; }, []);
   if (!list.length) return null;
   const last = (k: string) => [...(releases[k] ?? [])].sort((a, b) => b.v - a.v)[0];
-  const own = Object.keys(releases).map((k) => ({ k, r: last(k) })).filter((x) => x.r?.report && !x.r.report.slug);
+  const own = ownReports(releases);
   const rows = [...list.map((r) => ({ key: r.slug as string, name: r.name as string, kind: r.kind as string, clients: r.clients as number, next: last(r.slug), go: () => open(r.slug) })),
-    ...own.map(({ k, r }) => ({ key: k, name: r.report!.name, kind: r.report!.kind as string, clients: r.clients, next: r, go: () => openOwn(k, r) }))].sort((a, b) => b.clients - a.clients);
+    ...own.map(({ key: k, r }) => ({ key: k, name: r.report!.name, kind: r.report!.kind as string, clients: r.clients, next: r, go: () => openOwn(k) }))].sort((a, b) => b.clients - a.clients);
   return (<section className="card"><h2>Change a report clients already get</h2>
     <p className="muted">Clients keep today's version until you release yours, on a day you choose.</p>
     <table className="grid sp-live"><thead><tr><th>Report</th><th>Who gets it</th><th>Coming up</th><th></th></tr></thead><tbody>
-      {rows.map((r) => <tr key={r.key}><td><b>{r.name}</b></td><td>{plural(r.clients, "client")} <Badge tone={r.kind === "standard" ? "info" : "neutral"}>{r.kind === "standard" ? "Standard" : "Custom"}</Badge></td>
+      {rows.map((r) => <tr key={r.key}><td><b>{r.name}</b></td><td><button className="link" aria-label={`See who gets ${r.name}`} onClick={() => seeClients(r.key)}>{plural(r.clients, "client")}</button> <Badge tone={r.kind === "standard" ? "info" : "neutral"}>{r.kind === "standard" ? "Standard" : "Custom"}</Badge></td>
         <td className="small">{r.next && r.next.effective > today ? `Version ${r.next.v} starts ${day(r.next.effective)}` : ""}</td>
         <td><button className="secondary small" aria-label={`Open ${r.name}`} onClick={r.go}>Open</button></td></tr>)}</tbody></table>
     <p className="muted small">Made-up reports and clients. To change a cover or a disclosure in every report at once, use Shared pages.</p></section>);
