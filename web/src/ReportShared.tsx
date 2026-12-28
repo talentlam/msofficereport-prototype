@@ -6,25 +6,30 @@ import { ClientSearch } from "./SharedParts";
 import { CoverThumb } from "./SharedArea";
 import { Client, day, inForce, Origin, ownReports, plural, Release, scheduled, suggestStart } from "./sharedModel";
 import type { SharedStore, Viewer } from "./useShared";
+import { PagesOff } from "./PagesOff";
+import { names, offTitles, standardOf, type ReportPage } from "./pagesModel";
 
 export type Resolved = { on: string; cover: { id: string; name: string; owner?: string; v?: number; effective?: string; missing?: boolean } | null;
   disclosures: { id: string; name: string; owner: string; why: string; text: string; effective: string }[]; left_out: { id: string; name: string; why: string }[]; unknown: { id: string; name: string; why: string }[] };
 
-export function useResolved(manifest: Json, store: SharedStore, viewer: Viewer): Resolved | null {
+export function useResolved(manifest: Json, store: SharedStore, viewer: Viewer, report?: string): Resolved | null {
   const [r, setR] = useState<Resolved | null>(null);
-  const key = JSON.stringify([manifest?.shared, manifest?.slots?.length, viewer.client, viewer.on]);
+  const key = JSON.stringify([manifest?.shared, manifest?.slots?.length, viewer.client, viewer.on, report]);
   useEffect(() => {
     if (!manifest?.shared || !store.ready) { setR(null); return; }
     let live = true;
-    postJson("/api/shared/resolve", { manifest, client: viewer.client, on: viewer.on, doc: store.sent }).then((x) => { if (live) setR(x); }).catch(() => { if (live) setR(null); });
+    postJson("/api/shared/resolve", { manifest, report, client: viewer.client, on: viewer.on, doc: store.sent }).then((x) => { if (live) setR(x); }).catch(() => { if (live) setR(null); });
     return () => { live = false; };
   }, [key, store.doc, store.ready]); // eslint-disable-line react-hooks/exhaustive-deps
   return r;
 }
 
 /** Always in view while working on a report: what it is, who gets it, and whose deck (on which day) the previews show. */
-export function ReportBar({ origin, edited, store, viewer, setClient, setOn, release, versions, goRelease, openVersion, leave, seeClients }: { origin: Origin; edited: boolean; store: SharedStore; viewer: Viewer;
-  setClient: (c: Client) => void; setOn: (d: string) => void; release: boolean; versions: Release[]; goRelease: () => void; openVersion: (v: number) => void; leave: () => void; seeClients: (key: string) => void }) {
+export function ReportBar({ origin, edited, store, viewer, setClient, setOn, release, versions, goRelease, openVersion, leave, seeClients, pages, setOff }: { origin: Origin; edited: boolean; store: SharedStore; viewer: Viewer;
+  setClient: (c: Client) => void; setOn: (d: string) => void; release: boolean; versions: Release[]; goRelease: () => void; openVersion: (v: number) => void; leave: () => void; seeClients: (key: string) => void; pages: ReportPage[]; setOff: (off: number[]) => void }) {
+  const [picking, setPicking] = useState(false);
+  const std = standardOf(origin), c = viewer.client;
+  const off = (std && c?.off?.[std]) || [], left = offTitles(pages, off);
   const next = versions.filter((v) => v.effective > store.today).sort((a, b) => (a.effective < b.effective ? -1 : 1))[0];
   const kind = origin.kind === "new" ? "New report" : origin.kind === "custom" ? "Custom report" : "Standard report";
   const who = origin.kind === "new" ? "nobody receives it yet" : origin.clients === 1 ? `only ${origin.who?.[0] ?? "1 client"} receives it` : `${plural(origin.clients, "client")} receive it`;
@@ -37,7 +42,9 @@ export function ReportBar({ origin, edited, store, viewer, setClient, setOn, rel
         <span>Preview for</span><ClientSearch label="Preview for" value={viewer.client} onPick={setClient} report={origin.slug ?? undefined} />
         <label className="inline">going out on <input type="date" aria-label="Going out on" value={viewer.on} onChange={(e) => e.target.value && setOn(e.target.value)} /></label>
         <button className={edited || origin.kind === "new" ? "" : "secondary"} onClick={goRelease}>{origin.kind === "new" ? "Choose who receives it" : edited ? "Release the changes" : "Who gets it"}</button>
+        {std && c && <span>{left.length ? <>Without <b>{names(left)}</b></> : "All pages"} <button className="link small" aria-expanded={picking} onClick={() => setPicking(!picking)}>{picking ? "Done" : "Change pages"}</button></span>}
       </div>}
+      {!release && picking && std && c && <PagesOff pages={pages} off={off} set={setOff} who={c.name} />}
     </section>
   );
 }

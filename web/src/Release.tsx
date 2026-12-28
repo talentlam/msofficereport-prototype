@@ -6,10 +6,14 @@ import { ClientSearch, Path, Reach, TryIt } from "./SharedParts";
 import { AudiencePick, clientArg } from "./SharedArea";
 import { Audience, audienceChosen, day, daysBetween, Impact, Origin, plural, Release, suggestStart } from "./sharedModel";
 import { keepVersion, SharedStore } from "./useShared";
+import { names as listed, offTitles, pagesOf, standardOf } from "./pagesModel";
 
 export function ReleaseStep({ origin, edited, template, manifest, payload, bindings, dataWb, store, versions, onReleased, takeBack, go, baseline, just }: { origin: Origin; edited: boolean; template: File; manifest: Json; payload: Json; bindings: string; dataWb: File | null;
   store: SharedStore; versions: Release[]; onReleased: (r: Release, o: Origin) => void; takeBack: (v: number) => void; baseline: { template: File | null; manifest: string; bindings: string } | null; just: Release | null; go: (step: string) => void }) {
   const isNew = origin.kind === "new";
+  const pages = pagesOf(manifest), base = standardOf(origin);
+  const had = new Set(pagesOf(baseline ? JSON.parse(baseline.manifest) : manifest).map((p) => p.id));
+  const added = isNew ? [] : pages.filter((p) => !p.fixed && !had.has(p.id));
   const { today } = store;
   const [aud, setAud] = useState<Audience>({ clients: [] });
   const [start, setStart] = useState(suggestStart(today));
@@ -30,7 +34,7 @@ export function ReleaseStep({ origin, edited, template, manifest, payload, bindi
   useEffect(() => {
     if (!chosen || !store.ready || !start) { setImpact(null); return; }
     let live = true;
-    const t = setTimeout(() => postJson("/api/shared/impact", { on: start, doc: store.sent, details: store.details, manifest, ...(isNew ? { audience: aud } : origin.slug ? { report: origin.slug, ...(fork ? { audience: aud } : {}) } : { audience: origin.aud }) })
+    const t = setTimeout(() => postJson("/api/shared/impact", { on: start, doc: store.sent, details: store.details, manifest, ...(isNew ? { audience: aud } : origin.slug ? { report: origin.slug, ...(fork ? { audience: aud } : {}) } : { audience: origin.aud, base }) })
       .then((r) => { if (live) { setImpact(r); setErr(null); } }).catch((e) => { if (live) setErr(String(e.message ?? e)); }), 200);
     return () => { live = false; clearTimeout(t); };
   }, [key, store.ready, store.doc, store.details]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -94,6 +98,7 @@ export function ReleaseStep({ origin, edited, template, manifest, payload, bindi
                 <ClientSearch label="Add a client" value={null} report={origin.slug ?? undefined} placeholder="Add a client" onPick={(c) => { setNames({ ...names, [c.id]: c.name }); if (!aud.clients?.includes(c.id)) setAud({ clients: [...(aud.clients ?? []), c.id] }); }} /></div>
                 <p className="small muted">They move to a custom report of their own. Later changes to the standard report won't reach them; covers and disclosures still will.</p></>}</fieldset>}
             {fork && !chosen ? null : impact ? <Reach impact={impact} what={edited ? (impact.clients === 1 ? "gets the new version" : "get the new version") : impact.clients === 1 ? "receives this report" : "receive this report"} store={store} /> : <p className="muted">Checking…</p>}</>}
+          {!!impact?.off?.clients && <div className="sp-off"><b>{impact.clients === 1 ? "They have" : `${impact.off.clients.toLocaleString("en-US")} of these clients ${impact.off.clients === 1 ? "has" : "have"}`} pages switched off:</b> {listed(pages.filter((p) => impact.off!.pages[p.id]).map((p) => (impact.clients === 1 ? p.title : `${p.title} (${impact.off!.pages[p.id]})`)))}. Those pages stay off, so changes to them won't reach {impact.off.clients === 1 ? "that client" : "those clients"}; everything else will{added.length ? <>, including the new {added.length === 1 ? "page" : "pages"} <b>{listed(added.map((p) => p.title))}</b></> : ""}.</div>}
           {sameForAll && <div className="sp-warn"><b>Every client would get the same numbers.</b> {plural(examples, "part")} of this report still {examples === 1 ? "shows" : "show"} the values typed in the deck. <button className="link" onClick={() => go("data")}>Connect the data first</button></div>}
           {typedCover && impact && impact.clients > 1 && <div className="sp-warn"><b>Every one of these clients would see “{typedCover}” on the cover.</b> It's typed on this deck's own cover. <button className="link" onClick={() => go("template")}>Use a shared cover instead</button></div>}
           <div className="sp-field"><label>{isNew ? "First deck goes out on" : "The new version starts on"} <input type="date" min={today} value={start} onChange={(e) => setStart(e.target.value)} /></label>
@@ -102,8 +107,8 @@ export function ReleaseStep({ origin, edited, template, manifest, payload, bindi
             : <button disabled={!impact || !impact.clients || sameForAll} onClick={() => setAt("try")}>{impact?.clients === 1 ? "Try it on their deck" : "Try it early"}</button>}</div>
         </div>}
         {at === "try" && impact && <div className="sp-step">
-          <TryIt key={key} impact={impact} passed={passed} left="Today's version" right={isNew ? `First deck, ${day(start)}` : `From ${day(start)}`}
-            tryOne={async (c, _r, files) => postForm(`/api/shared/try?files=${files}`, { client: await clientArg(store, c), on: start, ...(!isNew && baseline?.template ? { before_template: baseline.template, before_manifest: baseline.manifest, before_bindings: baseline.bindings || undefined } : {}), doc: store.sent ? JSON.stringify(store.sent) : undefined,
+          <TryIt key={key} impact={impact} without={(off) => `without ${listed(offTitles(pages, off))}`} passed={passed} left="Today's version" right={isNew ? `First deck, ${day(start)}` : `From ${day(start)}`}
+            tryOne={async (c, _r, files) => postForm(`/api/shared/try?files=${files}`, { client: await clientArg(store, c), on: start, base, ...(!isNew && baseline?.template ? { before_template: baseline.template, before_manifest: baseline.manifest, before_bindings: baseline.bindings || undefined } : {}), doc: store.sent ? JSON.stringify(store.sent) : undefined,
               template, manifest: JSON.stringify(manifest), payload: JSON.stringify(payload ?? {}), bindings: bindings || undefined, data: dataWb ?? undefined })}
             onDone={(r) => { setTested({ key, ok: r.ok, decks: r.decks, who: r.tested }); setRest(suggestStart(start)); }} />
           <div className="row"><button disabled={!passed} onClick={() => setAt("start")}>Looks right: choose the start</button>{!passed && <span className="muted small">This opens once the test decks come out right.</span>}</div>

@@ -15,6 +15,8 @@ from .inventory import CLIENTS, REPORTS
 from .models import Manifest
 
 N_CLIENTS = 5000
+# A few clients get a standard report without some of its pages: (report, page, client type, how many)
+WITHOUT = [("quarterly-investment-report", 264, "Institution", 26), ("quarterly-investment-report", 263, "Family office", 14)]
 CUSTOM = {"fund-review": 1, "market-letter": 4}  # built for a handful of clients; the other reports are standard
 
 _FIRST = ("Adatum", "Alpine", "Bellows", "Blue Yonder", "Coho", "Consolidated", "Datum", "Fourth", "Graphic", "Humongous", "Lamna",
@@ -37,9 +39,10 @@ def kind(slug: str) -> str:
 
 @functools.lru_cache(maxsize=1)
 def clients() -> list[dict[str, Any]]:
-    """Every client: {id, name, region, type, holds, reports, like, new}. Treat as read-only."""
+    """Every client: {id, name, region, type, holds, reports, off, like, new}. `off` are the pages switched off for
+    them, by report: {slug: [slide ids]}. Treat as read-only."""
     used = {c["id"]: [r["slug"] for r in REPORTS if c["id"] in r["used_by"] and r["slug"] not in CUSTOM] for c in CLIENTS}
-    out = [{"id": c["id"], "name": c["client"], **_DETAILS[c["id"]], "reports": used[c["id"]], "like": c["id"], "new": c["new"]} for c in CLIENTS]
+    out = [{"id": c["id"], "name": c["client"], **_DETAILS[c["id"]], "reports": used[c["id"]], "off": {}, "like": c["id"], "new": c["new"]} for c in CLIENTS]
     rng = random.Random(20260101)
     seen = {c["name"] for c in out}
     while len(out) < N_CLIENTS + 2:  # the two new clients receive nothing yet
@@ -53,10 +56,13 @@ def clients() -> list[dict[str, Any]]:
         seen.add(name)
         reports = ["quarterly-investment-report"] + [s for s, p in (("portfolio-snapshot", .38), ("activity-statement", .52), ("performance-review", .25)) if rng.random() < p]
         out.append({"id": f"C{n:04d}", "name": name, "region": region if rng.random() > .004 else None, "type": typ, "holds": holds,
-                    "reports": reports, "like": rng.choice(["GBP", "GGP"]), "new": False})
+                    "reports": reports, "off": {}, "like": rng.choice(["GBP", "GGP"]), "new": False})
     for slug, n in CUSTOM.items():
         for c in [x for x in out[4:] if x["type"] == ("Foundation" if n == 1 else "Institution") and x["region"]][:n]:
             c["reports"] = [*c["reports"], slug]
+    for slug, page, typ, n in WITHOUT:
+        for c in [x for x in out[4:] if x["type"] == typ and x["region"] == "US" and x["holds"] == ["Equities", "Bonds", "Funds"]][:n]:
+            c["off"] = {slug: [page]}
     return out
 
 
@@ -70,10 +76,10 @@ def _by_id() -> dict[str, dict]:
 
 
 def with_details(overrides: dict[str, dict] | None) -> list[dict]:
-    """The clients with details someone filled in ({id: {region, type, holds, reports}})."""
+    """The clients with details someone filled in ({id: {region, type, holds, reports, off}})."""
     if not overrides:
         return clients()
-    return [{**c, **{k: v for k, v in overrides[c["id"]].items() if k in ("region", "type", "holds", "reports")}} if c["id"] in overrides else c
+    return [{**c, **{k: v for k, v in overrides[c["id"]].items() if k in ("region", "type", "holds", "reports", "off")}} if c["id"] in overrides else c
             for c in clients()]
 
 
@@ -81,12 +87,12 @@ NOT_SET = "Not filled in"
 
 
 def receivers(slug: str | None = None, details: dict[str, dict] | None = None, audience: dict | None = None, without: list[dict] | None = None,
-              q: str = "", type_: str = "", region: str = "", offset: int = 0, limit: int = 25, check: list[str] | None = None) -> dict:
+              q: str = "", type_: str = "", region: str = "", offset: int = 0, limit: int = 25, check: list[str] | None = None, off: bool = False) -> dict:
     """Who gets one report: how many, of which types and in which regions, and the clients themselves.
 
     The report is one of the inventory's (`slug`), or one started by a user (`audience`: who was chosen). `without` are
     groups that have moved to a version of their own. Each breakdown counts what the other filters leave, so a number
-    is always what choosing it would show. `check`: which of these client ids are among them."""
+    is always what choosing it would show. `check`: which of these client ids are among them. `off`: only those with pages switched off."""
     from .shared import applies
 
     names = {r["slug"]: r["name"] for r in REPORTS}
@@ -96,6 +102,9 @@ def receivers(slug: str | None = None, details: dict[str, dict] | None = None, a
     ql = q.strip().lower()
     found = [c for c in gets if not ql or ql in c["name"].lower() or ql == c["id"].lower()]
     want = {"type": type_, "region": region}
+    fewer = [c for c in found if (c.get("off") or {}).get(slug or "")]
+    if off:
+        found = fewer
 
     def ok(c: dict, skip: str = "") -> bool:
         return all(k == skip or not v or (c.get(k) or NOT_SET) == v for k, v in want.items())
@@ -105,8 +114,8 @@ def receivers(slug: str | None = None, details: dict[str, dict] | None = None, a
         return [{"value": v, "clients": k} for v, k in sorted(n.items(), key=lambda x: (x[0] == NOT_SET, -x[1], x[0]))]
 
     hits = [c for c in found if ok(c)]
-    return {"total": len(gets), "matching": len(hits), "types": split("type"), "regions": split("region"), "among": [c["id"] for c in gets if c["id"] in set(check or [])],
-            "items": [{k: c[k] for k in ("id", "name", "type", "region", "new")} | {"also": [names[s] for s in c["reports"] if s != slug and s in names]}
+    return {"total": len(gets), "matching": len(hits), "types": split("type"), "regions": split("region"), "with_off": sum(ok(c) for c in fewer), "among": [c["id"] for c in gets if c["id"] in set(check or [])],
+            "items": [{k: c[k] for k in ("id", "name", "type", "region", "new", "off")} | {"also": [names[s] for s in c["reports"] if s != slug and s in names]}
                       for c in hits[offset:offset + limit]]}
 
 

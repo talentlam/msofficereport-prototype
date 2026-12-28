@@ -296,9 +296,12 @@ report (the deck open in the editor) or for a client (the demo inventory).
 - **Client request flow** (`docs/ONBOARDING-FLOW.md`; the product owner said to build the comparison): read the
   client's sample, match it page by page to our reports, start from the closest, build only what's new. **Step 1 is
   built** ("From a client's sample"): `otpl/compare.py` (matching, `suggest`), `otpl/api_requests.py` (`/api/requests/*`),
-  `otpl/sample_requests.py` (made-up samples), UI `web/src/Compare.tsx`, `compareModel.ts`. **Not built:** lending pages
-  between reports, the stop on typed values, one door for requests, library reports instead of the demo ones; so the
+  `otpl/sample_requests.py` (made-up samples), UI `web/src/Compare.tsx`, `compareModel.ts`. **Not built:** inserts
+  (pages for one client added to a standard report), lending pages between reports, the stop on typed values, one door for requests, library reports instead of the demo ones; so the
   outcome is a to-do list to copy, not an assembled deck.
+  - **First decision** (`firstLook`, `decideKind` in `compareModel.ts`): close enough to a standard report, or custom, decided
+    before any page. The product owner's four kinds: **standard**, **standard with pages turned off**, **standard with inserts**
+    (not settled: don't build it before they decide), **custom** with the standard cover, contents and disclosures. Use these words.
   - The comparison lives in `App` state: it survives opening a report, not a reload. The sample is never stored.
   - A match is "sure" only when most of their columns are ours, a column other than portfolio/benchmark matches, and
     the runner-up is clearly behind. `tests/test_compare.py` fails on any confident mistake: don't loosen it for recall.
@@ -340,6 +343,16 @@ report (the deck open in the editor) or for a client (the demo inventory).
   saved there for everyone (releases and filled-in client details stay in the browser). No database: the browser keeps the document and
   sends it as `doc`.
 - A client detail that a rule needs and nobody filled in is "unknown", never "no": the deck is an error and held back.
+- **Pages switched off for a client:** people manage reports, not pages (their current system is page by page, and change
+  is hard to manage there). Kept with the client as `off: {report slug: [slide ids]}`, never on the report. `shared.pages_off`
+  drops ids the report no longer has and the cover, contents and disclosures; `leave_out` removes the slides before
+  `compose` and `engine.render`. `Pages.report` says which report it is; a version of a client's own passes the
+  report it came from (`base` in `/api/shared/impact` and `/try`, `standardOf` in the UI).
+  - `render_with` and `impact` must decide disclosures from the same trimmed manifest (`without`), or the
+    release step's groups won't match the decks. A page's own disclosure goes with the page.
+  - `impact` groups clients by pages off only for a change to the report itself (`same_words`), not for a shared page.
+  - Kept in this browser with the client's other details and sent along (`details`), so a batch or library run started
+    outside the browser doesn't know them. Move them to the server with the other client details.
 - `audience: {"clients": []}` is nobody; `{}` is everybody. Approval needs a passing test of the same content hash.
 - A new draft starts from the latest approved version, including a scheduled one, or it would undo it.
 - A shared cover adds its own placeholders to `manifest.tokens`; re-analysis must keep them (`_carry_shared`).

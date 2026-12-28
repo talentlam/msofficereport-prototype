@@ -874,3 +874,10 @@ button.good { color: #fff; }
 @media (max-width: 900px) { .cp-pair { grid-template-columns: 1fr; } }
 .cp-head .gj-client { white-space: nowrap; } .cp-too { padding: 0; }
 .cp-head select { width: auto; }
+.po { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; margin: 8px 0; max-width: 640px; } .po legend { font-weight: 600; font-size: 13px; padding: 0 4px; }
+.po label { display: flex; gap: 8px; align-items: center; padding: 3px 0; font-size: 13px; } .po input { width: auto; margin: 0; } .po .po-off { color: var(--muted); text-decoration: line-through; } .po p { margin: 6px 0 0; }
+.gj-pages { padding: 0 12px 8px 36px; } .sp-off { border-left: 3px solid var(--accent); background: #f0f6ff; padding: 8px 12px; margin: 10px 0; font-size: 13px; }
+.cp-first h3 { margin: 12px 0 0; font-size: 18px; } .cp-first > p { margin: 4px 0 10px; } .cp-ways { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; max-width: 860px; }
+.cp-ways > div { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; } .cp-ways > div.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); } .cp-ways ul { margin: 6px 0 12px; padding-left: 18px; font-size: 13px; } .cp-ways .badge { margin-left: 8px; }
+.cp-table { max-width: 860px; margin-top: 14px; } .cp-kind { margin: 8px 0 0; }
+@media (max-width: 700px) { .cp-ways { grid-template-columns: 1fr; } }

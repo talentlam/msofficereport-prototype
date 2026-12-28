@@ -1,0 +1,24 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { offTitles, pagesOf, pagesWithoutData, readyWithout, standardOf, type ReportPage } from "../src/pagesModel.ts";
+import type { RecItem } from "../src/guidedModel.ts";
+
+const at = (slide_id: number) => ({ slide_id });
+const pages: ReportPage[] = pagesOf({ slides: [{ slide_id: 1 }, { slide_id: 2 }, { slide_id: 3, section: "Holdings" }, { slide_id: 4, section: "Funds" }, { slide_id: 5, section: "Important information" }],
+  slots: [{ id: "toc", type: "toc", locator: at(2) }, { id: "holdings", type: "table", locator: at(3) }, { id: "funds", type: "table", locator: at(4) }, { id: "date", type: "text", locator: at(3) }, { id: "date", type: "text", locator: at(4) }, { id: "disclosures", type: "text", locator: at(5) }] });
+const need = (field: string, ok: boolean) => ({ field, label: field, sources: ["t"], ok });
+const item = { slug: "r", verdict: "gaps", readiness: { ready: 2, total: 3, percent: 67, gaps: [{ field: "funds", label: "Funds", why: "", tables: [] }], needs: [need("holdings", true), need("funds", false), need("date", true)] } } as unknown as RecItem;
+
+test("the cover, contents and disclosures are always included", () => {
+  assert.deepEqual(pages.map((p) => p.fixed), ["cover", "contents", null, null, "disclosures"]);
+  assert.deepEqual(offTitles(pages, [1, 4, 5, 99]), ["Funds"]);
+});
+test("a page switched off takes its own data with it, not data another page shows", () => {
+  const r = readyWithout(item, pages, [4]);
+  assert.deepEqual([r.readiness.needs.map((n) => n.field), r.readiness.percent, r.verdict, r.readiness.gaps.length], [["holdings", "date"], 100, "ready", 0]);
+  assert.equal(readyWithout(item, pages, []), item);
+});
+test("pages without data are named", () => assert.deepEqual([...pagesWithoutData(item, pages)], [4]));
+test("a client's own version still belongs to the standard report it came from", () => {
+  assert.deepEqual([standardOf({ slug: "q" }), standardOf({ slug: null, key: "q:GBP" }), standardOf({ slug: null, key: "new-report" }), standardOf(null)], ["q", "q", undefined, undefined]);
+});

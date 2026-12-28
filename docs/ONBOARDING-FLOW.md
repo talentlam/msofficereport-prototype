@@ -85,30 +85,39 @@ Round 5 also showed what lending a page has to handle:
 and build only what we don't have.** Without a sample, the same screen starts from a tick list of our pages.
 
 1. **Who is it for, and do they have a sample?** Pick the client; add the PowerPoint if there is one.
-2. **What they asked for, page by page.** Their page on the left, our closest on the right (up to three to choose
-   from). For each: *Use ours*, *Build theirs* or *Leave out*. Pages the app isn't sure about come first. Cover,
-   contents and disclosures aren't listed; the shared ones are used.
-3. **Choose what to start from.** The app suggests one, with the reason and what differs:
+2. **The first decision: close enough to a standard report, or custom?** The app says how many of their pages
+   look like pages in our closest report, names the ones it doesn't have, and suggests one. Three quarters or more is
+   "close to", half or more "partly like", less is "looks like a custom report". It is a first guess: it can be changed.
+3. **Only the pages that need a look.** Their page on the left, our closest on the right. For each: *Use ours*, *Build
+   theirs* or *Leave out*. The clear matches are already settled, and can be changed. Cover, contents and
+   disclosures aren't listed; the shared ones are used.
+4. **What the client gets:**
 
-   | Our closest report covers | Suggestion |
-   |---|---|
-   | Every page they asked for | **Send the standard report.** Nothing new to maintain |
-   | Half or more | **Their own report, started from ours**, with pages lent from the others and new ones added |
-   | Less than half | **Their own report, started from their sample**, still using our data connections where a page matches |
+   | | When | Who looks after it |
+   |---|---|---|
+   | **1. Standard** | Every page they want is in our report | Us. All of our changes reach them |
+   | **2. Standard with pages turned off** | The same, but they don't want some of our pages | Us. All of our changes reach them, except to the pages that are off |
+   | **3. Standard with inserts** | Most pages are in our report, plus a few of their own (4 match, 2 don't) | Our pages stay ours and keep getting our changes. Each insert has an owner, for this client only |
+   | **4. Custom** | Few or none are in our reports | Every page has to be looked after for this one client; only our cover, contents and disclosures are shared |
 
-   In the test: 1, 6 and 2 samples. "Send the standard report" is always offered with the list of what they would go
-   without, because a custom report has to be kept up for one client.
-4. **Fill the gaps.** Missing data for this client, new pages to connect, and typed values from the sample to
+   The product owner's four kinds; 1, 2 and 4 work today. **3 is not settled** (the product owner has trouble with it), so
+   the app doesn't offer it: when a few pages don't match, it asks to choose between the standard report without them and
+   a custom report.
+5. **Fill the gaps.** Missing data for this client, new pages to connect, and typed values from the sample to
    connect or confirm. Nothing can be released while one is open.
-5. **Try it and release.** As today.
+6. **Try it and release.** The release step names the clients who won't see a change because they have the page off.
 
-A lent page is the client report's own from then on, as agreed: only covers and disclosures change everywhere at once.
+People manage reports, not pages: what is different for a client is one line kept with the client ("Quarterly
+investment report, without Transactions"), not a setting on each page.
 
 ### If this is the flow, build in this order
 1. **Built:** compare a sample with our reports, and the page-by-page screen (`otpl/compare.py`, `web/src/Compare.tsx`).
-2. Lend a page between reports (footer, colour, pictures, and the dropped-page fix).
-3. The stop on typed values.
-4. One door for client requests; then the library's reports in place of the demo ones.
+2. **Built:** the first decision, and pages of a standard report switched off for a client (`otpl/shared.py`,
+   `web/src/PagesOff.tsx`).
+3. Open question, standard with inserts: pages for one client added to a standard report, whose other pages keep following it. Lending
+   a page from another report is part of this (footer, colour, pictures, and the dropped-page fix).
+4. The stop on typed values.
+5. One door for client requests; then the library's reports in place of the demo ones.
 
 ### The matching as built
 It compares with all ten reports (25 different pages), not only the four packs, and also reads row names and chart

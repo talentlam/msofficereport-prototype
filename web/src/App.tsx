@@ -20,6 +20,7 @@ import { LiveReports, ReportBar, SharedCard, SharedStrip, useResolved, WhyList }
 import { ReleaseStep } from "./Release";
 import { SharedArea } from "./SharedArea";
 import { Release, type Client, day, type Origin } from "./sharedModel";
+import { pagesOf, standardOf } from "./pagesModel";
 import { openVersionFile, sharedArg, useShared, type Viewer } from "./useShared";
 import { DataMap, useDataMap } from "./DataMap";
 import { SetupStep } from "./Setup";
@@ -130,11 +131,11 @@ export default function App() {
   const [viewer, setViewer] = useState<Viewer>({ client: null, on: store.today });
   const [sharedOpen, setSharedOpen] = useState<{ page: string; change?: boolean } | null>(null);
   const [wordingFor, setWordingFor] = useState<string | null>(null); // adding a disclosure from this client's setup; that screen waits behind
-  const resolved = useResolved(manifest, store, viewer);
+  const resolved = useResolved(manifest, store, viewer, standardOf(origin));
   const edited = !!manifest && !!baseline && (baseline.template !== template || baseline.manifest !== JSON.stringify(manifest) || baseline.bindings !== bindings);
   /** Moving on by hand: a message about the last screen would only confuse here. */
   const nav = (s: Step) => { setWordingFor(null); setNotice(null); setNoticeAction(null); setStep(s); };
-  const shared = sharedArg(manifest, store, viewer);
+  const shared = sharedArg(manifest, store, viewer, standardOf(origin));
   const reportKey = origin ? origin.key ?? origin.slug ?? manifest?.template ?? "" : "";
   /** Everything that says which report is open, in one place. */
   function opened(o: Origin, t: File, m: Json, b: string, c: Client | null) {
@@ -436,7 +437,8 @@ export default function App() {
 
           {manifest && origin && store.ready && (["template", "data", "render", "release"] as Step[]).includes(step) && (
             <ReportBar origin={origin} edited={edited} store={store} viewer={viewer} setClient={(c) => void run("Getting their data", () => previewFor(c))} setOn={(on) => setViewer({ ...viewer, on })}
-              release={step === "release"} versions={store.releases[reportKey] ?? []} goRelease={() => nav("release")} openVersion={(v) => void openVersionOf(v)} leave={leaveReport} seeClients={seeClients} />
+              release={step === "release"} versions={store.releases[reportKey] ?? []} goRelease={() => nav("release")} openVersion={(v) => void openVersionOf(v)} leave={leaveReport} seeClients={seeClients}
+              pages={pagesOf(manifest)} setOff={(off) => setDetail({ off: { ...viewer.client?.off, [standardOf(origin)!]: off } })} />
           )}
           {step === "shared" && wordingFor && <div className="banner info">Extra wording for {wordingFor}. <button className="link" onClick={() => { setWordingFor(null); nav("guided"); }}>Back to setting up {wordingFor}</button></div>}
           {step === "shared" && <SharedArea store={store} open={sharedOpen} setOpen={setSharedOpen} />}

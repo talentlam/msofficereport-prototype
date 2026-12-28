@@ -122,6 +122,22 @@ def report(slug: str) -> dict:
     return {"template": data, "manifest": m, "slides": titles}
 
 
+@functools.lru_cache(maxsize=None)
+def pages(slug: str) -> list[dict]:
+    """A report's pages: [{id, title, fixed, fields}]. `fixed` (cover, contents, disclosures) can't be switched off for a
+    client; `fields` is the data the page shows."""
+    from pptx import Presentation
+
+    from .shared import _tokens, fixed_pages
+
+    r = report(slug)
+    m = Manifest.model_validate(r["manifest"])
+    fixed = fixed_pages(m)
+    return [{"id": s.slide_id, "title": t, "fixed": fixed.get(s.slide_id),
+             "fields": [x.id for x in m.slots if x.locator.slide_id == s.slide_id] + sorted(x for x in _tokens(s) if not x.startswith("slide."))}
+            for s, t in zip(Presentation(io.BytesIO(r["template"])).slides, r["slides"])]
+
+
 def _label(path: str, m: Manifest) -> str:
     info = m.fields.get(path)
     if info is not None and getattr(info, "description", ""):
@@ -187,7 +203,7 @@ def inventory() -> dict:
         r = report(spec["slug"])
         m = Manifest.model_validate(r["manifest"])
         reports.append({k: spec[k] for k in ("slug", "name", "purpose", "cadence", "used_by")}
-                       | {"pack": bool(spec.get("pack")), "slides": r["slides"], "fields": len(contract_summary(m))})
+                       | {"pack": bool(spec.get("pack")), "slides": r["slides"], "pages": pages(spec["slug"]), "fields": len(contract_summary(m))})
     return {"reports": reports, "clients": [{k: c[k] for k in ("id", "client", "name", "segment", "new")} for c in CLIENTS]}
 
 

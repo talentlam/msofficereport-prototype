@@ -179,6 +179,7 @@ def our_pages() -> dict[str, dict[str, Any]]:
             same = next((p for p in out.values() if p["title"] == title and set(p["slots"]) & set(ids)), None)
             if same:
                 same["reports"].append(slug)
+                same["ids"][slug] = slide.slide_id
                 continue
             deck, sources = sample_deck(slug)
             at = sources.index(slide.slide_id)
@@ -186,7 +187,7 @@ def our_pages() -> dict[str, dict[str, Any]]:
             page.title = title
             page.about = words(title) | (set.intersection(*(words(i) - {"chart"} for i in ids)))
             out[f"{slug}/{'-'.join(re.findall('[a-z0-9]+', title.lower()))}"] = {
-                "title": title, "reports": [slug], "report": slug, "slide": at, "slots": ids, "read": page,
+                "title": title, "reports": [slug], "report": slug, "slide": at, "ids": {slug: slide.slide_id}, "slots": ids, "read": page,
                 "fields": ids + sorted(t for t in _tokens(slide) if t.split(".")[0] not in ("portfolio", "client", "period", "slide"))}
     return out
 
@@ -234,7 +235,7 @@ def compare(sample: bytes, doc: dict, on: str) -> dict:
 def suggest(choices: list[dict], client: str | None = None) -> dict:
     """What to start from, once someone has decided each page: choices are {slide, use: ours | theirs | out, key?}.
 
-    Every page they want in one report: send that report. Half or more: their own report, started from ours. Less:
+    Every page they want in one report: send that report, with the pages they didn't ask for (`extra`) switched off. Half or more: their own report, started from ours. Less:
     their own report, started from the sample."""
     from . import inventory as I
 
@@ -249,7 +250,7 @@ def suggest(choices: list[dict], client: str | None = None) -> dict:
     for slug in names:
         has = [k for k, p in ours.items() if slug in p["reports"]]
         ranked.append({"slug": slug, "name": names[slug], "covers": [c["slide"] for c in want if c["use"] == "ours" and c["key"] in has],
-                       "extra": [k for k in has if k not in keys]})
+                       "extra": [k for k in has if k not in keys], "extra_ids": [ours[k]["ids"][slug] for k in has if k not in keys]})
     ranked.sort(key=lambda r: (-len(r["covers"]), len(r["extra"])))
     best = ranked[0]
     n, of = len(best["covers"]), len(want)
