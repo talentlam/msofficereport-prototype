@@ -246,13 +246,19 @@ def demo_recommend(client_id: str):
 def demo_report(slug: str):
     """One inventory report, shaped like /api/sample: its manifest, bindings and files (template, data workbook)."""
     from .inventory import bindings, report, workbook
+    from .data import resolve_bindings
+    from .packs import PACKS
     from .sample import sample_bundle
 
     try:
         r = report(slug)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
-    return {"manifest": r["manifest"], "bindings": bindings(), "slides": r["slides"], "payload": sample_bundle()["payload"],
+    if slug in PACKS:
+        payload = resolve_bindings(bindings(slug), workbook(), {"portfolio_id": "GBP"})[0]
+    else:
+        payload = sample_bundle()["payload"]
+    return {"manifest": r["manifest"], "bindings": bindings(slug), "slides": r["slides"], "payload": payload,
             "files": {"template": base64.b64encode(r["template"]).decode(), "data": base64.b64encode(workbook()).decode()}}
 
 

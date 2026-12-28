@@ -30,7 +30,7 @@ try {
   await check("checklist: reports are recommended by the client's data and peers; gaps are grouped by what to fix", async () => {
     await page.getByLabel("Client").first().selectOption("FCT");
     await page.getByText("Activity statement").first().waitFor({ timeout: 30000 });
-    await page.getByRole("button", { name: /Use these 3 reports/ }).click();
+    await page.getByRole("button", { name: /Use these 4 reports/ }).click();
     await page.getByLabel("Region").selectOption("US"); // it decides their disclosures, and wasn't filled in
     await page.getByRole("button", { name: /^Next: close the data gaps/ }).click();
     const gaps = page.locator(".gj-table").first();
@@ -54,7 +54,7 @@ try {
   await check("assistant: a brief becomes a plan with owners; nothing changes until approved", async () => {
     await page.getByRole("tab", { name: /Assistant plan/ }).click();
     await page.locator(".gj-chips .chip", { hasText: "Fabrikam" }).click();
-    await page.getByText("Recommend 3 reports").waitFor({ timeout: 30000 });
+    await page.getByText("Recommend 4 reports").waitFor({ timeout: 30000 });
     await page.getByText(/Ask the data team for 1 table: performance/).waitFor();
     await page.getByRole("button", { name: /Approve all 3 steps/ }).click();
     await page.getByText(/Hello, for Fabrikam Charitable Trust/).waitFor();

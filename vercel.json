@@ -4,7 +4,7 @@
   "functions": {
     "app.py": {
       "maxDuration": 60,
-      "excludeFiles": "{web/**,tests/**,docs/**,public/**,.venv/**,**/node_modules/**,**/__pycache__/**}"
+      "excludeFiles": "{web/**,tests/**,experiments/**,docs/**,public/**,.venv/**,**/node_modules/**,**/__pycache__/**}"
     }
   },
   "crons": [

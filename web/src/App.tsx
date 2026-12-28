@@ -146,7 +146,7 @@ export default function App() {
   async function previewFor(c: Client) {
     const mine = { ...c, ...store.details[c.id] };
     setViewer((v) => ({ ...v, client: mine }));
-    const r = await getJson(`/api/clients/${encodeURIComponent(c.id)}/data`).catch(() => null);
+    const r = await getJson(`/api/clients/${encodeURIComponent(c.id)}/data?report=${encodeURIComponent(origin?.slug ?? "quarterly-investment-report")}`).catch(() => null);
     const gone: string[] = r?.missing ?? [];
     if (r) setPayload((p0: Json) => { const p = gone.reduce((q: Json, f) => (q && getPath(r.data, f) === undefined && getPath(q, f) !== undefined ? deletePath(q, f) : q), p0); return p ? Object.fromEntries(Object.entries(p).map(([k, v]) => [k, k in r.data ? (v && typeof v === "object" && !Array.isArray(v) ? { ...v as object, ...r.data[k] } : r.data[k]) : v])) : p; });
     return gone;

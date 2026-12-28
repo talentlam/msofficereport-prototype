@@ -135,14 +135,16 @@ def client_ep(client_id: str):
 
 
 @router.get("/clients/{client_id}/data")
-def client_data(client_id: str):
+def client_data(client_id: str, report: str = "quarterly-investment-report"):
     """The sample report's data for one client (made-up clients without numbers of their own use a sample
     portfolio's). `missing` lists the fields nothing fills yet, for a client still being set up."""
     c = client_ep(client_id)
+    if report not in {r["slug"] for r in E.REPORTS}:
+        report = "quarterly-investment-report"  # a report of the reader's own: compare with the sample's data
     try:
         return {"client": c, "data": E.data_for(c), "missing": []}
     except ValueError:
-        data, missing = E.data_so_far(c)
+        data, missing = E.data_so_far(c, report)
         return {"client": c, "data": data, "missing": missing}
 
 

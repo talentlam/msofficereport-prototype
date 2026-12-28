@@ -34,7 +34,7 @@ def doc():
 
 
 def quarterly():
-    r = next(r for r in E.reports() if r["kind"] == "standard" and r["manifest"].shared and r["manifest"].shared.cover)
+    r = next(r for r in E.reports() if r["slug"] == "quarterly-investment-report")
     return r["slug"], inventory_report(r["slug"])["template"], r["manifest"]
 
 
