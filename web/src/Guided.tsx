@@ -13,17 +13,19 @@ import { ClientDetails, type Resolved, WhyList } from "./ReportShared";
 import { type Client as ClientFacts, day, plural, suggestStart } from "./sharedModel";
 import type { SharedStore } from "./useShared";
 import { ReportClients } from "./ReportClients";
+import { CompareStep } from "./Compare";
+import type { Compared } from "./compareModel";
 import { postJson } from "./api";
 
 type Go = (step: string, sub?: string) => void;
 export type GuidedProps = { prefer?: { start: Start; report?: string; n: number } | null; manifest: Json; analysis: Json; bindings: string; dataWb: File | null; payload: Json; deckName?: string;
-  loadSample: () => Promise<void>; openReport: (slug: string, clientName?: string, clientId?: string) => Promise<void>; openOwn: (key: string) => void; go: Go; store: SharedStore;
+  loadSample: () => Promise<void>; openReport: (slug: string, clientName?: string, clientId?: string) => Promise<void>; openOwn: (key: string) => void; compared: Compared | null; setCompared: (c: Compared | null) => void; openSample: (f: File) => void; go: Go; store: SharedStore;
   addWording: (c: ClientFacts, on: string, reports: string[]) => void };
 type Client = { id: string; client: string; name: string; segment: string; new: boolean };
 type Inventory = { reports: { slug: string; name: string; purpose: string; cadence: string; used_by: string[]; slides: string[]; fields: number }[]; clients: Client[] };
 type Proto = "A" | "B" | "C";
-/** Where you start: "uses" one of our reports and who gets it, "client" a client and what they could get, "report" the open deck and its data. */
-export type Start = "uses" | "client" | "report";
+/** Where you start: "uses" one of our reports and who gets it, "sample" a deck a client sent, compared with our reports, "client" a client and what they could get, "report" the open deck and its data. */
+export type Start = "uses" | "sample" | "client" | "report";
 
 function useStored<T extends string>(key: string, initial: T): [T, (v: T) => void] {
   const [v, setV] = useState<T>(() => { try { return (localStorage.getItem(key) as T) || initial; } catch { return initial; } });
@@ -106,21 +108,23 @@ export function GuidedStep(p: GuidedProps) {
       <div className="card-head">
         <div>
           <h2>Guided journeys <Badge tone="info">prototypes to review</Badge></h2>
-          <p className="muted small gj-lede">{start === "uses" ? <>Start from one of our reports: see <b>which clients get it</b>, look at any of their decks, or set it up for one more.</> : <>Three ways to walk from <b>a report</b> to <b>the data it needs</b> (the mapping file) to <b>where that data comes from</b>. Pick where you start, then compare the three.</>}</p>
+          <p className="muted small gj-lede">{start === "uses" ? <>Start from one of our reports: see <b>which clients get it</b>, look at any of their decks, or set it up for one more.</> : start === "sample" ? <>Start from what a client sent: compare it <b>page by page</b> with our reports, and build only what we don't have.</> : <>Three ways to walk from <b>a report</b> to <b>the data it needs</b> (the mapping file) to <b>where that data comes from</b>. Pick where you start, then compare the three.</>}</p>
         </div>
       </div>
       <div className="gj-bar">
         <div className="gj-start" role="radiogroup" aria-label="Where you start">
           <button role="radio" aria-checked={start === "uses"} className={start === "uses" ? "on" : ""} onClick={() => { if (start === "uses") setUses(""); setStart("uses"); }}>
             <b>From a report</b><small>see which clients get it</small></button>
+          <button role="radio" aria-checked={start === "sample"} className={start === "sample" ? "on" : ""} onClick={() => setStart("sample")}>
+            <b>From a client's sample</b><small>compare it with our reports</small></button>
           <button role="radio" aria-checked={start === "client"} className={start === "client" ? "on" : ""} onClick={() => setStart("client")}>
             <b>For a client</b><small>reports recommended from the inventory</small></button>
           <button role="radio" aria-checked={start === "report"} className={start === "report" ? "on" : ""} onClick={() => setStart("report")} disabled={!p.manifest}
             title={p.manifest ? undefined : "Open a report first (Load sample or Upload .pptx)"}>
             <b>The open report</b><small>{p.manifest ? <>{p.deckName ?? "the deck in the editor"}: its data</> : "open a deck first"}</small></button>
-          {!p.manifest && <button className="secondary" onClick={p.loadSample}>Load the sample report</button>}
+          {!p.manifest && start === "client" && <button className="secondary" onClick={p.loadSample}>Load the sample report</button>}
         </div>
-        {start !== "uses" && <div className="tabs" role="tablist" aria-label="Prototype">
+        {start !== "uses" && start !== "sample" && <div className="tabs" role="tablist" aria-label="Prototype">
           {([["A", "A · Checklist"], ["B", "B · Connection map"], ["C", "C · Assistant plan"]] as const).map(([k, l]) => (
             <button key={k} role="tab" aria-selected={proto === k} className={proto === k ? "tab on" : "tab"} onClick={() => setProto(k)}>{l}</button>
           ))}
@@ -128,7 +132,9 @@ export function GuidedStep(p: GuidedProps) {
       </div>
       {err && <p className="bad small">The report inventory is not available: {err}</p>}
       {start === "uses" ? <ReportClients store={p.store} picked={uses} pick={setUses} canSetUp={(inv?.clients ?? []).map((c) => ({ id: c.id, name: c.client }))} setUp={setUp}
-        pages={(slug) => inv?.reports.find((r) => r.slug === slug)?.slides ?? []} open={(slug, c) => void p.openReport(slug, c?.name, c?.id)} openOwn={p.openOwn} /> : <>
+        pages={(slug) => inv?.reports.find((r) => r.slug === slug)?.slides ?? []} open={(slug, c) => void p.openReport(slug, c?.name, c?.id)} openOwn={p.openOwn} />
+        : start === "sample" ? <CompareStep value={p.compared} set={p.setCompared} clients={(inv?.clients ?? []).map((c) => ({ id: c.id, name: c.client }))} cid={cid} setCid={setCid} setUp={setUp}
+          reportName={(slug) => inv?.reports.find((r) => r.slug === slug)?.name ?? slug} openReport={(slug) => (cid ? open(slug, cid) : void p.openReport(slug))} openSample={p.openSample} /> : <>
         {proto === "A" && <Checklist {...ctx} />}
         {proto === "B" && <ConnectionMap {...ctx} />}
         {proto === "C" && <AssistantPlan {...ctx} />}

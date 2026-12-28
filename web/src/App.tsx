@@ -15,6 +15,7 @@ import { DagGraph } from "./DagGraph";
 import { DagPull } from "./DagPull";
 import { DagRecipe } from "./DagRecipe";
 import { GuidedStep, type Start } from "./Guided";
+import type { Compared } from "./compareModel";
 import { LiveReports, ReportBar, SharedCard, SharedStrip, useResolved, WhyList } from "./ReportShared";
 import { ReleaseStep } from "./Release";
 import { SharedArea } from "./SharedArea";
@@ -98,6 +99,7 @@ export default function App() {
   const [manifest, setManifest] = useState<Json>(null);
   const [contractTick, setContractTick] = useState(0); // bumped to open the Data contract view
   const [guidedPrefer, setGuidedPrefer] = useState<{ start: Start; report?: string; n: number } | null>(null);
+  const [compared, setCompared] = useState<Compared | null>(null); // a client's sample beside our reports; kept while other screens are open
   const [dataJump, setDataJump] = useState<{ mode: string; n: number } | null>(null); // opens a tab of the Data step
   const [payload, setPayload] = useState<Json>(null);
   const [bindings, setBindings] = useState("");
@@ -216,7 +218,16 @@ export default function App() {
     });
   }
 
-  async function uploadTemplate(f: File) {
+  const open = { manifest, bindings };
+  /** A new report from a file, whatever is open now (uploading normally means a new version of the open report). */
+  async function openSample(f: File) {
+    if (!mayLeave()) return;
+    setGuidedPrefer(null); setBindings(""); setDataWb(null); setLink(null); setPast([]); setFuture([]); setStep("template");
+    await uploadTemplate(f, null);
+  }
+
+  async function uploadTemplate(f: File, manifest: Json = open.manifest) {
+    const bindings = manifest ? open.bindings : "";
     await run("Analyzing template", async () => {
       // A new version of the deck you're already working on: re-match its components and keep every setting.
       const carry = manifest ? { base_manifest: JSON.stringify(manifest), name: manifest.template } : {};
@@ -405,7 +416,7 @@ export default function App() {
           ) : (
             <div className="side-actions">
               <button onClick={loadSample} disabled={!!busy}>Load sample</button>
-              <FilePick label="Upload .pptx" accept=".pptx" onFile={uploadTemplate} />
+              <FilePick label="Upload .pptx" accept=".pptx" onFile={(f) => void uploadTemplate(f)} />
               {template && <p className="muted small">Template: {template.name} ({(template.size / 1048576).toFixed(1)} MB)</p>}
               {link && <p className="muted small">Library: <b>{link.slug} v{link.version}</b> ({link.status})</p>}
               {health?.ok && <p className="muted small">Upload limit: {uploadLimitLabel()}</p>}
@@ -448,10 +459,11 @@ export default function App() {
           {!manifest && step === "template" && (
             <section className="card hero">
               <h1>Start a new report</h1>
-              <p>Start from a finished PowerPoint report. The parts that change each period (tables, charts, text, placeholders like <code>{"{{client.name}}"}</code>) become the <b>mapping file</b>: the list of data the report needs. Connect each item to your data once, then every period and every client gets its own deck. Or start from a client: see which reports in the library their data can already fill. Or from a report: see which clients get it.</p>
-              <div className="row"><button onClick={loadSample}>Load the sample deck</button><FilePick label="Upload your own .pptx" accept=".pptx" onFile={uploadTemplate} />
+              <p>Start from a finished PowerPoint report. The parts that change each period (tables, charts, text, placeholders like <code>{"{{client.name}}"}</code>) become the <b>mapping file</b>: the list of data the report needs. Connect each item to your data once, then every period and every client gets its own deck. Or start from a client: see which reports in the library their data can already fill. Or from a report: see which clients get it. Or from what a client sent: see what we already have.</p>
+              <div className="row"><button onClick={loadSample}>Load the sample deck</button><FilePick label="Upload your own .pptx" accept=".pptx" onFile={(f) => void uploadTemplate(f)} />
                 {health?.ok && <button className="secondary" onClick={() => { setGuidedPrefer((g) => ({ start: "client", n: (g?.n ?? 0) + 1 })); setStep("guided"); }}>Set up reports for a client</button>}
-                {health?.ok && <button className="secondary" onClick={() => seeClients()}>See who gets a report</button>}</div>
+                {health?.ok && <button className="secondary" onClick={() => seeClients()}>See who gets a report</button>}
+                {health?.ok && <button className="secondary" onClick={() => { setGuidedPrefer((g) => ({ start: "sample", n: (g?.n ?? 0) + 1 })); nav("guided"); }}>Compare a client's sample</button>}</div>
               <p className="muted small">For designers: name shapes <code>slot:&lt;id&gt;</code> in PowerPoint's Selection Pane to bind them, put <code>{"{{.field|currency}}"}</code> in a table's prototype rows, and <code>{"{{path|formatter}}"}</code> anywhere in text. Files stay in your browser; the hosted API is stateless.</p>
             </section>
           )}
@@ -475,7 +487,7 @@ export default function App() {
           )}
           {(step === "guided" || (step === "shared" && wordingFor)) && (<div hidden={step !== "guided"}>
             <GuidedStep store={store} addWording={(c, on, reports) => void addWording(c, on, reports)} prefer={guidedPrefer} manifest={manifest} analysis={analysis} bindings={bindings} dataWb={dataWb} payload={payload} deckName={template?.name?.replace(/\.pptx$/i, "")}
-              loadSample={loadSample} openReport={openReport} openOwn={openOwn}
+              loadSample={loadSample} openReport={openReport} openOwn={openOwn} compared={compared} setCompared={setCompared} openSample={(f) => void openSample(f)}
               go={(to, sub) => {
                 if (to === "guided-client") { setGuidedPrefer((g) => ({ start: "client", n: (g?.n ?? 0) + 1 })); return; }
                 setStep(to as Step);

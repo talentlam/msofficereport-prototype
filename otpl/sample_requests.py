@@ -1,4 +1,8 @@
-"""Made-up client samples, with typed values as a client would send them. truth: which of our slides says the same (None = we have nothing)."""
+"""Made-up samples as clients would send them, with typed values (generated in code; no file is kept).
+
+The app offers a few to try (`OFFERED`); all are used to measure how well otpl/compare.py matches pages.
+truth: which of our slides says the same (None = we have nothing).
+"""
 import io
 from pptx import Presentation
 from pptx.util import Inches, Pt
@@ -82,7 +86,7 @@ R['F messy: no titles, pictures of tables']=dict(client='GBP',want=None,title='R
 def build(k): r=R[k]; return deck(r['slides'],r['title'],r['who'],r.get('legal',True))
 
 # ---- second set, written after the matcher was fixed; the matcher was not changed for it
-H={}
+H: dict={}
 H['G insurer, bonds and books']=dict(client='CPF',title='Investment Accounting Pack',who='An insurer',slides=[
  dict(t='Fixed income snapshot',truth='bond_summary',text=['Average yield 4.4%   Modified duration 4.9   Total assets $310m'],tables=[(['Segment','Value ($m)','Share'],[['Sovereign','120','39%'],['Credit','190','61%']])]),
  dict(t='Holdings by rating band',truth='credit_quality',tables=[(['Band','Value ($m)','Share','No. of issues'],[['AAA','80','26%','12'],['AA','110','35%','20']])]),
@@ -108,3 +112,30 @@ H['I family, simple equity pack']=dict(client='GBP',title='Quarterly Letter',who
  dict(t='Money in and out',truth='transactions',tables=[(['Date','What','Amount'],[['3 Jul','Withdrawal','-$50k'],['1 Aug','Dividend','$2k']])]),
  dict(t='Gifts made this year',truth=None,tables=[(['Date','Charity','Amount'],[['4 Jul','Food bank','$5k']])]),
 ])
+
+# ---- third set, written after otpl/compare.py was tuned on R and H; the matching was not changed for it
+N: dict = {}
+N['J charity, mixed']=dict(client='FCT',title='Investment Committee Paper',who='A charity',slides=[
+ dict(t='Fund at a glance',truth='equity_summary',text=['Valuation $18.2m','Quarter +1.8%','Income received $44k'],charts=[('BAR_CLUSTERED',['Contoso','Litware','Fabrikam'],[('Size of position',(.06,.05,.04))])]),
+ dict(t='Where the money is invested',truth='country_weights',tables=[(['Market','Fund %','Index %'],[['United States','60%','63%'],['Japan','8%','6%'],['Germany','4%','3%']])]),
+ dict(t='Industry breakdown',truth='sector_weights',charts=[('PIE',['Technology','Health care','Energy','Financials'],[('Fund',(.3,.2,.1,.4))])]),
+ dict(t='Voting and dialogue',truth='engagement',tables=[(['Company','Subject','Next step'],[['Litware','Water use','Meet the chair']])]),
+ dict(t='What we will not own',truth='exclusions',tables=[(['Activity','Our limit','Held today'],[['Tobacco','0%','0%'],['Thermal coal','5%','1%']])]),
+ dict(t='Spending rule and distributions',truth=None,tables=[(['Year','Opening value','Spending rate','Distribution'],[['2026','$18m','4%','$720k']])]),
+ dict(t='Investment committee calendar',truth=None,tables=[(['Date','Meeting','Papers due'],[['12 Sep','Q3 review','5 Sep']])]),
+])
+N['K corporate treasury']=dict(client='CPF',title='Treasury Portfolio Report',who='A company',slides=[
+ dict(t='Rating distribution',truth='credit_quality',charts=[('PIE',['AAA','AA','A','BBB'],[('Exposure',(.2,.3,.3,.2))])]),
+ dict(t='Bonds held',truth='bond_holdings',tables=[(['Description','Coupon %','Matures','S&P rating','Value'],[['Woodgrove Financial 4%','4.0','Mar 2030','A','$1.2m']])]),
+ dict(t='Bond market review',truth='bond_commentary',text=['Yields on government bonds declined and credit spreads were little changed. The portfolio kept a duration close to six years, and we added to investment grade corporate issuers. Central banks are expected to cut rates slowly.']),
+ dict(t='Purchases and sales',truth='transactions',tables=[(['Settled','Buy/sell','Bond','Nominal','Price','Consideration'],[['3 Jul 2026','Buy','Woodgrove 4%','500,000','99.2','$496k']])]),
+ dict(t='Realised results',truth='realised_gains',tables=[(['Bond','Sale date','Book cost','Proceeds','Profit'],[['Fabrikam 3%','4 Aug 2026','$200k','$204k','$4k']])]),
+ dict(t='Cash forecast',truth=None,charts=[('COLUMN_CLUSTERED',['Oct','Nov','Dec'],[('Net cash',(2,-1,3))])]),
+ dict(t='Counterparty limits',truth=None,tables=[(['Bank','Rating','Limit','Used'],[['Alpine Bank','A','$20m','$12m']])]),
+])
+
+# ---- the ones the app offers to try: one per outcome
+OFFERED = {"bonds": ("A bond client, close to ours", "Bond report: a pension fund, close to one of ours"),
+           "equity-and-sustainability": ("B equity plus sustainability", "Equity review: an endowment, pages from two of our reports"),
+           "accounting": ("C accounting, other words", "Custodian statement: a trust, with two pages we don't have"),
+           "private-markets": ("D private markets, mostly new", "Private markets report: a foundation, mostly new to us")}

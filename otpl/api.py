@@ -64,7 +64,7 @@ class _VercelHeaders:
 # Endpoints that lay a deck out (and so measure text with the uploaded fonts). The others, called while typing
 # (format, journey, bindings...), never trigger a font sync, so they cost no Blob operations.
 LAYOUT_PATHS = ("/api/analyze", "/api/template/", "/api/preview/", "/api/components/", "/api/run", "/api/validate",
-                "/api/render", "/api/batch", "/api/diff", "/api/templates", "/api/shared/try", "/api/shared/page")
+                "/api/render", "/api/batch", "/api/diff", "/api/templates", "/api/shared/try", "/api/shared/page", "/api/requests/compare")
 
 
 class _UserFonts:
@@ -1062,6 +1062,9 @@ app.include_router(_fonts_router)
 from .api_shared import router as _shared_router  # noqa: E402
 
 app.include_router(_shared_router)
+from .api_requests import router as _requests_router  # noqa: E402
+
+app.include_router(_requests_router)
 
 
 @app.exception_handler(ValueError)
