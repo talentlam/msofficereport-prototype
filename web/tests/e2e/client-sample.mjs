@@ -28,29 +28,48 @@ try {
     await pick("Compare a client's sample").click();
     await page.getByRole("button", { name: /^Custodian statement/ }).click();
     await first.getByText("This is partly like our Accounting report").waitFor();
-    assert.match(await first.innerText(), /4 of their 6 pages look like pages in it\. Ask if they can do without the rest/);
-    assert.match(await first.innerText(), /It doesn't have Tax lots still held and Reclaimable withholding tax/);
+    assert.match(await first.innerText(), /4 of their 6 pages look like pages in it\. The rest can be inserted for this client/);
+    assert.match(await first.innerText(), /It doesn't have Tax lots still held and Reclaimable withholding tax: inserted/);
     await shot("first");
     await pick("Start from the standard").click();
     await page.getByText("6 pages compared, 2 left to decide").waitFor();
     await page.getByAltText("Their page: Tax lots still held").waitFor();
     assert.ok(await pick("Use ours").isDisabled()); // nothing close was found: none of ours is picked for them
     assert.equal(await out.count(), 0);
-    await pick("Build theirs").click();
+    await pick("Use theirs").click();
     await page.getByLabel("Another of our pages").selectOption({ label: "Fund comparison" });
     await page.getByAltText("Our page: Fund comparison").waitFor();
     await pick("Leave out").click();
-    await out.getByText("Our Accounting report has 4 of the 5 pages they asked for").waitFor();
-    assert.match(await out.innerText(), /In none of our reports\s+Tax lots still held/);
-    assert.match(await out.innerText(), /Send the standard report without it, or make a custom report/);
+    await out.getByText("Send the standard Accounting report with 1 insert, without Fees and charges").waitFor();
+    assert.match(await out.innerText(), /Inserted, from their file\s+Tax lots still held/);
+    assert.match(await out.innerText(), /Those stay ours and keep getting our changes/);
     await shot("outcome");
-    await pick("Make it a custom report").click(); // and back: the pages stay decided
+    await pick("Make it a custom report").click(); // and back
     await out.getByText("Make them a custom report, with our cover, contents and disclosures").waitFor();
     await pick("Change this decision").click();
     await pick("Start from the standard").click();
-    await pick("Build theirs").click();
+    await pick("Use theirs").click();
     await pick("Leave out").click();
-    await out.getByText("Our Accounting report has 4 of the 5 pages they asked for").waitFor();
+    await out.getByText("Send the standard Accounting report with 1 insert, without Fees and charges").waitFor();
+  });
+
+  await check("standard with an insert: their page is in the deck after its page, and held back until someone settles it", async () => {
+    await out.getByRole("button", { name: /^Set it up for Fabrikam/ }).click();
+    const row = page.locator(".gj-recs li", { hasText: "Accounting report" });
+    await row.getByText("Without Fees and charges, with Tax lots still held").waitFor();
+    await row.getByRole("button", { name: "Change the pages of Accounting report" }).click();
+    await row.getByText(/deck is held back/).waitFor();
+    assert.equal(await row.getByLabel("Where Tax lots still held goes").locator("option:checked").innerText(), "Realised gains and losses");
+    await shot("insert");
+    await row.getByLabel("Nothing on this page changes from period to period").check();
+    await row.getByText(/deck is held back/).waitFor({ state: "detached" });
+    // and one of our own pages, from another report
+    await row.getByRole("button", { name: "Insert a page from another report" }).click();
+    await row.getByLabel("Page to insert").selectOption({ label: "Sector weights" });
+    await row.getByText("Without Fees and charges, with Tax lots still held and Sector weights").waitFor();
+    await shot("insert-ours");
+    await row.getByRole("button", { name: "Remove the insert Sector weights" }).click();
+    await page.getByRole("radio", { name: /From a client's sample/ }).click(); // the comparison is still there
   });
 
   await check("a page they can do without: they stay on the standard report, with the pages they didn't ask for switched off", async () => {
@@ -72,7 +91,7 @@ try {
     await page.getByRole("button", { name: /^Private markets report/ }).click();
     await first.getByText("This looks like a custom report").waitFor();
     await pick("Make it custom").click();
-    await pick("Build theirs").click(); // the one page that needs a look
+    await pick("Use theirs").click(); // the one page that needs a look
     await out.getByText("Make them a custom report, with our cover, contents and disclosures").waitFor();
     await pick("Open their sample").click();
     await page.getByText(/nobody receives it yet/).waitFor(); // a new report, not a new version of the open one
@@ -85,23 +104,30 @@ try {
     await pick("See who gets a report").click();
     await page.getByRole("button", { name: "Quarterly investment report", exact: true }).click();
     await page.getByRole("button", { name: "40 clients", exact: true }).click();
-    await page.getByText("40 of 5,000 clients · pages switched off").waitFor();
+    await page.getByText("40 of 5,000 clients · pages switched off or inserted").waitFor();
     assert.match(await page.locator(".rc tbody tr").first().innerText(), /Without (Fund comparison|Market commentary)/);
     await page.getByRole("button", { name: "Show everyone" }).click();
     await page.getByLabel("Find a client").fill("Northwind");
     await page.getByRole("button", { name: "Change the pages of Northwind Family Office" }).click();
     await page.getByLabel("Transactions", { exact: true }).uncheck();
     await page.getByText("Without Transactions").waitFor();
+    await page.getByRole("button", { name: "Insert a page from another report" }).click();
+    await page.getByLabel("Page to insert").selectOption({ label: "Sector weights" });
+    await page.getByText("Without Transactions, with Sector weights").waitFor();
+    await page.getByLabel("Where Sector weights goes").selectOption({ label: "Portfolio summary" });
     await shot("who");
     await page.getByRole("button", { name: "See the deck of Northwind Family Office" }).click();
     const bar = page.getByRole("region", { name: "This report" });
-    await bar.getByText("Without Transactions").waitFor();
+    await bar.getByText("Without Transactions, with Sector weights").waitFor();
     await page.getByRole("button", { name: "Step 3: Render" }).click();
     await page.getByRole("button", { name: /^Render/ }).last().click();
     await page.getByText(/left out for Northwind Family Office: Transactions/).first().waitFor();
+    await page.getByText(/inserted for Northwind Family Office: Sector weights/).first().waitFor();
+    await page.locator(".stats").getByText("OK", { exact: true }).waitFor(); // its data came along with it
     await shot("render");
     await bar.getByRole("button", { name: "Who gets it" }).click();
     await page.getByText("41 of these clients have pages switched off:").waitFor();
+    await page.getByText("1 client has pages of their own in this report.").waitFor();
     await shot("release");
     await page.evaluate(() => localStorage.clear());
   });

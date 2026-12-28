@@ -6,8 +6,8 @@ import { ClientSearch } from "./SharedParts";
 import { CoverThumb } from "./SharedArea";
 import { Client, day, inForce, Origin, ownReports, plural, Release, scheduled, suggestStart } from "./sharedModel";
 import type { SharedStore, Viewer } from "./useShared";
-import { PagesOff } from "./PagesOff";
-import { names, offTitles, standardOf, type ReportPage } from "./pagesModel";
+import { ClientPages } from "./ClientPages";
+import { difference, standardOf, type ReportPage } from "./pagesModel";
 
 export type Resolved = { on: string; cover: { id: string; name: string; owner?: string; v?: number; effective?: string; missing?: boolean } | null;
   disclosures: { id: string; name: string; owner: string; why: string; text: string; effective: string }[]; left_out: { id: string; name: string; why: string }[]; unknown: { id: string; name: string; why: string }[] };
@@ -25,11 +25,11 @@ export function useResolved(manifest: Json, store: SharedStore, viewer: Viewer, 
 }
 
 /** Always in view while working on a report: what it is, who gets it, and whose deck (on which day) the previews show. */
-export function ReportBar({ origin, edited, store, viewer, setClient, setOn, release, versions, goRelease, openVersion, leave, seeClients, pages, setOff }: { origin: Origin; edited: boolean; store: SharedStore; viewer: Viewer;
-  setClient: (c: Client) => void; setOn: (d: string) => void; release: boolean; versions: Release[]; goRelease: () => void; openVersion: (v: number) => void; leave: () => void; seeClients: (key: string) => void; pages: ReportPage[]; setOff: (off: number[]) => void }) {
+export function ReportBar({ origin, edited, store, viewer, setClient, setOn, release, versions, goRelease, openVersion, leave, seeClients, pages, setMine }: { origin: Origin; edited: boolean; store: SharedStore; viewer: Viewer;
+  setClient: (c: Client) => void; setOn: (d: string) => void; release: boolean; versions: Release[]; goRelease: () => void; openVersion: (v: number) => void; leave: () => void; seeClients: (key: string) => void; pages: ReportPage[]; setMine: (d: Partial<Client>) => void }) {
   const [picking, setPicking] = useState(false);
   const std = standardOf(origin), c = viewer.client;
-  const off = (std && c?.off?.[std]) || [], left = offTitles(pages, off);
+  const off = (std && c?.off?.[std]) || [], inserts = (std && c?.inserts?.[std]) || [], diff = difference(pages, off, inserts);
   const next = versions.filter((v) => v.effective > store.today).sort((a, b) => (a.effective < b.effective ? -1 : 1))[0];
   const kind = origin.kind === "new" ? "New report" : origin.kind === "custom" ? "Custom report" : "Standard report";
   const who = origin.kind === "new" ? "nobody receives it yet" : origin.clients === 1 ? `only ${origin.who?.[0] ?? "1 client"} receives it` : `${plural(origin.clients, "client")} receive it`;
@@ -42,9 +42,9 @@ export function ReportBar({ origin, edited, store, viewer, setClient, setOn, rel
         <span>Preview for</span><ClientSearch label="Preview for" value={viewer.client} onPick={setClient} report={origin.slug ?? undefined} />
         <label className="inline">going out on <input type="date" aria-label="Going out on" value={viewer.on} onChange={(e) => e.target.value && setOn(e.target.value)} /></label>
         <button className={edited || origin.kind === "new" ? "" : "secondary"} onClick={goRelease}>{origin.kind === "new" ? "Choose who receives it" : edited ? "Release the changes" : "Who gets it"}</button>
-        {std && c && <span>{left.length ? <>Without <b>{names(left)}</b></> : "All pages"} <button className="link small" aria-expanded={picking} onClick={() => setPicking(!picking)}>{picking ? "Done" : "Change pages"}</button></span>}
+        {std && c && <span>{diff ? <b>{diff.replace(/^./, (x) => x.toUpperCase())}</b> : "All pages"} <button className="link small" aria-expanded={picking} onClick={() => setPicking(!picking)}>{picking ? "Done" : "Change pages"}</button></span>}
       </div>}
-      {!release && picking && std && c && <PagesOff pages={pages} off={off} set={setOff} who={c.name} />}
+      {!release && picking && std && c && <ClientPages report={std} pages={pages} off={off} inserts={inserts} who={c.name} set={(d) => setMine({ ...(d.off && { off: { ...c.off, [std]: d.off } }), ...(d.inserts && { inserts: { ...c.inserts, [std]: d.inserts } }) })} />}
     </section>
   );
 }

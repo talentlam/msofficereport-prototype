@@ -881,3 +881,5 @@ button.good { color: #fff; }
 .cp-ways > div { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; } .cp-ways > div.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); } .cp-ways ul { margin: 6px 0 12px; padding-left: 18px; font-size: 13px; } .cp-ways .badge { margin-left: 8px; }
 .cp-table { max-width: 860px; margin-top: 14px; } .cp-kind { margin: 8px 0 0; }
 @media (max-width: 700px) { .cp-ways { grid-template-columns: 1fr; } }
+.po-ins { border-left: 3px solid var(--accent); padding: 4px 10px; margin: 4px 0; font-size: 13px; } .po-ins .row { gap: 8px; align-items: center; flex-wrap: wrap; } .po-ins select { width: auto; } .po-ins p { margin: 2px 0; } .po-wait { color: #92400e; }
+.sp-off ul { margin: 6px 0 0; padding-left: 18px; }

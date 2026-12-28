@@ -1,5 +1,6 @@
 /** Shared pages (covers and disclosures kept once and inserted into every report): the pure part.
  *  The rules are applied on the server (otpl/shared.py); this file only decides what to show. */
+import type { Insert } from "./pagesModel";
 export type Audience = { rules?: { field: string; in: string[] }[]; clients?: string[] };
 export type Version = { v: number; effective: string; status: "draft" | "approved"; note?: string; text?: string; audience?: Audience;
   design?: string; color?: string; footer?: string; withdrawn?: boolean; tested?: { sha: string; on: string; decks: number; clients: number; ok: boolean };
@@ -8,11 +9,13 @@ export type Page = { id: string; kind: "cover" | "disclosure"; name: string; own
 export type Doc = { pages: Page[] };
 export type FieldDef = { label: string; about: "client" | "report"; words: string; values: string[] };
 export type Client = { id: string; name: string; region: string | null; type: string | null; holds: string[]; reports: string[]; like: string; new: boolean;
-  off?: Record<string, number[]> }; // pages switched off for them, by report
+  off?: Record<string, number[]>; // pages switched off for them, by report
+  inserts?: Record<string, Insert[]> }; // pages of their own put into a standard report, by report
 export type Group = { key: string; report: string; report_name: string; clients: number; sample: { id: string; name: string }[]; like?: string;
-  changes: { what: string; how: string; name: string }[]; pages: string[]; off?: number[] };
+  changes: { what: string; how: string; name: string }[]; pages: string[]; off?: number[]; inserts?: string[] };
 export type Impact = { on: string; clients: number; decks: number; all_clients: number; reports: { slug: string; name: string; kind: string; clients: number }[];
   off?: { clients: number; pages: Record<string, number> } | null; // clients of a standard report with pages switched off
+  inserts?: { id: string; name: string; pages: string[]; lost: string[]; waiting: string[] }[]; // clients with pages of their own in it
   groups: Group[]; cannot_tell: { count: number; sample: { id: string; name: string; missing: string[] }[] } };
 /** What the open report is: one from the inventory (standard or custom), or a new one nobody receives yet. */
 export type Origin = { slug: string | null; name: string; kind: "standard" | "custom" | "new"; clients: number; who?: string[];
@@ -99,7 +102,7 @@ export function diffWords(a: string, b: string): { t: string; k: "same" | "out" 
 /** What sets one combination apart: the disclosures not every combination gets. */
 export function pagesText(g: Group, all: Group[]): string {
   const extra = (g.pages ?? []).filter((p) => !all.every((x) => x.pages?.includes(p)));
-  const twin = all.slice(0, all.indexOf(g)).some((x) => x.pages?.join() === g.pages?.join() && String(x.off ?? "") === String(g.off ?? ""));
+  const twin = all.slice(0, all.indexOf(g)).some((x) => x.pages?.join() === g.pages?.join() && String(x.off ?? "") === String(g.off ?? "") && String(x.inserts ?? "") === String(g.inserts ?? ""));
   return (extra.length ? `The usual ones and ${extra.join(", ")}` : "The usual ones") + (twin ? " (different data)" : "");
 }
 export function changesText(g: Group): string {

@@ -7,6 +7,7 @@ images and layouts are shared, notes are not copied.
 from __future__ import annotations
 
 import copy
+import io
 
 from pptx.opc.constants import RELATIONSHIP_TYPE as RT
 from pptx.opc.packuri import PackURI
@@ -110,6 +111,42 @@ def clone_slide(prs, src, insert_at: int | None = None):
             if k.startswith(R_NS) and v in rid_map:
                 el.set(k, rid_map[v])
     move_slide(prs, dst, (slide_index(prs, src) + 1) if insert_at is None else insert_at)
+    return dst
+
+
+def import_slide(prs, src, insert_at: int):
+    """Copy a slide of another presentation into this one, with its charts, pictures and links. It takes this deck's
+    theme; the layout is the one of the same name, or a blank one. Raises ValueError for what can't be copied."""
+    layouts = list(prs.slide_layouts)
+    layout = next((x for x in layouts if x.name == src.slide_layout.name), None) or next((x for x in layouts if not list(x.placeholders)), layouts[-1])
+    dst = prs.slides.add_slide(layout)
+    _ensure_unique_partname(prs, dst)
+    for shp in list(dst.shapes):
+        remove_shape(shp)
+    rid_map: dict[str, str] = {}
+    for rel in list(src.part.rels.values()):
+        if rel.reltype in (RT.SLIDE_LAYOUT, RT.NOTES_SLIDE, RT.TAGS):
+            continue
+        if rel.is_external:
+            rid_map[rel.rId] = dst.part.rels.get_or_add_ext_rel(rel.reltype, rel.target_ref)
+        elif rel.reltype == RT.CHART:
+            rid_map[rel.rId] = dst.part.relate_to(_copy_chart_part(prs, rel.target_part), rel.reltype)
+        elif rel.reltype == RT.IMAGE:
+            rid_map[rel.rId] = dst.part.get_or_add_image_part(io.BytesIO(rel.target_part.blob))[1]
+        else:
+            delete_slide(prs, dst)
+            raise ValueError(f"the page holds something that can't be copied between presentations ({rel.reltype.rsplit('/', 1)[-1]})")
+    for el in src.shapes._spTree.iterchildren():
+        if el.tag not in (qn("p:nvGrpSpPr"), qn("p:grpSpPr")):
+            dst.shapes._spTree.append(copy.deepcopy(el))
+    bg = src._element.cSld.find(qn("p:bg"))
+    if bg is not None:
+        dst._element.cSld.insert(0, copy.deepcopy(bg))
+    for el in dst._element.iter():
+        for k, v in list(el.attrib.items()):
+            if k.startswith(R_NS) and v in rid_map:
+                el.set(k, rid_map[v])
+    move_slide(prs, dst, insert_at)
     return dst
 
 

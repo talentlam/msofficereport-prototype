@@ -681,18 +681,24 @@ mapping file) to where that data comes from. Pick where you start:
   count) and from an open report (its client count).
 - **From a client's sample:** add the PowerPoint a client sent (or try a made-up one). **The first decision** comes
   first: is one of our reports close enough, or is this a custom report? Then each page
-  that isn't a clear match is shown beside the closest of our pages, with the columns both show and the ones not found on ours. For each: **Use ours**, **Build
+  that isn't a clear match is shown beside the closest of our pages, with the columns both show and the ones not found on ours. For each: **Use ours**, **Use
   theirs** or **Leave out**. The clear matches are settled for you and can be changed. Any of our
   pages can be picked, not only the closest. Cover, contents and disclosures are set aside, because the shared ones are
   used. Then it says what to make: the standard report (pages they didn't ask for are switched off, tick
-  one to keep it), or when a few pages are missing a choice between the standard report without them and a custom report, or a custom report with our cover, contents and disclosures, with what to add and build, and
-  the data the client is missing. New pages aren't put together automatically yet. API: `/api/requests/compare`, `suggest`, `reports/{slug}`, `samples`.
+  one to keep it), the standard report with inserts, or a custom report with our cover, contents and disclosures, with what to add and build, and
+  the data the client is missing. A custom report isn't put together automatically yet. API: `/api/requests/compare`, `suggest`, `reports/{slug}`, `samples`.
 - **Pages switched off for a client:** a client can get a standard report without some of its pages and still be on the
   standard report. Switch pages off when you choose their reports, in the list of who gets a report, or in the bar at the
   top of an open report (**Change pages**). Cover, contents and disclosures always stay. Data only that page needs is no
   longer asked for, contents and page numbers adjust, and a disclosure that was only about that page goes too. The list of
   who gets a report shows and filters them. **4 · Release** says how many clients have which pages off, tests them
   apart, and says that a newly added page reaches them.
+- **Inserts:** a page or two of a client's own in a standard report. They come from the client's file (through the
+  comparison) or from another of our reports (**Insert a page from another report**, same places as switching pages off).
+  Choose which page each comes after. Our pages stay ours and keep getting our changes; the insert is theirs alone. It gets
+  the report's footer, page number and contents line, and any disclosure it needs. A page from our reports comes with its
+  data. A page from their file still shows what was typed in it, so that client's deck is held back until you confirm that
+  nothing on it changes (connecting it to data isn't built). **4 · Release** lists who has inserts and which need a look.
 - **The open report:** the deck in the editor and its data.
 - **For a client:** reports from the inventory, recommended by how much of each the client's data fills and
   which similar clients receive it. The home page's **Set up reports for a client** goes straight here.

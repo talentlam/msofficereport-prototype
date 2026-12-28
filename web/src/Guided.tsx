@@ -12,8 +12,8 @@ import { defaultChoice, fieldLabel, gapsAcross, Need, needsFromJourney, ownerOf,
 import { ClientDetails, type Resolved, WhyList } from "./ReportShared";
 import { type Client as ClientFacts, day, plural, suggestStart } from "./sharedModel";
 import type { SharedStore } from "./useShared";
-import { PagesOff } from "./PagesOff";
-import { names, offTitles, pagesWithoutData, readyWithout, type ReportPage } from "./pagesModel";
+import { ClientPages } from "./ClientPages";
+import { difference, pagesWithoutData, readyWithout, type Insert, type ReportPage } from "./pagesModel";
 import { ReportClients } from "./ReportClients";
 import { CompareStep } from "./Compare";
 import type { Compared } from "./compareModel";
@@ -96,8 +96,8 @@ export function GuidedStep(p: GuidedProps) {
   const deck = useDeckNeeds(p, tryOk ? tryCid : "GBP");
   const open = (slug: string, id: string) => { setTryCid(id); setStart("report"); void p.openReport(slug, clientName(inv, id), id); };
   /** From a report to setting it up for one more client: that report is ticked, the rest of the path is the client's. */
-  const setUp = (slug: string, id: string, off?: number[]) => {
-    if (off) p.store.setDetails(id, { off: { ...p.store.details[id]?.off, [slug]: off } });
+  const setUp = (slug: string, id: string, mine?: { off: number[]; inserts: Insert[] }) => {
+    if (mine) p.store.setDetails(id, { off: { ...p.store.details[id]?.off, [slug]: mine.off }, inserts: { ...p.store.details[id]?.inserts, [slug]: mine.inserts } });
     try {
       const k = `otpl.gj.chosen.${id}`, had = (localStorage.getItem(k) ?? "").split(",").filter(Boolean);
       localStorage.setItem(k, [...new Set([...had, slug])].join(",")); localStorage.setItem("otpl.gj.confirmed", "");
@@ -265,8 +265,11 @@ function clientMilestones(c: Ctx): Milestone[] {
   const setConfirmed = (v: boolean) => setConfirmedFor(v && rec ? rec.client.id : "");
   const pagesFor = (slug: string) => inv?.reports.find((r) => r.slug === slug)?.pages ?? [];
   const offOf = c.p.store.details[rec?.client.id ?? ""]?.off ?? {};
+  const insOf = c.p.store.details[rec?.client.id ?? ""]?.inserts ?? {};
+  const diff = (slug: string) => difference(pagesFor(slug), offOf[slug], insOf[slug]);
   const sel = items.filter((i) => chosen.has(i.slug)).map((i) => readyWithout(i, pagesFor(i.slug), offOf[i.slug]));
   const gaps = gapsAcross(sel);
+  const waiting = sel.flatMap((i) => (insOf[i.slug] ?? []).filter((x) => !x.ready).map((x) => `${x.title} (${i.name})`));
   const [assigned, setAssigned] = useState(false);
   const [first, setFirst] = useState(suggestStart(c.p.store.today)); // the first decks: shared pages are the ones in force that day
   const cl = rec?.client;
@@ -280,10 +283,10 @@ function clientMilestones(c: Ctx): Milestone[] {
         <div className="row"><ClientPick inv={inv} value={c.cid} onChange={c.setCid} /></div>
         {cl && <p className="small">{cl.name} · {cl.segment}{cl.new ? <> · <Badge tone="info">new client</Badge></> : null}{like ? <> · similar clients: <b>{like.client}</b></> : null}</p>}
       </> },
-    { key: "reports", title: "Choose reports", what: "Recommended from the inventory. Switch off any page this client doesn't want.", done: confirmed && sel.length > 0,
+    { key: "reports", title: "Choose reports", what: "Recommended from the inventory. Switch off a page this client doesn't want, or insert one of their own.", done: confirmed && sel.length > 0,
       summary: c.busy ? <span className="muted small">checking the data…</span> : <span className="muted small">{sel.length} of {items.length} chosen</span>,
       body: <>
-        <RecList who={cl?.client ?? ""} pagesFor={pagesFor} off={offOf} setOff={(slug, x) => { if (cl) c.p.store.setDetails(cl.id, { off: { ...offOf, [slug]: x } }); }} items={items} chosen={chosen} setChosen={(x) => { setChosen(x); setConfirmed(false); }} />
+        <RecList who={cl?.client ?? ""} pagesFor={pagesFor} off={offOf} inserts={insOf} set={(slug, d) => { if (cl) c.p.store.setDetails(cl.id, { ...(d.off && { off: { ...offOf, [slug]: d.off } }), ...(d.inserts && { inserts: { ...insOf, [slug]: d.inserts } }) }); }} items={items} chosen={chosen} setChosen={(x) => { setChosen(x); setConfirmed(false); }} />
         <div className="row"><button disabled={!sel.length} onClick={() => setConfirmed(true)}>{confirmed ? "Chosen ✓" : `Use these ${sel.length} report${sel.length === 1 ? "" : "s"}`}</button>
           <span className="muted small">Ticked to start: every report that's ready, and ones similar clients get that are mostly there.</span></div>
       </>,
@@ -296,15 +299,15 @@ function clientMilestones(c: Ctx): Milestone[] {
         {facts.r && <><p className="small"><b>{cl?.client} will get {plural(facts.r.disclosures.length, "disclosure")}</b>{facts.r.unknown.length > 0 && <>; {facts.r.unknown.length} can't be decided until the details are filled in</>}. The cover and contents fill themselves.</p><WhyList r={facts.r} /></>}
         <p className="muted small">They need extra wording? <button className="link" onClick={() => c.p.addWording(facts.c!, first, sel.map((i) => i.slug))}>Add a disclosure for {cl?.client} only</button></p>
       </> : <p className="muted small">Pick a client first.</p> },
-    { key: "gaps", title: "Close the data gaps", what: "Fix each missing source once; every report that uses it fills.", done: confirmed && sel.length > 0 && gaps.length === 0,
-      summary: <span className="muted small">{gaps.length ? `${gaps.length} to fix` : sel.length ? "none" : ""}</span>,
-      body: gaps.length === 0 ? <p className="small good">Nothing missing: the chosen reports fill completely for {cl?.client}.</p> : <SourceGaps gaps={gaps} who={cl?.client ?? ""} />,
+    { key: "gaps", title: "Close the data gaps", what: "Fix each missing source once; every report that uses it fills.", done: confirmed && sel.length > 0 && gaps.length === 0 && waiting.length === 0,
+      summary: <span className="muted small">{gaps.length || waiting.length ? `${gaps.length + waiting.length} to fix` : sel.length ? "none" : ""}</span>,
+      body: <>{waiting.length > 0 && <p className="sp-warn"><b>{plural(waiting.length, "insert")} still {waiting.length === 1 ? "shows" : "show"} what was typed in the client's file:</b> {waiting.join(", ")}. Decks with {waiting.length === 1 ? "it" : "them"} are held back. Settle it under Choose reports, Change pages.</p>}{gaps.length === 0 ? (waiting.length ? null : <p className="small good">Nothing missing: the chosen reports fill completely for {cl?.client}.</p>) : <SourceGaps gaps={gaps} who={cl?.client ?? ""} />}</>,
     },
     { key: "preview", title: "Preview the first deck", what: "Open a report with this client's data and check it.", done: false,
       summary: null,
       body: <>
         <ul className="gj-plain">{sel.map((i) => (
-          <li key={i.slug}><b>{i.name}</b>{offTitles(pagesFor(i.slug), offOf[i.slug]).length > 0 && <span className="small"> without {names(offTitles(pagesFor(i.slug), offOf[i.slug]))}</span>} <Meter pct={i.readiness.percent} />{" "}
+          <li key={i.slug}><b>{i.name}</b>{diff(i.slug) && <span className="small"> {diff(i.slug)}</span>} <Meter pct={i.readiness.percent} />{" "}
             <button className="link" onClick={() => c.open(i.slug, c.cid)}>Open in the editor</button></li>
         ))}</ul>
         {sel.length === 0 && <p className="muted small">Choose at least one report first.</p>}
@@ -312,7 +315,7 @@ function clientMilestones(c: Ctx): Milestone[] {
     { key: "assign", title: "Assign and schedule", what: "Each period the reports run for this client automatically.", done: assigned,
       summary: assigned ? <Badge tone="good">{`from ${day(first)}`}</Badge> : null,
       body: <>
-        <p className="small">{sel.length ? <>Assign <b>{sel.map((i) => { const o = offTitles(pagesFor(i.slug), offOf[i.slug]); return `${i.name}${o.length ? ` without ${names(o)}` : ""} (${i.cadence.toLowerCase()})`; }).join(", ")}</b> to {cl?.client}.</> : "Choose reports first."}
+        <p className="small">{sel.length ? <>Assign <b>{sel.map((i) => `${i.name}${diff(i.slug) ? ` ${diff(i.slug)}` : ""} (${i.cadence.toLowerCase()})`).join(", ")}</b> to {cl?.client}.</> : "Choose reports first."}
           {gaps.length > 0 && <> Reports with gaps still run: missing parts show their set text until the data arrives.</>}
           {sel.length > 0 && <> First decks go out on <b>{day(first)}</b>, then every period.</>}</p>
         {missing.length > 0 && <p className="sp-warn">Fill in {missing.join(" and ")} first: without it nobody can say which disclosures {cl?.client} needs, so the decks would be held back.</p>}
@@ -356,7 +359,7 @@ function useChosen(rec: { client: Client; items: RecItem[] } | null): [Set<strin
   return [chosen, setChosen];
 }
 
-function RecList({ items: all, chosen, setChosen, who, pagesFor, off, setOff }: { who: string; pagesFor: (slug: string) => ReportPage[]; off: Record<string, number[]>; setOff: (slug: string, off: number[]) => void; items: RecItem[]; chosen: Set<string>; setChosen: (s: Set<string>) => void }) {
+function RecList({ items: all, chosen, setChosen, who, pagesFor, off, inserts, set }: { who: string; pagesFor: (slug: string) => ReportPage[]; off: Record<string, number[]>; inserts: Record<string, Insert[]>; set: (slug: string, d: { off?: number[]; inserts?: Insert[] }) => void; items: RecItem[]; chosen: Set<string>; setChosen: (s: Set<string>) => void }) {
   const toggle = (slug: string) => { const n = new Set(chosen); if (n.has(slug)) n.delete(slug); else n.add(slug); setChosen(n); };
   const [more, setMore] = useState(false);
   const [picking, setPicking] = useState("");
@@ -376,9 +379,9 @@ function RecList({ items: all, chosen, setChosen, who, pagesFor, off, setOff }: 
                 <small className="gj-why">{i.reasons.join(" · ")}</small></span>
               <span className="gj-rec-side"><Badge tone={tone}>{word}</Badge><Meter pct={i.readiness.percent} label={`${i.readiness.ready} of ${i.readiness.total} fields have data`} /></span>
             </label>
-            {chosen.has(i.slug) && <div className="gj-pages small">{offTitles(pagesFor(i.slug), off[i.slug]).length ? <>Without <b>{names(offTitles(pagesFor(i.slug), off[i.slug]))}</b></> : "All pages"}{" "}
+            {chosen.has(i.slug) && <div className="gj-pages small">{difference(pagesFor(i.slug), off[i.slug], inserts[i.slug]) ? <b>{difference(pagesFor(i.slug), off[i.slug], inserts[i.slug]).replace(/^./, (x) => x.toUpperCase())}</b> : "All pages"}{" "}
               <button className="link small" aria-expanded={picking === i.slug} aria-label={`Change the pages of ${i.name}`} onClick={() => setPicking(picking === i.slug ? "" : i.slug)}>{picking === i.slug ? "Done" : "Change pages"}</button>
-              {picking === i.slug && <PagesOff pages={pagesFor(i.slug)} off={off[i.slug] ?? []} set={(x) => setOff(i.slug, x)} who={who} noData={pagesWithoutData(all.find((x) => x.slug === i.slug)!, pagesFor(i.slug))} />}</div>}
+              {picking === i.slug && <ClientPages report={i.slug} pages={pagesFor(i.slug)} off={off[i.slug] ?? []} inserts={inserts[i.slug] ?? []} set={(d) => set(i.slug, d)} who={who} noData={pagesWithoutData(all.find((x) => x.slug === i.slug)!, pagesFor(i.slug))} />}</div>}
           </li>
         );
       })}

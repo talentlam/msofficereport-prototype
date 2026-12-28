@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { offTitles, pagesOf, pagesWithoutData, readyWithout, standardOf, type ReportPage } from "../src/pagesModel.ts";
+import { difference, inOrder, offTitles, pagesOf, pagesWithoutData, readyWithout, standardOf, type ReportPage } from "../src/pagesModel.ts";
 import type { RecItem } from "../src/guidedModel.ts";
 
 const at = (slide_id: number) => ({ slide_id });
@@ -21,4 +21,14 @@ test("a page switched off takes its own data with it, not data another page show
 test("pages without data are named", () => assert.deepEqual([...pagesWithoutData(item, pages)], [4]));
 test("a client's own version still belongs to the standard report it came from", () => {
   assert.deepEqual([standardOf({ slug: "q" }), standardOf({ slug: null, key: "q:GBP" }), standardOf({ slug: null, key: "new-report" }), standardOf(null)], ["q", "q", undefined, undefined]);
+});
+
+const ins = (title: string, after: number | null) => ({ id: title, title, from: "x", after, ready: true, typed: [], deck: "", manifest: {} });
+test("what is different for a client is one line", () => {
+  assert.equal(difference(pages, [4], [ins("Tax lots", 3)]), "without Funds, with Tax lots");
+  assert.equal(difference(pages, [], []), "");
+});
+test("an insert comes after its page, and last when that page is gone", () => {
+  const order = inOrder(pages, [ins("Lost", 77), ins("A", 3), ins("B", 3)]).map((x) => ("page" in x ? x.page.id : x.insert.title + (x.lost ? "!" : "")));
+  assert.deepEqual(order, [1, 2, 3, "A", "B", 4, "Lost!", 5]);
 });

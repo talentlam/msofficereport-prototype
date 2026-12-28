@@ -512,19 +512,23 @@ def impact(doc: dict, reports: list[dict], clients: list[dict], on: str, trial: 
     listed even if its shared pages don't change (for a change to the report itself).
 
     Clients whose decks would show the same thing are one group; testing one client per group covers them all.
-    With `same_words`, clients with pages switched off are tested apart from the rest, and counted in `off`.
+    With `same_words`, clients with pages switched off are tested apart from the rest and counted in `off`; every client
+    with inserts is tested alone and listed in `inserts` (`lost`: the page an insert follows is gone; `waiting`: not ready, so that client's deck is held back and in no group).
     A client with a missing detail that decides a disclosure is in no group: their deck can't go out until it is
     filled in, with or without this change, so they are listed in `cannot_tell` and don't hold up anyone else."""
+    from .inserts import inserts_of, lost_places, manifest_with
+
     before_doc = base or doc
     rep = {r["slug"]: r for r in reports}
     shows: dict[tuple, list[str]] = {}
     old = {s: r.get("before_manifest") or r["manifest"] for s, r in rep.items()}  # an edited report: as it is today
     memo: dict[tuple, tuple] = {}
 
-    def pages(d: dict, tr, slug: str, c: dict, m: Manifest, off: tuple) -> tuple:
-        if (slug, off) not in shows:
-            shows[slug, off] = topics(without(rep[slug]["manifest"], off))
-        r = resolve(d, m, c, on, tr, shows[slug, off])
+    def pages(d: dict, tr, slug: str, c: dict, m: Manifest, off: tuple, ins: list) -> tuple:
+        k = (slug, off, tuple(i["id"] for i in ins))
+        if k not in shows:
+            shows[k] = topics(manifest_with(without(rep[slug]["manifest"], off), ins))
+        r = resolve(d, m, c, on, tr, shows[k])
         cov = r["cover"]
         return ((cov["id"], cov.get("v")) if cov else None, tuple((x["id"], x["v"]) for x in r["disclosures"]), tuple(x["id"] for x in r["unknown"]))
 
@@ -537,14 +541,17 @@ def impact(doc: dict, reports: list[dict], clients: list[dict], on: str, trial: 
     decks = 0
     skips: dict[int, int] = {}
     skippers = 0
+    inserted: list[dict] = []
     for c in clients:
         for slug in c["reports"]:
             if slug not in rep:
                 continue
             off = pages_off(c, slug, rep[slug]["manifest"]) if c.get("off") else ()
-            k = (slug, off, c.get("region"), c.get("type"), tuple(c.get("holds") or ()), c["id"] if c["id"] in named else None)
+            ins = inserts_of(c, slug)
+            mine = c["id"] if ins else None  # an insert is one client's: they are a group of their own
+            k = (slug, off, c.get("region"), c.get("type"), tuple(c.get("holds") or ()), c["id"] if c["id"] in named or ins else None)
             if k not in memo:
-                memo[k] = (pages(before_doc, None, slug, c, old[slug], off), pages(doc, trial, slug, c, rep[slug]["manifest"], off))
+                memo[k] = (pages(before_doc, None, slug, c, old[slug], off, ins), pages(doc, trial, slug, c, rep[slug]["manifest"], off, ins))
             a, b = memo[k]
             if b[2]:  # this deck is held back anyway until the client's details are filled in: say so, but don't test it
                 if same_words or a[:2] != b[:2] or any(i in b[2] for i in trial or {}):
@@ -552,6 +559,11 @@ def impact(doc: dict, reports: list[dict], clients: list[dict], on: str, trial: 
                 continue
             if not same_words and a[:2] == b[:2]:
                 continue
+            if ins:
+                waiting = [i["title"] for i in ins if not i.get("ready")]
+                inserted.append({"id": c["id"], "name": c["name"], "pages": [i["title"] for i in ins], "lost": lost_places(rep[slug]["manifest"], ins), "waiting": waiting})
+                if waiting:  # held back with or without this change, like a missing detail: it doesn't hold up anyone else
+                    continue
             decks += 1
             hit.add(c["id"])
             br = by_report.setdefault(slug, {"slug": slug, "name": rep[slug]["name"], "kind": rep[slug]["kind"], "clients": 0})
@@ -560,7 +572,7 @@ def impact(doc: dict, reports: list[dict], clients: list[dict], on: str, trial: 
                 skippers += 1
                 for i in off:
                     skips[i] = skips.get(i, 0) + 1
-            g = groups.setdefault((slug, a, b, c.get("like") if same_words else None, off if same_words else ()), {"off": list(off) if same_words else [], "report": slug, "report_name": rep[slug]["name"], "clients": 0, "sample": [],
+            g = groups.setdefault((slug, a, b, c.get("like") if same_words else None, (off, mine) if same_words else ()), {"inserts": [i["title"] for i in ins] if same_words else [], "off": list(off) if same_words else [], "report": slug, "report_name": rep[slug]["name"], "clients": 0, "sample": [],
                                                 "changes": _describe(a, b, names), "like": c.get("like"), "pages": [names.get(i, i) for i, _ in b[1]]})
             g["clients"] += 1
             if len(g["sample"]) < 5:
@@ -569,11 +581,13 @@ def impact(doc: dict, reports: list[dict], clients: list[dict], on: str, trial: 
     for n, g in enumerate(order):
         g["key"] = f"g{n + 1}"
     return {"on": on, "clients": len(hit), "decks": decks, "all_clients": len(clients), "reports": sorted(by_report.values(), key=lambda r: -r["clients"]),
-            "groups": order, "off": {"clients": skippers, "pages": skips} if same_words else None, "cannot_tell": {"count": len(blocked), "sample": list(blocked.values())[:8]}}
+            "groups": order, "off": {"clients": skippers, "pages": skips} if same_words else None, "inserts": inserted, "cannot_tell": {"count": len(blocked), "sample": list(blocked.values())[:8]}}
 
 
 def reach(doc: dict, reports: list[dict], clients: list[dict], on: str) -> dict[str, dict]:
     """How many clients each page reaches on a day: {page id: {clients, reports: [names]}}."""
+    from .inserts import inserts_of, manifest_with
+
     got: dict[str, set] = {p["id"]: set() for p in doc["pages"]}
     where: dict[str, set] = {p["id"]: set() for p in doc["pages"]}
     named = {c for p in doc["pages"] for v in p["versions"] for c in (v.get("audience") or {}).get("clients") or []}
@@ -584,9 +598,10 @@ def reach(doc: dict, reports: list[dict], clients: list[dict], on: str) -> dict[
             if slug not in rep:
                 continue
             off = pages_off(c, slug, rep[slug]["manifest"]) if c.get("off") else ()
-            k = (slug, off, c.get("region"), c.get("type"), tuple(c.get("holds") or ()), c["id"] if c["id"] in named else None)
+            ins = inserts_of(c, slug)
+            k = (slug, off, c.get("region"), c.get("type"), tuple(c.get("holds") or ()), c["id"] if c["id"] in named or ins else None)
             if k not in memo:
-                r = resolve(doc, without(rep[slug]["manifest"], off), c, on)
+                r = resolve(doc, manifest_with(without(rep[slug]["manifest"], off), ins), c, on)
                 memo[k] = [x["id"] for x in ([r["cover"]] if r["cover"] else []) + r["disclosures"]]
             for i in memo[k]:
                 if i in got:
@@ -700,13 +715,14 @@ def apply_op(doc: dict, op: dict, today: str) -> dict:
 @dataclasses.dataclass
 class Pages:
     """The shared pages of a run: which set, for which client, on which day. `find` looks a client up by id; `report`
-    says which report this is, so the pages switched off for the client are left out."""
+    says which report this is, so the pages switched off for the client are left out and their inserts put in."""
     doc: dict
     on: str
     client: dict | None = None
     trial: dict[str, int] | None = None
     find: Any = None
     report: str | None = None
+    data: Any = None  # (client, report slug) -> values for the client's inserts, which the report's own data doesn't have
     used: dict | None = None
 
     def for_client(self, cid: Any) -> "Pages":
@@ -720,10 +736,16 @@ def render_with(pages: Pages | None, template: bytes, m: Manifest, payload: dict
 
     if pages is None:
         return render(template, m, payload, **kw)
-    off = pages_off(pages.client, pages.report, m)
+    from .inserts import inserts_of, manifest_with, put_in, with_insert_data
+
+    off, ins = pages_off(pages.client, pages.report, m), inserts_of(pages.client, pages.report)
     names = [s.section or "a page" for s in m.slides if s.slide_id in off]
-    shows = topics(without(m, off))  # the same answer impact() gives, which only has the manifest
+    shows = topics(manifest_with(without(m, off), ins))  # the same answer impact() gives, which only has the manifest
+    template, m, renamed, moved = put_in(template, m, ins)  # first, so an insert keeps its place when the page before it is off
     template, m = leave_out(template, m, off)
+    if ins:
+        extra = pages.data(pages.client, pages.report) if pages.data else {}
+        payload = with_insert_data(payload, extra, ins, renamed)
     r = pages.used = resolve(pages.doc, m, pages.client, pages.on, pages.trial, shows)
     tpl, m2, data = compose(template, m, payload, r)
     deck, rep = render(tpl, m2, data, **kw)
@@ -731,6 +753,13 @@ def render_with(pages: Pages | None, template: bytes, m: Manifest, payload: dict
         rep.add("info", "pages_off", f"left out for {pages.client['name']}: {', '.join(names)}")
         if not any(s.slide_id not in fixed_pages(m) for s in m.slides):
             rep.add("error", "pages_off", f"every page of this report is switched off for {pages.client['name']}")
+    if ins:
+        rep.add("info", "inserts", f"inserted for {pages.client['name']}: {', '.join(i['title'] for i in ins)}")
+    for i in ins:
+        if not i.get("ready"):
+            rep.add("error", "insert_typed", f"the insert '{i['title']}' still shows what was typed in the client's file: connect it to data, or confirm that nothing on it changes")
+    for t in moved:
+        rep.add("warning", "insert_moved", f"the page before the insert '{t}' is no longer in the report: the insert comes last, before the disclosures")
     if r["cover"] and r["cover"].get("missing"):
         rep.add("error", "shared_cover", f"the cover '{r['cover']['name']}' has no approved version for {pages.on}: the report's own cover is shown")
     if r["unknown"] and not pages.client:
