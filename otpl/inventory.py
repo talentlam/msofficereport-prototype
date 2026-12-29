@@ -75,6 +75,15 @@ def bindings(slug: str | None = None) -> str:
     return SAMPLE_BINDINGS.split("  disclosures:\n")[0]
 
 
+def shared_pages(m: dict, name: str, cover: str) -> dict:
+    """Which of a report's pages are the shared ones: its cover, with this report's name on it, and its disclosures."""
+    toc = next((x["locator"]["slide_id"] for x in m["slots"] if x["type"] == "toc"), None)
+    first = next(x["slide_id"] for x in m["slides"] if x["slide_id"] != toc)
+    return {"cover": {"page": cover, "slide_id": first, "fields": {
+        "report": name.upper(), "title": "{{portfolio.name}}", "client": "Prepared for {{client.name}}",
+        "date": "Period ending {{period.end|date:%B %d, %Y}}"}}, "disclosures": {"slot": "disclosures"}}
+
+
 @functools.lru_cache(maxsize=None)
 def report(slug: str) -> dict:
     """{template: bytes, manifest: dict, slides: [titles]} for one inventory report (built once, then cached)."""
@@ -109,11 +118,7 @@ def report(slug: str) -> dict:
         data = buf.getvalue()
         m = analyze(data, slug, base)["manifest"]
     m["template"] = slug
-    toc = next((x["locator"]["slide_id"] for x in m["slots"] if x["type"] == "toc"), None)
-    ids = [x["slide_id"] for x in m["slides"] if x["slide_id"] != toc]
-    m["shared"] = {"cover": {"page": spec["cover"], "slide_id": ids[0], "fields": {
-        "report": spec["name"].upper(), "title": "{{portfolio.name}}", "client": "Prepared for {{client.name}}",
-        "date": "Period ending {{period.end|date:%B %d, %Y}}"}}, "disclosures": {"slot": "disclosures"}}
+    m["shared"] = shared_pages(m, spec["name"], spec["cover"])
     titles = []
     for s in Presentation(io.BytesIO(data)).slides:
         t = next((sh.text_frame.text.strip() for sh in s.shapes if sh.has_text_frame and sh.text_frame.text.strip()

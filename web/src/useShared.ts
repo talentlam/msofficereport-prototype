@@ -65,7 +65,7 @@ function db(): Promise<IDBDatabase> {
     r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
   });
 }
-export type Kept = { template: File; manifest: Json; payload: Json; bindings: string };
+export type Kept = { template: File; manifest: Json; payload: Json; bindings: string; data?: File | null };
 export async function keepVersion(key: string, v: Kept): Promise<void> {
   const d = await db();
   await new Promise<void>((ok, no) => { const t = d.transaction("versions", "readwrite"); t.objectStore("versions").put(v, key); t.oncomplete = () => ok(); t.onerror = () => no(t.error); });

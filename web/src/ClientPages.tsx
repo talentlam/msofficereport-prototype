@@ -1,6 +1,6 @@
 /** Which pages of a standard report one client gets, and the pages of their own put in between. They stay on the standard
  *  report: pages are only left out or added, never edited here. */
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { getJson, postForm } from "./api";
 import { Badge } from "./components";
 import { InsertData } from "./InsertData";
@@ -25,7 +25,8 @@ export function ClientPages({ client, report, pages, off, inserts, set, who, noD
   const on = pages.filter((p) => !p.fixed && !off.includes(p.id));
   const always = pages.filter((p) => p.fixed).map((p) => p.fixed as string);
   const places = pages.filter((p) => p.fixed !== "disclosures" && p.fixed !== "cover");
-  const change = (id: string, d: Partial<Insert>) => set({ inserts: inserts.map((i) => (i.id === id ? { ...i, ...d } : i)) });
+  const now = useRef(inserts); now.current = inserts; // several can change before the next drawing
+  const change = (id: string, d: Partial<Insert>) => { now.current = now.current.map((i) => (i.id === id ? { ...i, ...d } : i)); set({ inserts: now.current }); };
   function openAdd() {
     setAdding(true); setErr(null);
     inventory ??= getJson("/api/demo/inventory") as Promise<Inv>;

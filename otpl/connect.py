@@ -182,52 +182,73 @@ def _s(value: Any) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
 
+def _filled(part: dict, link: dict, base: str, col, order: str, is_total: str | None) -> dict:
+    """The query that fills a part from the rows of `base` (a WITH list ending in d, in the order of its "_n").
+    `col`: our column's name in d. Every column of theirs is there, NULL where it is left blank: a column the data
+    doesn't mention would keep what was typed. `is_total`: which rows of d are our own total row."""
+    where, cols = link.get("where") or {}, {c["name"]: (link.get("columns") or {}).get(c["name"]) for c in part["columns"]}
+    only = [f"CAST({_q(col(where['column']))} AS VARCHAR) = {_s(where['value'])}"] if where else []
+    total = part.get("total") if link.get("total") and part["kind"] == "table" else None
+    first = part["columns"][0]["name"]
+    if is_total and (where or not total):  # their page has no total row, or ours is over other rows
+        only.append(f"NOT ({is_total})")
+        is_total = None
+    cond = f" WHERE {' AND '.join(only)}" if only else ""
+    val = {k: _q(col(v)) if v else "NULL" for k, v in cols.items()}
+    if not total:
+        kind = "'detail' AS row_type, " if part["kind"] == "table" else ""
+        return {"query": f"{base} SELECT {kind}{', '.join(f'{v} AS {_q(k)}' for k, v in val.items())} FROM d{cond} ORDER BY {order}", "shape": "rows"}
+    val[first] = f"CAST({val[first]} AS VARCHAR)"  # the total's label goes in this column
+    if is_total:
+        cells = [f"CASE WHEN {is_total} THEN {_s(total['label']) if k == first else v if k in link['total'] else 'NULL'} ELSE {v} END AS {_q(k)}" for k, v in val.items()]
+        return {"query": f"{base} SELECT CASE WHEN {is_total} THEN {_s(total['row_type'])} ELSE 'detail' END AS row_type, {', '.join(cells)} FROM d{cond} ORDER BY {order}", "shape": "rows"}
+    sums = [_s(total["label"]) if k == first else f"SUM({v})" if k in link["total"] and v != "NULL" else "NULL" for k, v in val.items()]
+    return {"query": f"{base}, r AS (SELECT 'detail' AS row_type, {', '.join(f'{v} AS {_q(k)}' for k, v in val.items())}, {order} AS \"_o\" FROM d{cond}"
+                     f" UNION ALL SELECT {_s(total['row_type'])}, {', '.join(sums)}, 1000000000 FROM d{cond} HAVING COUNT(*) > 0)"
+                     f" SELECT row_type, {', '.join(map(_q, val))} FROM r ORDER BY \"_o\"", "shape": "rows"}
+
+
+def _used(link: dict) -> list[str]:
+    return [*(v for v in (link.get("columns") or {}).values() if v), *([link["where"]["column"]] if link.get("where") else [])]
+
+
 def rule(part: dict, link: dict, has: list[str]) -> dict:
     """The data connection of a part filled from one of our tables (`has`: the table's columns), as otpl/data.py runs it."""
     if link["source"].startswith("text:"):
         return {"query": f"SELECT text FROM commentary WHERE portfolio_id = :portfolio_id AND key = {_s(link['source'][5:])}", "shape": "value"}
     table = link["source"].partition(":")[2]
-    cols = {k: v for k, v in (link.get("columns") or {}).items() if v}
-    where = link.get("where") or {}
-    unknown = [v for v in [*cols.values(), *([where["column"]] if where else [])] if v not in has]
-    if unknown:
+    if unknown := [v for v in _used(link) if v not in has]:
         raise ValueError(f"{table} has no column {', '.join(unknown)}")
-    only = f" AND CAST({_q(where['column'])} AS VARCHAR) = {_s(where['value'])}" if where else ""
-    order = next((c for c in ("sort", "rank") if c in has), None)
-    base = f"WITH d AS (SELECT *, ROW_NUMBER() OVER ({f'ORDER BY {_q(order)}' if order else ''}) AS \"_n\" FROM {_q(table)} WHERE portfolio_id = :portfolio_id{only})"
-    names = ", ".join(_q(k) for k in cols)
-    if part["kind"] == "chart":
-        return {"query": f"{base} SELECT {', '.join(f'{_q(v)} AS {_q(k)}' for k, v in cols.items())} FROM d ORDER BY \"_n\"", "shape": "rows"}
-    total = part.get("total") if link.get("total") else None
-    first = part["columns"][0]["name"]
-    pick = lambda k, v: f"CAST({_q(v)} AS VARCHAR)" if total and k == first else _q(v)  # noqa: E731 - the total's label goes in this column
-    q = f"{base}, r AS (SELECT 'detail' AS row_type, {', '.join(f'{pick(k, v)} AS {_q(k)}' for k, v in cols.items())}, \"_n\" FROM d"
-    if total:
-        cells = [_s(total["label"]) if k == first else f"SUM({_q(v)})" if k in link["total"] else "NULL" for k, v in cols.items()]
-        q += f" UNION ALL SELECT {_s(total['row_type'])}, {', '.join(cells)}, 1000000000 FROM d HAVING COUNT(*) > 0"
-    return {"query": f"{q}) SELECT row_type, {names} FROM r ORDER BY \"_n\"", "shape": "rows"}
+    order = next((f"ORDER BY {_q(c)}" for c in ("sort", "rank") if c in has), "")
+    base = f"WITH d AS (SELECT *, ROW_NUMBER() OVER ({order}) AS \"_n\" FROM {_q(table)} WHERE portfolio_id = :portfolio_id)"
+    return _filled(part, link, base, lambda c: c, '"_n"', None)
 
 
-def from_rows(part: dict, link: dict, rows: list[dict]) -> list[dict]:
-    """The same from rows that already fill a part of our reports: only the names change."""
-    cols = {k: v for k, v in (link.get("columns") or {}).items() if v}
-    where = link.get("where") or {}
-    total = part.get("total") if link.get("total") and part["kind"] == "table" else None
-    out = []
-    for r in rows:
-        rt = r.get("row_type") or "detail"
-        if rt.startswith("group") or rt == "subtotal" or (rt == "total" and (where or not total)):  # their page has no such row, or it is over other rows
-            continue
-        if where and str(r.get(where["column"])) != str(where["value"]):
-            continue
-        row = {k: r[v] for k, v in cols.items() if r.get(v) is not None}
-        if part["kind"] == "table":
-            if rt == "total" and total:
-                row = {"row_type": total["row_type"], **{k: v for k, v in row.items() if k in link["total"]}, part["columns"][0]["name"]: total["label"]}
-            else:
-                row = {"row_type": "detail", **row}
-        out.append(row)
-    return out
+def usable(field: dict) -> bool:
+    """Whether another part can be filled from what fills this one: rows with one column per value."""
+    return "query" in field and field.get("shape", "rows") in ("rows", "table", "chart")
+
+
+def field_rule(part: dict, link: dict, field: dict, has: list[str]) -> dict:
+    """The same from a data connection our reports already have (`has`: the columns it shows): their query, with only
+    the names, the rows and the total row changed to suit this page."""
+    if not usable(field):
+        raise ValueError(f"{link['source'].partition(':')[2]} can't fill another page")
+    if unknown := [v for v in _used(link) if v not in has]:
+        raise ValueError(f"{link['source'].partition(':')[2]} has no column {', '.join(unknown)}")
+    m, query = field.get("map") or {}, field["query"]
+    if field.get("shape") == "chart":
+        if p := field.get("pivot"):
+            series = ", ".join(f"MAX(CASE WHEN CAST({_q(p['columns'])} AS VARCHAR) = {_s(c)} THEN {_q(p['values'])} END) AS {_q(c)}" for c in dict.fromkeys(_used(link)) if c != "category")
+            base = f"WITH o AS (SELECT *, ROW_NUMBER() OVER () AS \"_n\" FROM ({query}) AS q), d AS (SELECT {_q(p['index'])} AS category{', ' + series if series else ''}, MIN(\"_n\") AS \"_n\" FROM o GROUP BY {_q(p['index'])})"
+        else:  # its first column is the labels
+            base = f"WITH d AS (SELECT *, ROW_NUMBER() OVER () AS \"_n\" FROM ({query}) AS q(category))"
+        return _filled(part, link, base, lambda c: c, '"_n"', None)
+    cells = {**((m.get("group_header") or {}).get("cells") or {}), **((m.get("cells_by_type") or {}).get("detail") or {}), **(m.get("cells") or {})}
+    kind = m.get("row_type") if isinstance(m.get("row_type"), str) else None
+    keep = f" WHERE {_q(kind)} IN ('detail', 'total')" if kind else ""
+    base = f"WITH d AS (SELECT * FROM (SELECT *, ROW_NUMBER() OVER () AS \"_n\" FROM ({query}) AS q) AS o{keep})"
+    return _filled(part, link, base, lambda c: cells.get(c, c), '"_n"', f"{_q(kind)} = 'total'" if kind else None)
 
 
 def every_cell(part: dict, value: Any) -> Any:

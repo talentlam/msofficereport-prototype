@@ -101,17 +101,82 @@ try {
     await shot("setup");
   });
 
-  await check("a custom report is one decision, and starts from their sample", async () => {
+  await check("a custom report is put together: our pages and theirs between our cover, contents and disclosures", async () => {
     await page.getByRole("radio", { name: /From a client's sample/ }).click();
     await pick("Compare another").click();
     await page.getByRole("button", { name: /^Private markets report/ }).click();
     await first.getByText("This looks like a custom report").waitFor();
     await pick("Make it custom").click();
-    await pick("Use theirs").click(); // the one page that needs a look
+    await page.getByLabel("Another of our pages").selectOption({ label: "Fund comparison" }); // the one page that needs a look
+    await pick("Use ours").click();
     await out.getByText("Make them a custom report, with our cover, contents and disclosures").waitFor();
-    await pick("Open their sample").click();
-    await page.getByText(/nobody receives it yet/).waitFor(); // a new report, not a new version of the open one
-    await page.getByText(/^Detected/).waitFor();
+    await pick("Put their report together").click();
+    const mine = page.getByRole("region", { name: "Their report" });
+    await mine.getByText("ours, from Quarterly investment report, with its data").waitFor();
+    const titles = await mine.locator(".cr-pages > li > b").allInnerTexts();
+    assert.deepEqual(titles, ["Commitments and capital calls", "IRR and multiples", "Fund comparison", "Pipeline", "Market commentary"]); // in the order of their file
+    await mine.getByText(/deck is held back until then/).waitFor();
+    // these never change; the first one is left for later
+    const row = (t) => mine.locator(".cr-pages > li", { hasText: t });
+    await row("IRR and multiples").locator("select").first().selectOption("stays");
+    await row("Pipeline").locator("select").first().selectOption("stays");
+    await mine.getByText(/^Commitments and capital calls still has parts to decide/).waitFor();
+    await mine.getByLabel("Name of the report").fill("Private assets review");
+    await shot("custom");
+    await pick("Open their report").click();
+    const bar = page.getByRole("region", { name: "This report" });
+    await bar.getByText("for Woodgrove Foundation, who doesn't receive it yet").waitFor();
+    assert.match(await bar.innerText(), /Private assets review\s+Custom report/);
+    await page.getByText(/Still without data: commitments and capital calls\. Connect it on 2 · Data/i).waitFor();
+    await shot("custom-open");
+    // not decided means not sent
+    await bar.getByRole("button", { name: "Start sending it" }).click();
+    await page.getByText("Woodgrove Foundation").first().waitFor();
+    await pick("Try it on their deck").click();
+    await page.getByText("There is no data for commitments and capital calls").waitFor();
+    assert.ok(await pick("Looks right: choose the start").isDisabled());
+    await shot("custom-held");
+  });
+
+  await check("their report, once every part is decided, starts for that one client", async () => {
+    page.once("dialog", (d) => void d.accept());
+    await page.getByRole("button", { name: /Guided journeys/ }).first().click();
+    await page.getByRole("radio", { name: /From a client's sample/ }).click();
+    const mine = page.getByRole("region", { name: "Their report" }); // still there, as it was left
+    await mine.locator(".cr-pages > li", { hasText: "Commitments and capital calls" }).locator("select").first().selectOption("stays");
+    await pick("Open their report").click();
+    await page.getByText(/Every part has its data/).waitFor();
+    const bar = page.getByRole("region", { name: "This report" });
+    await bar.getByRole("button", { name: "Start sending it" }).click();
+    await pick("Try it on their deck").click();
+    await pick("Looks right: choose the start").click();
+    await page.getByLabel("Started by").fill("Sam");
+    await page.getByRole("button", { name: /^Start sending on/ }).click();
+    await page.getByText(/Woodgrove Foundation gets “Private assets review”/).waitFor();
+    await page.getByText(/Nothing goes out before then/).waitFor(); // they had no version of it before
+    await shot("custom-started");
+    await bar.getByRole("button", { name: "Switch report" }).click();
+    await page.getByRole("button", { name: "Open Private assets review" }).click(); // and it is there to open again, as theirs
+    await bar.getByText("only Woodgrove Foundation receives it").waitFor();
+    await shot("custom-again");
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+  });
+
+  await check("a page with two tables: both get their guess, and neither undoes the other", async () => {
+    await pick("Compare a client's sample").click();
+    await page.getByRole("button", { name: /^Equity review/ }).click();
+    await pick("Make it custom").click();
+    await page.getByRole("button", { name: /Attribution: contributors and detractors/ }).click();
+    await pick("Use theirs").click();
+    for (let n = 0; n < 9 && !(await out.count()); n++) await pick("Use ours").click(); // whatever else needs a look
+    await pick("Put their report together").click();
+    const row = page.getByRole("region", { name: "Their report" }).locator(".cr-pages > li", { hasText: "Attribution" });
+    await row.getByRole("button", { name: "It's right, use it" }).nth(1).waitFor();
+    await row.getByRole("button", { name: "It's right, use it" }).first().click();
+    await row.getByRole("button", { name: "It's right, use it" }).click();
+    await row.getByText("Ready", { exact: true }).waitFor();
+    await shot("custom-two");
     await page.evaluate(() => localStorage.clear());
     await page.reload();
   });

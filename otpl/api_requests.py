@@ -1,6 +1,7 @@
 """A client's request: their sample beside our reports, page by page (otpl/compare.py). Nothing is stored."""
 from __future__ import annotations
 
+import json
 from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -58,16 +59,20 @@ def report_deck(slug: str):
 
 @router.post("/insert", dependencies=[_key()])
 async def insert_ep(report: str = Form("", description="One of our reports, to take a page from"), page: int = Form(..., description="Its slide id; for a client's file, the page counted from 0"),
-                    title: str = Form(""), into: str = Form("", description="The standard report it goes into: checks that it fits"),
+                    title: str = Form(""), into: str = Form("", description="The standard report it goes into, or custom for a report of their own: checks that it fits"),
                     template: UploadFile | None = File(None), template_blob: str = Form("")) -> dict[str, Any]:
     """One page made into an insert for one client. The caller keeps it with the client's details and sends it along
     (`inserts: {report: [insert + after]}`); nothing is stored here."""
     from . import inserts as X, inventory as I
     from .api import _read
     from .models import Manifest
+    from .packs import frame
 
     def checked(ins: dict) -> dict:
-        if into:
+        if into == "custom":
+            tpl, m = frame("Custom")
+            X.put_in(tpl, Manifest.model_validate(m), [ins])
+        elif into:
             r = I.report(into)
             X.put_in(r["template"], Manifest.model_validate(r["manifest"]), [ins])
         return ins
@@ -123,6 +128,41 @@ def connect_ep(body: ConnectBody) -> dict[str, Any]:
         return out
     except (KeyError, ValueError, TypeError) as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/assemble", dependencies=[_key()])
+async def assemble_ep(name: str = Form(..., description="What the report is called: on the cover and in the footer"), client: str = Form("", description="Whose data to fill it with"),
+                      cover: str = Form("house-cover", description="Which shared cover"),
+                      pages: UploadFile | None = File(None, description="JSON: the pages in order, each {report, page} (one of ours, by slide id) or one of theirs as /insert returned it, with its parts decided"),
+                      pages_blob: str = Form("")) -> dict[str, Any]:
+    """A custom report: our cover, contents and disclosures around these pages, with their data connections. `todo` are
+    the parts still without one, `empty` those we have no data for with this client. Nothing is stored."""
+    import base64
+
+    import yaml
+
+    from . import blobstore, custom, estate as E
+    from .api import LIMITED, MAX_INLINE_OUTPUT, _read
+    from .inventory import workbook
+
+    c = E.client(client or "GBP")
+    if not c:
+        raise HTTPException(404, f"no client '{client}'")
+    try:
+        r = custom.assemble(name, json.loads(await _read(pages, "the pages", blob_ref=pages_blob)), cover)
+    except (KeyError, ValueError, TypeError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    spec = yaml.safe_load(r["bindings"])
+    data = E.fill(spec, c.get("like") or c["id"])
+    if isinstance(data.get("client"), dict):
+        data["client"]["name"] = c["name"]
+    out = {"manifest": r["manifest"], "bindings": r["bindings"], "payload": data, "data_b64": base64.b64encode(workbook()).decode(), "todo": r["todo"],
+           "empty": [s["id"] for s in r["manifest"]["slots"] if s["id"] in spec["fields"] and s["id"] not in data]}
+    if LIMITED and len(r["template"]) > MAX_INLINE_OUTPUT:
+        if not blobstore.enabled():
+            raise HTTPException(413, "the report is too big to return here: use smaller pictures on their pages")
+        return {**out, "download": "/api/blob/download?pathname=" + await blobstore.store_output("custom-report", r["template"])}
+    return {**out, "template_b64": base64.b64encode(r["template"]).decode()}
 
 
 class Choice(BaseModel):

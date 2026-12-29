@@ -280,7 +280,16 @@ def _(s, a):
 # ------------------------------------------------------------------ the decks
 def build(slug: str) -> bytes:
     """The pack's PowerPoint template: cover, contents, its slides, important information."""
-    p = PACKS[slug]
+    return _deck(PACKS[slug])
+
+
+def frame(name: str) -> tuple[bytes, dict]:
+    """A report with nothing in it yet: our cover, contents and disclosures, for a custom report's pages. (template, manifest)"""
+    data = _deck({"name": name, "accent": INK, "slides": []})
+    return data, _manifest([], data, name)
+
+
+def _deck(p: dict) -> bytes:
     prs = Presentation()
     prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
 
@@ -312,15 +321,19 @@ def build(slug: str) -> bytes:
 
 def manifest(slug: str, template: bytes) -> dict:
     """What a designer would set up: sections, row kinds, what to do with long tables, red and green."""
+    return _manifest(PACKS[slug]["slides"], template, slug)
+
+
+def _manifest(slides: list[str], template: bytes, name: str) -> dict:
     from .analyze import analyze
     from .models import Manifest
 
-    d = analyze(template, slug)["manifest"]
-    titles = [None, None, *(SLIDES[k]["title"] for k in PACKS[slug]["slides"]), "Important information"]
+    d = analyze(template, name)["manifest"]
+    titles = [None, None, *(SLIDES[k]["title"] for k in slides), "Important information"]
     for spec, t in zip(d["slides"], titles):
         spec["section"] = t
     d["style_map"] = {"negative": {"font_color": "#C0182C"}, "positive": {"font_color": "#0A7A55"}, "breach": {"font_color": "#C0182C", "bold": True}}
-    totals = {t for k in PACKS[slug]["slides"] for t in SLIDES[k]["total"]}
+    totals = {t for k in slides for t in SLIDES[k]["total"]}
     signed = {"returns": "excess", "sector_weights": "difference", "country_weights": "difference", "contributors": "contribution",
               "detractors": "contribution", "holdings": "qtd_return", "realised_gains": "gain", "transactions": "amount"}
     for slot in d["slots"]:

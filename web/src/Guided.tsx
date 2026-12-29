@@ -16,12 +16,13 @@ import { ClientPages } from "./ClientPages";
 import { difference, pagesWithoutData, readyWithout, type Insert, type ReportPage } from "./pagesModel";
 import { ReportClients } from "./ReportClients";
 import { CompareStep } from "./Compare";
+import type { OwnReport } from "./CustomReport";
 import type { Compared } from "./compareModel";
 import { postJson } from "./api";
 
 type Go = (step: string, sub?: string) => void;
 export type GuidedProps = { prefer?: { start: Start; report?: string; n: number } | null; manifest: Json; analysis: Json; bindings: string; dataWb: File | null; payload: Json; deckName?: string;
-  loadSample: () => Promise<void>; openReport: (slug: string, clientName?: string, clientId?: string) => Promise<void>; openOwn: (key: string) => void; compared: Compared | null; setCompared: (c: Compared | null) => void; openSample: (f: File) => void; go: Go; store: SharedStore;
+  loadSample: () => Promise<void>; openReport: (slug: string, clientName?: string, clientId?: string) => Promise<void>; openOwn: (key: string) => void; compared: Compared | null; setCompared: (c: Compared | null) => void; makeOwn: (r: OwnReport) => Promise<void>; go: Go; store: SharedStore;
   addWording: (c: ClientFacts, on: string, reports: string[]) => void };
 type Client = { id: string; client: string; name: string; segment: string; new: boolean };
 type Inventory = { reports: { slug: string; name: string; purpose: string; cadence: string; used_by: string[]; slides: string[]; pages: ReportPage[]; fields: number }[]; clients: Client[] };
@@ -137,7 +138,7 @@ export function GuidedStep(p: GuidedProps) {
       {start === "uses" ? <ReportClients store={p.store} picked={uses} pick={setUses} canSetUp={(inv?.clients ?? []).map((c) => ({ id: c.id, name: c.client }))} setUp={setUp}
         pages={(slug) => inv?.reports.find((r) => r.slug === slug)?.pages ?? []} open={(slug, c) => void p.openReport(slug, c?.name, c?.id)} openOwn={p.openOwn} />
         : start === "sample" ? <CompareStep value={p.compared} set={p.setCompared} clients={(inv?.clients ?? []).map((c) => ({ id: c.id, name: c.client }))} cid={cid} setCid={setCid} setUp={setUp}
-          reportName={(slug) => inv?.reports.find((r) => r.slug === slug)?.name ?? slug} openSample={p.openSample} /> : <>
+          reportName={(slug) => inv?.reports.find((r) => r.slug === slug)?.name ?? slug} makeOwn={p.makeOwn} /> : <>
         {proto === "A" && <Checklist {...ctx} />}
         {proto === "B" && <ConnectionMap {...ctx} />}
         {proto === "C" && <AssistantPlan {...ctx} />}

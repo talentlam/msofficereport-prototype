@@ -150,7 +150,7 @@ def put_in(template: bytes, m: Manifest, inserts: list[dict]) -> tuple[bytes, Ma
     prs = Presentation(io.BytesIO(template))
     out = m.model_copy(deep=True)
     fixed, renamed, moved = fixed_pages(m), {}, []
-    model = next((s for s in prs.slides if s.slide_id not in fixed), None)
+    model = next((s for s in prs.slides if s.slide_id not in fixed), None) or next((s for s in prs.slides if fixed.get(s.slide_id) == "contents"), None)
     taken = {s.id for s in out.slots}
     after_last: dict[Any, int] = {}  # two inserts after the same page keep their order
     for ins in inserts:

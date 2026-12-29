@@ -183,7 +183,7 @@ def insert_data(c: dict, slug: str) -> dict:
     out = _all_data(c)
     for i in (c.get("inserts") or {}).get(slug) or []:
         for p in linked(i):
-            v = link_value(c, p, p["link"], out)
+            v = link_value(c, p, p["link"])
             if v:
                 out[p["id"]] = v
     return out
@@ -202,12 +202,24 @@ def _all_data(c: dict) -> dict:
 @functools.lru_cache(maxsize=64)
 def _each_field(pid: str) -> dict:
     """Every field of our reports that has data for this portfolio, each on its own, so one without data doesn't stop the rest."""
+    return fill(report_rules(), pid)
+
+
+@functools.lru_cache(maxsize=1)
+def report_rules() -> dict:
+    """The data connections of all our reports."""
     import yaml
 
-    from .data import _put, resolve_bindings
     from .packs import bindings
 
-    spec, out = yaml.safe_load(bindings()), {}
+    return yaml.safe_load(bindings())
+
+
+def fill(spec: dict, pid: str) -> dict:
+    """What a set of data connections gives for a portfolio, field by field; those without data are left out."""
+    from .data import _put, resolve_bindings
+
+    out: dict = {}
     for name, rule in spec["fields"].items():
         try:
             with _LOCK:
@@ -239,36 +251,54 @@ def _query(c: dict, name: str, rule: dict):
     from .data import resolve_bindings
 
     with _LOCK:
-        return resolve_bindings({"fields": {name: rule}}, None, {"portfolio_id": c.get("like") or c["id"]}, {"workbook": _tables()[0]})[0].get(name)
+        return resolve_bindings({**report_rules(), "fields": {name: rule}}, None, {"portfolio_id": c.get("like") or c["id"]}, {"workbook": _tables()[0]})[0].get(name)
 
 
-def link_value(c: dict, part: dict, link: dict, data: dict | None = None):
-    """What fills a part of a client's own page (otpl/connect.py), for this client."""
+def link_rule(part: dict, link: dict) -> dict:
+    """The data connection of a part of a client's own page (otpl/connect.py)."""
     from . import connect as K
 
     kind, _, name = link["source"].partition(":")
     if kind == "field":
-        rows = (data if data is not None else _all_data(c)).get(name)
-        return K.every_cell(part, K.from_rows(part, link, rows if isinstance(rows, list) else []))
+        field = report_rules()["fields"].get(name)
+        if field is None:
+            raise ValueError(f"our reports have no '{name}'")
+        return K.field_rule(part, link, field, _shown(name))
     if kind not in ("table", "text"):
         raise ValueError(f"unknown source '{link['source']}'")
     has = _tables()[1].get(name if kind == "table" else "commentary")
     if has is None:
         raise ValueError(f"we have no table '{name}'")
-    return K.every_cell(part, _query(c, part["id"], K.rule(part, link, has)))
+    return K.rule(part, link, has)
+
+
+@functools.lru_cache(maxsize=None)
+def _shown(name: str) -> list[str]:
+    """The columns a field of our reports shows, seen on a client who has all the data."""
+    from .connect import columns_of
+
+    v = _data(CLIENTS[0]["id"]).get(name)
+    return columns_of(v) if isinstance(v, list) else []
+
+
+def link_value(c: dict, part: dict, link: dict):
+    """What fills a part of a client's own page, for this client."""
+    from .connect import every_cell
+
+    return every_cell(part, _query(c, part["id"], link_rule(part, link)))
 
 
 def sources(c: dict) -> list[dict]:
     """What a client's own page can be filled from: {id, name, columns, rows (for this client)}."""
-    from .connect import columns_of
+    from .connect import columns_of, usable
 
     def human(s: str) -> str:
         return s.replace("_", " ").capitalize().replace("Esg", "ESG")
 
     data, out = _all_data(c), []
     for k, v in data.items():
-        if isinstance(v, list) and v and isinstance(v[0], dict):
-            out.append({"id": f"field:{k}", "name": human(k), "columns": columns_of(v), "rows": sum((r.get("row_type") or "detail") == "detail" for r in v),
+        if isinstance(v, list) and v and isinstance(v[0], dict) and usable(report_rules()["fields"].get(k) or {}):
+            out.append({"id": f"field:{k}", "name": human(k), "columns": _shown(k) or columns_of(v), "rows": sum((r.get("row_type") or "detail") == "detail" for r in v),
                         "total": [x for r in v if r.get("row_type") == "total" for x in r if x != "row_type"]})
     with _LOCK:
         con, pid = _tables()[0].con, c.get("like") or c["id"]

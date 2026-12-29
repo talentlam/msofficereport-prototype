@@ -686,7 +686,12 @@ mapping file) to where that data comes from. Pick where you start:
   pages can be picked, not only the closest. Cover, contents and disclosures are set aside, because the shared ones are
   used. Then it says what to make: the standard report (pages they didn't ask for are switched off, tick
   one to keep it), the standard report with inserts, or a custom report with our cover, contents and disclosures, with what to add and build, and
-  the data the client is missing. A custom report isn't put together automatically yet. API: `/api/requests/compare`, `suggest`, `reports/{slug}`, `samples`.
+  the data the client is missing. API: `/api/requests/compare`, `suggest`, `reports/{slug}`, `samples`.
+- **Putting a custom report together:** after the comparison, **Put their report together** lists the pages in the order of the
+  client's file. Ours come with their data. For each table, chart, text or picture on theirs, choose what fills it, as for an insert. Give the report a
+  name and choose **Open their report**: it has our shared cover, contents and disclosures, and everything else in it can be edited. A part still
+  without data can be connected later on 2 · Data; the client's deck is held back until then. Then **Start sending it**: the client is already chosen.
+  The pages need to be the same size as ours (widescreen). API: `/api/requests/assemble`.
 - **Pages switched off for a client:** a client can get a standard report without some of its pages and still be on the
   standard report. Switch pages off when you choose their reports, in the list of who gets a report, or in the bar at the
   top of an open report (**Change pages**). Cover, contents and disclosures always stay. Data only that page needs is no

@@ -1,11 +1,12 @@
 /** A client sends a sample: their pages beside ours, one decision per page, then what to start from.
- *  The sample is only read; it doesn't become a report unless someone chooses to start from it. */
+ *  The sample is only read; its pages go into a report only where someone chooses them. */
 import { useEffect, useMemo, useState } from "react";
 import { getBlob, getJson, postForm, postJson, PPTX } from "./api";
 import { Badge, FilePick } from "./components";
 import { useSlideImages } from "./slideRender";
 import { plural } from "./sharedModel";
 import { makeInsert } from "./ClientPages";
+import { CustomReport, type OwnReport } from "./CustomReport";
 import type { Insert } from "./pagesModel";
 import { sourceLabel } from "./guidedModel";
 import { decideKind, firstLook, guess, list, nextOpen, SWITCHED_OFF, outcome, outcomeText, pageName, toDecide, whyText, type Choice, type Compared, type OurPage, type SamplePage, type Suggestion } from "./compareModel";
@@ -40,7 +41,7 @@ function OurShot({ page }: { page: OurPage }) {
 }
 
 type Props = { value: Compared | null; set: (c: Compared | null) => void; clients: { id: string; name: string }[]; cid: string; setCid: (id: string) => void; reportName: (slug: string) => string;
-  setUp: (slug: string, clientId: string, mine?: { off: number[]; inserts: Insert[] }) => void; openSample: (f: File) => void };
+  setUp: (slug: string, clientId: string, mine?: { off: number[]; inserts: Insert[] }) => void; makeOwn: (r: OwnReport) => Promise<void> };
 
 export function CompareStep(p: Props) {
   const [samples, setSamples] = useState<{ id: string; name: string; client: string }[]>([]);
@@ -68,7 +69,7 @@ export function CompareStep(p: Props) {
   </div>);
 }
 
-function Decide({ c, set, clients, cid, setCid, reportName, setUp, openSample }: Props & { c: Compared }) {
+function Decide({ c, set, clients, cid, setCid, reportName, setUp, makeOwn }: Props & { c: Compared }) {
   const { look, sure, shared } = toDecide(c);
   const all = [...look, ...sure];
   const [at, setAt] = useState<number | null>(() => nextOpen(c, c.choices, null));
@@ -91,12 +92,12 @@ function Decide({ c, set, clients, cid, setCid, reportName, setUp, openSample }:
         <button className="secondary small" onClick={() => set(null)}>Compare another</button></div></div>
     {!all.length && <p>There is nothing to compare: the file has only a cover, contents or disclosures.</p>}
     {all.length > 0 && !c.kind && <First c={c} ours={ours} reportName={reportName} pick={(kind) => again(decideKind(c, kind))} />}
-    {c.kind && <p className="cp-kind">{c.kind === "standard" ? <>Starting from <b>our standard report</b>.</> : <>Making a <b>custom report</b>, starting from their sample.</>} <button className="link" onClick={() => again({ ...c, kind: undefined, choices: {} })}>Change this decision</button></p>}
+    {c.kind && <p className="cp-kind">{c.kind === "standard" ? <>Starting from <b>our standard report</b>.</> : <>Making a <b>custom report</b> for this client.</>} <button className="link" onClick={() => again({ ...c, kind: undefined, choices: {} })}>Change this decision</button></p>}
     {c.kind && look.length > 0 && <><h4>Needs your eye</h4><ul className="gj-steps">{look.map(row)}</ul></>}
     {c.kind && sure.length > 0 && <><h4>Looks the same as ours</h4>
       <ul className="gj-steps">{sure.map(row)}</ul></>}
     {c.kind && (left ? <p className="muted cp-wait">What to do next appears here once every page is decided.</p>
-      : <Outcome c={c} cid={cid} who={clients.find((x) => x.id === cid)?.name ?? ""} reportName={reportName} setUp={setUp} custom={() => set({ ...c, kind: "custom" })} openSample={openSample} />)}
+      : <Outcome c={c} cid={cid} who={clients.find((x) => x.id === cid)?.name ?? ""} reportName={reportName} setUp={setUp} custom={() => set({ ...c, kind: "custom" })} set={set} makeOwn={makeOwn} />)}
   </div>);
 }
 
@@ -147,7 +148,7 @@ function Pair({ x, c, ours, reportName, choose }: { x: SamplePage; c: Compared; 
   </div>);
 }
 
-function Outcome({ c, cid, who, reportName, setUp, custom, openSample }: { c: Compared; cid: string; who: string; custom: () => void } & Pick<Props, "reportName" | "setUp" | "openSample">) {
+function Outcome({ c, cid, who, reportName, setUp, custom, set, makeOwn }: { c: Compared; cid: string; who: string; custom: () => void } & Pick<Props, "reportName" | "setUp" | "set" | "makeOwn">) {
   const [s, setS] = useState<Suggestion | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -178,12 +179,12 @@ function Outcome({ c, cid, who, reportName, setUp, custom, openSample }: { c: Co
     <h3>{o.title}</h3><p>{o.why}</p>
     {start !== "sample" && extra.length > 0 && <fieldset className="po"><legend>Pages they didn't ask for</legend>{extra.map((k) => <label key={k}><input type="checkbox" checked={keep.includes(k)} onChange={() => setKeep(keep.includes(k) ? keep.filter((x) => x !== k) : [...keep, k])} /> {title(k)}</label>)}
       <p className="muted small">Switched off for this client. Tick a page to send it anyway. They stay on the standard report either way.</p></fieldset>}
-    {o.todo.filter((t) => start === "sample" || ![SWITCHED_OFF, "They also get"].includes(t.label)).map((t) => <div key={t.label} className="cp-todo"><b>{t.label}</b><ul>{t.items.map((i) => <li key={i}>{i}</li>)}</ul></div>)}
+    {!(start === "sample" && c.own) && o.todo.filter((t) => start === "sample" || ![SWITCHED_OFF, "They also get"].includes(t.label)).map((t) => <div key={t.label} className="cp-todo"><b>{t.label}</b><ul>{t.items.map((i) => <li key={i}>{i}</li>)}</ul></div>)}
     {cid && s.missing_data?.length === 0 && <p className="small"><Badge tone="good">Data ready</Badge> {who} has the data for every page of ours you chose.</p>}
     {!cid && <p className="small muted">Choose the client above to see whether they have the data.</p>}
-    <div className="row">{start !== "sample" ? setUpButton("", start === "ours") : <button onClick={() => openSample(c.file)}>Open their sample</button>}
+    {start === "sample" && <CustomReport c={c} set={set} pages={s.pages} cid={cid} who={who} reportName={reportName} make={makeOwn} />}
+    <div className="row">{start !== "sample" && setUpButton("", start === "ours")}
       <button className="secondary" onClick={() => { void navigator.clipboard?.writeText(outcomeText(o, who)).catch(() => undefined); setCopied(true); }}>{copied ? "Copied" : "Copy this list"}</button></div>
-    {start === "sample" && <p className="muted small">The pages aren't put together for you yet: the list is what's left to do by hand.</p>}
     {fail && <p className="error-text">{fail}</p>}
     {start === "ours" && <div className="cp-or"><b>Can they do without {o.without.length === 1 ? "it" : "them"}?</b> {setUpButton("link", false, "Send the standard report alone")} <b>Do they want our pages changed too?</b> <button className="link" onClick={custom}>Make it a custom report</button></div>}
     {start === "sample" && s.report && <div className="cp-or"><b>Or keep them on the standard {s.report.name}.</b> {o.without.length > 0 && `They would go without ${list(o.without)}. `}{extra.length > 0 && `${list(extra.map(title))} would be switched off. `}{setUpButton("link")}</div>}

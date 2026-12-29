@@ -250,10 +250,23 @@ def _inserts(want: list[dict], slug: str, ours: dict) -> list[dict]:
     return out
 
 
+def _custom(want: list[dict], ours: dict) -> list[dict]:
+    """The pages of a custom report, in the client's order: {slide, report | None (their file), page}. One of ours chosen
+    twice comes once."""
+    out, had = [], set()
+    for c in sorted(want, key=lambda c: c["slide"]):
+        p = ours[c["key"]] if c["use"] == "ours" else None
+        if p and c["key"] in had:
+            continue
+        had.add(c.get("key"))
+        out.append({"slide": c["slide"], "report": p["report"] if p else None, "page": p["ids"][p["report"]] if p else c["slide"]})
+    return out
+
+
 def suggest(choices: list[dict], client: str | None = None) -> dict:
     """What to start from, once someone has decided each page: choices are {slide, use: ours | theirs | out, key?}.
 
-    Every page they want in one report: send that report, with the pages they didn't ask for (`extra`) switched off. Half or more: the same, with the pages it doesn't have as `inserts` for this client. Less: a custom report, started from the sample."""
+    Every page they want in one report: send that report, with the pages they didn't ask for (`extra`) switched off. Half or more: the same, with the pages it doesn't have as `inserts` for this client. Less: a custom report. `pages` are what that is put together from (otpl/custom.py)."""
     from . import inventory as I
 
     ours = our_pages()
@@ -274,7 +287,7 @@ def suggest(choices: list[dict], client: str | None = None) -> dict:
     start = None if not want else "standard" if n == of else "ours" if 2 * n >= of else "sample"
     out = {"start": start, "report": best if n else None, "wanted": of,
            "lend": [k for k in keys if best["slug"] not in ours[k]["reports"]], "build": [c["slide"] for c in want if c["use"] == "theirs"],
-           "missing_data": None, "inserts": _inserts(want, best["slug"], ours) if start == "ours" else []}
+           "missing_data": None, "pages": _custom(want, ours), "inserts": _inserts(want, best["slug"], ours) if start == "ours" else []}
     if client and keys:
         I.client(client)
         gaps = []

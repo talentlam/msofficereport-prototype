@@ -118,8 +118,11 @@ investment report, without Transactions"), not a setting on each page.
 3. **Built:** standard with inserts (`otpl/inserts.py`, `web/src/ClientPages.tsx`). A page
    from the client's file is filled from our data part by part (`otpl/connect.py`, `web/src/InsertData.tsx`): the app guesses the
    source, a person confirms it, and the client's deck is held back until every part on the page is decided.
-4. The stop on typed values.
-5. One door for client requests; then the library's reports in place of the demo ones.
+4. **Built:** a custom report put together from their pages and ours, with our cover, contents and disclosures (`otpl/custom.py`,
+   `web/src/CustomReport.tsx`). Their pages are filled the same way as inserts. It opens as that client's own report and is
+   released like any other.
+5. The stop on typed values, for decks that don't come through the comparison.
+6. One door for client requests; then the library's reports in place of the demo ones.
 
 ### The matching as built
 It compares with all ten reports (25 different pages), not only the four packs, and also reads row names and chart
