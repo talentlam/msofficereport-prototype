@@ -121,6 +121,15 @@ try {
     await row("IRR and multiples").locator("select").first().selectOption("stays");
     await row("Pipeline").locator("select").first().selectOption("stays");
     await mine.getByText(/^Commitments and capital calls still has parts to decide/).waitFor();
+    // a slide of ours they didn't send, put where it belongs; one already in the report isn't offered again
+    await pick("Add one of our slides").click();
+    const offered = await mine.getByLabel("Our slide to add").locator("option").allInnerTexts();
+    assert.ok(offered.includes("Top 10 holdings") && !offered.includes("Fund comparison"), offered.join(", "));
+    await mine.getByLabel("Our slide to add").selectOption({ label: "Top 10 holdings" });
+    assert.equal((await mine.locator(".cr-pages > li > b").allInnerTexts()).at(-1), "Top 10 holdings");
+    await mine.getByLabel("Where Top 10 holdings goes").selectOption({ label: "IRR and multiples" });
+    await mine.getByText("ours, from", { exact: false }).nth(2).waitFor();
+    assert.deepEqual((await mine.locator(".cr-pages > li > b").allInnerTexts()).slice(1, 4), ["IRR and multiples", "Top 10 holdings", "Fund comparison"]);
     await mine.getByLabel("Name of the report").fill("Private assets review");
     await shot("custom");
     await pick("Open their report").click();
@@ -159,6 +168,30 @@ try {
     await page.getByRole("button", { name: "Open Private assets review" }).click(); // and it is there to open again, as theirs
     await bar.getByText("only Woodgrove Foundation receives it").waitFor();
     await shot("custom-again");
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+  });
+
+  await check("no sample: a custom report from our slides, and what this client has no data for", async () => {
+    await pick("Compare a client's sample").click();
+    await pick("Make a custom report from our slides").click();
+    const mine = page.getByRole("region", { name: "Their report" });
+    assert.ok(await pick("Open their report").isDisabled());
+    await page.getByLabel("Client", { exact: true }).selectOption({ label: "Contoso Pension Fund" });
+    for (const t of ["Top 10 holdings", "Credit quality", "Sector weights"]) { await pick("Add one of our slides").click(); await mine.getByLabel("Our slide to add").selectOption({ label: t }); }
+    await mine.getByText(/^Contoso Pension Fund doesn't have the data for this page yet/).first().waitFor();
+    await page.getByLabel("Client", { exact: true }).selectOption({ label: "Northwind Family Office" });
+    await mine.getByText(/doesn't have the data/).first().waitFor({ state: "detached" });
+    await mine.getByRole("button", { name: "Remove Credit quality" }).click();
+    await mine.getByLabel("Where Sector weights goes").selectOption({ label: "Contents" });
+    await mine.getByLabel("Name of the report").fill("Family review");
+    await shot("custom-ours");
+    await pick("Open their report").click();
+    await page.getByText(/^Put together for Northwind Family Office.*Every part has its data/).waitFor();
+    await page.getByRole("button", { name: "Step 3: Render" }).click();
+    await page.getByRole("button", { name: /^Render/ }).last().click();
+    await page.locator(".stats").getByText("OK", { exact: true }).waitFor();
+    await shot("custom-ours-render");
     await page.evaluate(() => localStorage.clear());
     await page.reload();
   });

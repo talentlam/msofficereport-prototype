@@ -144,3 +144,13 @@ def test_the_suggestion_lists_the_pages_in_the_clients_order():
     pages = http.post("/api/requests/suggest", json={"choices": ch}).json()["pages"]
     assert [(p["slide"], bool(p["report"])) for p in pages] == [(1, False), (2, True)] and pages[0]["page"] == 1
     assert pages[1]["page"] == next(p["id"] for p in I.pages(pages[1]["report"]) if p["title"] == "Sector weights")
+
+
+def test_a_custom_report_without_a_sample_can_use_every_page_of_ours():
+    ours_ = http.get("/api/requests/pages").json()["ours"]
+    assert len({p["key"] for p in ours_}) == len(ours_) > 20
+    got = http.post("/api/requests/suggest", json={"choices": [{"slide": k, "use": "ours", "key": p["key"]} for k, p in enumerate(ours_)]}).json()["pages"]
+    r = assemble([{"report": p["report"], "page": p["page"]} for p in got])
+    deck, rep, *_ = deck_for(r, "GBP")
+    assert r["todo"] == [] and r["empty"] == [] and rep.ok, [f.message for f in rep.findings if f.level == "error"]
+    assert not [f for f in qa.structural_check(deck) if getattr(f, "level", "error") == "error"]

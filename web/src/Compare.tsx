@@ -55,6 +55,15 @@ export function CompareStep(p: Props) {
       p.set({ file, name, res: await postForm("/api/requests/compare", { template: file }), choices: {}, also: [] });
     } catch (e) { setErr(String((e as Error).message ?? e).replace(/^\d+: /, "")); } finally { setBusy(null); }
   }
+  async function fromOurs() {
+    setErr(null);
+    try { p.set({ file: null, name: "Custom report", res: { pages: [], slide_size: OURS_SIZE, ...await getJson("/api/requests/pages") }, choices: {}, also: [], kind: "custom", own: { name: "Custom report", pages: {} } }); } catch (e) { setErr(String((e as Error).message ?? e).replace(/^\d+: /, "")); }
+  }
+  if (p.value && !p.value.file) return (<div className="cp">
+    <div className="cp-head"><div><h3>A custom report from our slides</h3><p className="muted small">Our cover, contents and disclosures are already in it. Add the slides this client wants. Each one is a copy, so later changes to ours won't reach it.</p></div>
+      <div className="row small"><label className="gj-client">Client <select aria-label="Client" value={p.cid} onChange={(e) => p.setCid(e.target.value)}><option value="">Not chosen</option>{p.clients.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+        <button className="secondary small" onClick={() => p.set(null)}>Start again</button></div></div>
+    <CustomReport c={p.value} set={p.set} pages={[]} cid={p.cid} who={p.clients.find((x) => x.id === p.cid)?.name ?? ""} reportName={p.reportName} make={p.makeOwn} /></div>);
   if (p.value) return <Decide key={p.value.name} {...p} c={p.value} />;
   return (<div className="cp-start">
     <h3>What did the client send?</h3>
@@ -66,6 +75,7 @@ export function CompareStep(p: Props) {
     {samples.length > 0 && <><h4>Or try a made-up one</h4><ul className="cp-samples">{samples.map((s) => <li key={s.id}><button className="link" disabled={!!busy} onClick={() => { p.setCid(s.client);
       void start(async () => new File([await getBlob(`/api/requests/samples/${s.id}`)], `${s.id}.pptx`, { type: PPTX }), s.name.split(":")[0]); }}>{s.name}</button></li>)}</ul></>}
     <p className="muted small">The file is only read for the comparison. It doesn't become a report.</p>
+    <p><b>No sample?</b> <button className="link" disabled={!!busy} onClick={() => void fromOurs()}>Make a custom report from our slides</button></p>
   </div>);
 }
 
@@ -169,7 +179,7 @@ function Outcome({ c, cid, who, reportName, setUp, custom, set, makeOwn }: { c: 
     setBusy(true); setFail(null);
     try {
       const inserts: Insert[] = [];
-      for (const x of add ? s!.inserts : []) inserts.push(await makeInsert(s!.report!.slug, x.after, x.report ? { report: x.report, page: x.page } : { file: c.file, page: x.page, title: pageName(c.res.pages[x.slide]) }));
+      for (const x of add ? s!.inserts : []) inserts.push(await makeInsert(s!.report!.slug, x.after, x.report ? { report: x.report, page: x.page } : { file: c.file!, page: x.page, title: pageName(c.res.pages[x.slide]) }));
       setUp(s!.report!.slug, cid, { off, inserts });
     } catch (e) { setFail(String((e as Error).message ?? e).replace(/^\d+: /, "")); setBusy(false); }
   }
@@ -180,7 +190,7 @@ function Outcome({ c, cid, who, reportName, setUp, custom, set, makeOwn }: { c: 
     {start !== "sample" && extra.length > 0 && <fieldset className="po"><legend>Pages they didn't ask for</legend>{extra.map((k) => <label key={k}><input type="checkbox" checked={keep.includes(k)} onChange={() => setKeep(keep.includes(k) ? keep.filter((x) => x !== k) : [...keep, k])} /> {title(k)}</label>)}
       <p className="muted small">Switched off for this client. Tick a page to send it anyway. They stay on the standard report either way.</p></fieldset>}
     {!(start === "sample" && c.own) && o.todo.filter((t) => start === "sample" || ![SWITCHED_OFF, "They also get"].includes(t.label)).map((t) => <div key={t.label} className="cp-todo"><b>{t.label}</b><ul>{t.items.map((i) => <li key={i}>{i}</li>)}</ul></div>)}
-    {cid && s.missing_data?.length === 0 && <p className="small"><Badge tone="good">Data ready</Badge> {who} has the data for every page of ours you chose.</p>}
+    {cid && !(start === "sample" && c.own) && s.missing_data?.length === 0 && <p className="small"><Badge tone="good">Data ready</Badge> {who} has the data for every page of ours you chose.</p>}
     {!cid && <p className="small muted">Choose the client above to see whether they have the data.</p>}
     {start === "sample" && <CustomReport c={c} set={set} pages={s.pages} cid={cid} who={who} reportName={reportName} make={makeOwn} />}
     <div className="row">{start !== "sample" && setUpButton("", start === "ours")}
