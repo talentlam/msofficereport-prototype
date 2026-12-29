@@ -4,7 +4,8 @@ An insert is a one-page deck kept with the client, not with the report: ``insert
 ``{id, title, after, from, ready, deck, manifest}``. `after` is the slide id of the standard report's page it follows,
 `deck` the page (.pptx, base64) and `manifest` its parts. It belongs to one client: there is no list of inserts to
 manage, and nobody else is touched by a change to it. A page taken from the client's own file still holds what someone
-typed in it, so it is not `ready` until someone says nothing on it changes; until then the client's deck is held back.
+typed in it: its `parts` (otpl/connect.py) are each filled from our data, left as typed or taken off, and until that is
+decided for all of them the client's deck is held back.
 
 Pure: bytes and dicts in, bytes and models out."""
 from __future__ import annotations
@@ -15,6 +16,8 @@ import hashlib
 import io
 from typing import Any
 
+from .analyze import slugify
+from .connect import linked, parts_of
 from .models import Manifest, SlideSpec
 
 MAX_BYTES = 1_000_000  # one page; it travels with every request for the client while it lives in the browser
@@ -44,13 +47,13 @@ def _one_page(prs, keep) -> None:
         remove_shape(sh)
 
 
-def _packed(prs, title: str, source: str, slots: list[dict], spec: dict, tokens: list[str], ready: bool, typed: list[str]) -> dict[str, Any]:
+def _packed(prs, title: str, source: str, slots: list[dict], spec: dict, tokens: list[str], ready: bool) -> dict[str, Any]:
     buf = io.BytesIO()
     prs.save(buf)
     data = buf.getvalue()
     if len(data) > MAX_BYTES:
         raise InsertError(f"“{title}” is too large to insert ({len(data) / 1e6:.1f} MB; the limit is {MAX_BYTES / 1e6:.0f} MB): use smaller pictures")
-    return {"id": hashlib.sha1(data).hexdigest()[:10], "title": title, "from": source, "ready": ready, "typed": typed,
+    return {"id": hashlib.sha1(data).hexdigest()[:10], "title": title, "from": source, "ready": ready,
             "deck": base64.b64encode(data).decode(), "manifest": {"slides": [spec], "slots": slots, "tokens": tokens}}
 
 
@@ -73,7 +76,7 @@ def from_report(template: bytes, m: Manifest, slide_id: int, title: str, source:
                 d["style_map"] = {**{k: v.model_dump(mode="json") for k, v in m.style_map.items()}, **(d["style_map"] or {})}
             slots.append(d)
     spec = next(x for x in m.slides if x.slide_id == slide_id).model_dump(mode="json")
-    return _packed(prs, title, source, slots, {**spec, "section": title}, sorted(t for t in _tokens(page) if not t.startswith("slide.")), True, [])
+    return _packed(prs, title, source, slots, {**spec, "section": title}, sorted(t for t in _tokens(page) if not t.startswith("slide.")), True)
 
 
 def from_file(data: bytes, index: int, title: str, source: str) -> dict[str, Any]:
@@ -87,10 +90,15 @@ def from_file(data: bytes, index: int, title: str, source: str) -> dict[str, Any
     page = slides[index]
     if any(sh.is_placeholder for sh in page.shapes):
         _pin(page)
-    kinds = ["table" if getattr(sh, "has_table", False) and sh.has_table else "chart" if getattr(sh, "has_chart", False) and sh.has_chart else "" for sh in page.shapes]
     _one_page(prs, page)
-    typed = [f"{n} {k}{'s' if n > 1 else ''}" for k in ("table", "chart") if (n := kinds.count(k))]
-    return _packed(prs, title, source, [], {"slide_id": page.slide_id, "section": title}, [], False, typed)
+    out = _packed(prs, title, source, [], {"slide_id": page.slide_id, "section": title}, [], False)
+    parts = parts_of(base64.b64decode(out["deck"]), title, f"{slugify(title)[:40]}_{out['id'][:4]}")
+    return {**out, "parts": parts, "ready": not parts}
+
+
+def page_manifest(ins: dict) -> Manifest:
+    """The insert's page as it will be filled: its own parts, or those connected to our data."""
+    return Manifest.model_validate({**ins["manifest"], "slots": [*(ins["manifest"].get("slots") or []), *(p["slot"] for p in linked(ins))]})
 
 
 def _pin(slide) -> None:
@@ -122,7 +130,7 @@ def manifest_with(m: Manifest, inserts: list[dict]) -> Manifest:
         return m
     out = m.model_copy(deep=True)
     for i in inserts:
-        im = Manifest.model_validate(i["manifest"])
+        im = page_manifest(i)
         out.slides += im.slides
         out.slots += im.slots
         out.tokens = sorted({*out.tokens, *im.tokens})
@@ -134,7 +142,7 @@ def put_in(template: bytes, m: Manifest, inserts: list[dict]) -> tuple[bytes, Ma
     {new id: the insert's own id}, titles whose place in the report is gone)."""
     from pptx import Presentation
 
-    from .ooxml import import_slide
+    from .ooxml import import_slide, remove_shape
     from .shared import fixed_pages
 
     if not inserts:
@@ -148,7 +156,7 @@ def put_in(template: bytes, m: Manifest, inserts: list[dict]) -> tuple[bytes, Ma
     for ins in inserts:
         try:
             src = Presentation(io.BytesIO(base64.b64decode(ins["deck"], validate=True)))
-            im = Manifest.model_validate(ins["manifest"])
+            im = page_manifest(ins)
             page = src.slides[0]
         except (binascii.Error, KeyError, IndexError, ValueError, OSError) as exc:
             raise InsertError(f"the insert “{ins.get('title', '?')}” can't be read") from exc
@@ -159,6 +167,9 @@ def put_in(template: bytes, m: Manifest, inserts: list[dict]) -> tuple[bytes, Ma
         if not found:
             moved.append(ins["title"])
         new = import_slide(prs, page, at)
+        gone = {p["shape_id"] for p in ins.get("parts") or [] if p.get("use") == "off"}
+        for sh in [sh for sh in new.shapes if sh.shape_id in gone]:
+            remove_shape(sh)
         if model is not None:
             _add_furniture(new, model)
         if found:
@@ -181,7 +192,7 @@ def put_in(template: bytes, m: Manifest, inserts: list[dict]) -> tuple[bytes, Ma
 
 def with_insert_data(payload: dict, extra: dict, inserts: list[dict], renamed: dict[str, str]) -> dict:
     """The report's data plus what only the inserts show. The report's own values win where both have one."""
-    slots = {s["id"] for i in inserts for s in i["manifest"].get("slots") or []}
+    slots = {s["id"] for i in inserts for s in [*(i["manifest"].get("slots") or []), *linked(i)]}
     roots = {t.split(".")[0] for i in inserts for t in i["manifest"].get("tokens") or []}
     out = dict(payload)
     for k in (slots | roots) & set(extra):

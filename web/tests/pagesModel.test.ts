@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { difference, inOrder, offTitles, pagesOf, pagesWithoutData, readyWithout, standardOf, type ReportPage } from "../src/pagesModel.ts";
+import { settled, withPart, type Insert, type Part, difference, inOrder, offTitles, pagesOf, pagesWithoutData, readyWithout, standardOf, type ReportPage } from "../src/pagesModel.ts";
 import type { RecItem } from "../src/guidedModel.ts";
 
 const at = (slide_id: number) => ({ slide_id });
@@ -23,7 +23,7 @@ test("a client's own version still belongs to the standard report it came from",
   assert.deepEqual([standardOf({ slug: "q" }), standardOf({ slug: null, key: "q:GBP" }), standardOf({ slug: null, key: "new-report" }), standardOf(null)], ["q", "q", undefined, undefined]);
 });
 
-const ins = (title: string, after: number | null) => ({ id: title, title, from: "x", after, ready: true, typed: [], deck: "", manifest: {} });
+const ins = (title: string, after: number | null) => ({ id: title, title, from: "x", after, ready: true, deck: "", manifest: {} });
 test("what is different for a client is one line", () => {
   assert.equal(difference(pages, [4], [ins("Tax lots", 3)]), "without Funds, with Tax lots");
   assert.equal(difference(pages, [], []), "");
@@ -31,4 +31,16 @@ test("what is different for a client is one line", () => {
 test("an insert comes after its page, and last when that page is gone", () => {
   const order = inOrder(pages, [ins("Lost", 77), ins("A", 3), ins("B", 3)]).map((x) => ("page" in x ? x.page.id : x.insert.title + (x.lost ? "!" : "")));
   assert.deepEqual(order, [1, 2, 3, "A", "B", 4, "Lost!", 5]);
+});
+
+test("a page from their file is ready once every part on it is decided", () => {
+  const part = (id: string, d: Partial<Part> = {}): Part => ({ id, kind: "table", name: "Table", columns: [{ name: "a", label: "A", typed: "1" }, { name: "b", label: "B", typed: "2" }], total: null, slot: {}, use: null, link: null, ...d });
+  assert.equal(settled(part("x", { use: "data", link: { source: "table:t", columns: { a: "p" } } })), false); // B isn't decided
+  assert.equal(settled(part("x", { use: "data", link: { source: "table:t", columns: { a: "p", b: null } } })), true);
+  assert.equal(settled(part("x", { use: "data", link: { source: "table:t", columns: { a: null, b: null } } })), false);
+  assert.equal(settled(part("x", { use: "data", link: { source: "table:t", columns: { a: "p", b: null }, guess: true } })), false); // nobody looked at it yet
+  const i: Insert = { ...ins("T", 3), ready: false, parts: [part("x"), part("y")] };
+  const one = withPart(i, "x", { use: "stays" });
+  assert.equal(one.ready, false);
+  assert.equal(withPart(one, "y", { use: "off" }).ready, true);
 });

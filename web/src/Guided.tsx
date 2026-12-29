@@ -286,7 +286,7 @@ function clientMilestones(c: Ctx): Milestone[] {
     { key: "reports", title: "Choose reports", what: "Recommended from the inventory. Switch off a page this client doesn't want, or insert one of their own.", done: confirmed && sel.length > 0,
       summary: c.busy ? <span className="muted small">checking the data…</span> : <span className="muted small">{sel.length} of {items.length} chosen</span>,
       body: <>
-        <RecList who={cl?.client ?? ""} pagesFor={pagesFor} off={offOf} inserts={insOf} set={(slug, d) => { if (cl) c.p.store.setDetails(cl.id, { ...(d.off && { off: { ...offOf, [slug]: d.off } }), ...(d.inserts && { inserts: { ...insOf, [slug]: d.inserts } }) }); }} items={items} chosen={chosen} setChosen={(x) => { setChosen(x); setConfirmed(false); }} />
+        <RecList client={cl?.id ?? ""} who={cl?.client ?? ""} pagesFor={pagesFor} off={offOf} inserts={insOf} set={(slug, d) => { if (cl) c.p.store.setDetails(cl.id, { ...(d.off && { off: { ...offOf, [slug]: d.off } }), ...(d.inserts && { inserts: { ...insOf, [slug]: d.inserts } }) }); }} items={items} chosen={chosen} setChosen={(x) => { setChosen(x); setConfirmed(false); }} />
         <div className="row"><button disabled={!sel.length} onClick={() => setConfirmed(true)}>{confirmed ? "Chosen ✓" : `Use these ${sel.length} report${sel.length === 1 ? "" : "s"}`}</button>
           <span className="muted small">Ticked to start: every report that's ready, and ones similar clients get that are mostly there.</span></div>
       </>,
@@ -301,7 +301,7 @@ function clientMilestones(c: Ctx): Milestone[] {
       </> : <p className="muted small">Pick a client first.</p> },
     { key: "gaps", title: "Close the data gaps", what: "Fix each missing source once; every report that uses it fills.", done: confirmed && sel.length > 0 && gaps.length === 0 && waiting.length === 0,
       summary: <span className="muted small">{gaps.length || waiting.length ? `${gaps.length + waiting.length} to fix` : sel.length ? "none" : ""}</span>,
-      body: <>{waiting.length > 0 && <p className="sp-warn"><b>{plural(waiting.length, "insert")} still {waiting.length === 1 ? "shows" : "show"} what was typed in the client's file:</b> {waiting.join(", ")}. Decks with {waiting.length === 1 ? "it" : "them"} are held back. Settle it under Choose reports, Change pages.</p>}{gaps.length === 0 ? (waiting.length ? null : <p className="small good">Nothing missing: the chosen reports fill completely for {cl?.client}.</p>) : <SourceGaps gaps={gaps} who={cl?.client ?? ""} />}</>,
+      body: <>{waiting.length > 0 && <p className="sp-warn"><b>{plural(waiting.length, "insert")} still {waiting.length === 1 ? "shows" : "show"} what was typed in the client's file:</b> {waiting.join(", ")}. Decks with {waiting.length === 1 ? "it" : "them"} are held back. Say what fills {waiting.length === 1 ? "it" : "them"} under Choose reports, Change pages.</p>}{gaps.length === 0 ? (waiting.length ? null : <p className="small good">Nothing missing: the chosen reports fill completely for {cl?.client}.</p>) : <SourceGaps gaps={gaps} who={cl?.client ?? ""} />}</>,
     },
     { key: "preview", title: "Preview the first deck", what: "Open a report with this client's data and check it.", done: false,
       summary: null,
@@ -359,7 +359,7 @@ function useChosen(rec: { client: Client; items: RecItem[] } | null): [Set<strin
   return [chosen, setChosen];
 }
 
-function RecList({ items: all, chosen, setChosen, who, pagesFor, off, inserts, set }: { who: string; pagesFor: (slug: string) => ReportPage[]; off: Record<string, number[]>; inserts: Record<string, Insert[]>; set: (slug: string, d: { off?: number[]; inserts?: Insert[] }) => void; items: RecItem[]; chosen: Set<string>; setChosen: (s: Set<string>) => void }) {
+function RecList({ client, items: all, chosen, setChosen, who, pagesFor, off, inserts, set }: { client: string; who: string; pagesFor: (slug: string) => ReportPage[]; off: Record<string, number[]>; inserts: Record<string, Insert[]>; set: (slug: string, d: { off?: number[]; inserts?: Insert[] }) => void; items: RecItem[]; chosen: Set<string>; setChosen: (s: Set<string>) => void }) {
   const toggle = (slug: string) => { const n = new Set(chosen); if (n.has(slug)) n.delete(slug); else n.add(slug); setChosen(n); };
   const [more, setMore] = useState(false);
   const [picking, setPicking] = useState("");
@@ -381,7 +381,7 @@ function RecList({ items: all, chosen, setChosen, who, pagesFor, off, inserts, s
             </label>
             {chosen.has(i.slug) && <div className="gj-pages small">{difference(pagesFor(i.slug), off[i.slug], inserts[i.slug]) ? <b>{difference(pagesFor(i.slug), off[i.slug], inserts[i.slug]).replace(/^./, (x) => x.toUpperCase())}</b> : "All pages"}{" "}
               <button className="link small" aria-expanded={picking === i.slug} aria-label={`Change the pages of ${i.name}`} onClick={() => setPicking(picking === i.slug ? "" : i.slug)}>{picking === i.slug ? "Done" : "Change pages"}</button>
-              {picking === i.slug && <ClientPages report={i.slug} pages={pagesFor(i.slug)} off={off[i.slug] ?? []} inserts={inserts[i.slug] ?? []} set={(d) => set(i.slug, d)} who={who} noData={pagesWithoutData(all.find((x) => x.slug === i.slug)!, pagesFor(i.slug))} />}</div>}
+              {picking === i.slug && <ClientPages client={client} report={i.slug} pages={pagesFor(i.slug)} off={off[i.slug] ?? []} inserts={inserts[i.slug] ?? []} set={(d) => set(i.slug, d)} who={who} noData={pagesWithoutData(all.find((x) => x.slug === i.slug)!, pagesFor(i.slug))} />}</div>}
           </li>
         );
       })}

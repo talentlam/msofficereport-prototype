@@ -4,7 +4,23 @@ import type { RecItem } from "./guidedModel";
 
 export type ReportPage = { id: number; title: string; fixed: "cover" | "contents" | "disclosures" | null; fields: string[] };
 /** A page of the client's own, put into the standard report after one of its pages. The page itself (`deck`) is kept with the client. */
-export type Insert = { id: string; title: string; from: string; after: number | null; ready: boolean; typed: string[]; deck: string; manifest: unknown };
+export type Insert = { id: string; title: string; from: string; after: number | null; ready: boolean; parts?: Part[]; deck: string; manifest: unknown };
+/** Something on a page from the client's file that can change, and what was decided about it (otpl/connect.py). */
+export type Part = { id: string; kind: "table" | "chart" | "text" | "picture" | "group"; name: string; columns: { name: string; label: string; typed: string }[];
+  total: { label: string; adds: string[] } | null; slot: unknown; use: "data" | "stays" | "off" | null; link: Link | null };
+export type Link = { source: string; columns?: Record<string, string | null>; where?: { column: string; value: string } | null; total?: string[]; guess?: boolean };
+/** Decided: it stays, comes off, or every column says where it comes from (null: left blank). */
+export function settled(p: Part): boolean {
+  if (p.use === "stays" || p.use === "off") return true;
+  if (p.use !== "data" || !p.link?.source || p.link.guess) return false; // a guess waits for someone to look at it
+  const cols = p.link.columns ?? {};
+  return p.kind === "text" || (p.columns.every((c) => c.name in cols) && Object.values(cols).some(Boolean));
+}
+/** The insert with one part changed; it is ready once every part is decided. */
+export function withPart(i: Insert, id: string, d: Partial<Part>): Insert {
+  const parts = (i.parts ?? []).map((p) => (p.id === id ? { ...p, ...d } : p));
+  return { ...i, parts, ready: parts.every(settled) };
+}
 type AnyManifest = { slides?: { slide_id: number; section?: string | null }[]; slots?: { id: string; type: string; locator: { slide_id: number } }[]; shared?: { cover?: { slide_id: number } | null; disclosures?: { slot: string } | null } | null };
 
 /** The open report's pages, named as in its contents page. */

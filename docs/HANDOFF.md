@@ -296,8 +296,8 @@ report (the deck open in the editor) or for a client (the demo inventory).
 - **Client request flow** (`docs/ONBOARDING-FLOW.md`; the product owner said to build the comparison): read the
   client's sample, match it page by page to our reports, start from the closest, build only what's new. **Step 1 is
   built** ("From a client's sample"): `otpl/compare.py` (matching, `suggest`), `otpl/api_requests.py` (`/api/requests/*`),
-  `otpl/sample_requests.py` (made-up samples), UI `web/src/Compare.tsx`, `compareModel.ts`. **Not built:** connecting
-  an inserted page to data, assembling a custom report, the stop on typed values, one door for requests, library reports instead of the demo ones; so the
+  `otpl/sample_requests.py` (made-up samples), UI `web/src/Compare.tsx`, `compareModel.ts`. **Not built:** assembling
+  a custom report, the stop on typed values, one door for requests, library reports instead of the demo ones; so the
   outcome is a to-do list to copy, not an assembled deck.
   - **First decision** (`firstLook`, `decideKind` in `compareModel.ts`): close enough to a standard report, or custom, decided
     before any page. The product owner's four kinds: **standard**, **standard with pages turned off**, **standard with inserts**, **custom** with the standard cover, contents and disclosures. Use these words.
@@ -357,8 +357,17 @@ report (the deck open in the editor) or for a client (the demo inventory).
   (about 40 KB, 1 MB at most). Order in `render_with`: `put_in`, then `leave_out`, `compose`, `engine.render`.
   - A lent page is a copy: later changes to the report it came from don't reach it. Its data still does, by field name
     (`Pages.data`, `estate.insert_data`); a part whose id the report already has is renamed and filled from the same field.
-  - A page from the client's file has no connected parts. `ready` is false until someone confirms nothing changes; the deck is
-    an error, and `impact` lists the client as `waiting` instead of testing them, so they don't block everyone's release.
+  - A page from the client's file comes with `parts` (`otpl/connect.py`): each table, chart, text box or picture is filled from
+    our data (`link`), stays as typed, or comes off. Undecided parts make the deck an error (`insert_typed`), and `impact`
+    lists the client as `waiting` instead of testing them, so they don't block everyone's release.
+  - A guessed link has `guess: true` and doesn't count as decided until someone confirms it. Keep that: a wrong guess would
+    otherwise send wrong numbers without anyone having looked.
+  - A link holds names only and `connect.rule` writes the query, with every column checked against the table. Never accept a query from the browser here.
+  - The engine keeps a typed cell when the row doesn't mention its column (that is how a typed "Total" label survives), so
+    `connect.every_cell` sends null for every empty cell. Without it the client's old figure stays in the deck.
+  - Sources are our tables (`table:`), what already fills our reports (`field:`, with worked-out columns and totals) and
+    commentaries (`text:`). `tax_lots` is a demo table no report of ours shows. `$8k` is written `$8,000`: there is no short-money formatter.
+  - Not built: several figures in one text box, filling pictures or grouped shapes, worked-out columns (ask for them in the data), and transposed or scatter charts.
   - Footer, date and page number are taken off the insert and copied from the report's own first page, by shape name
     (`footer`, `page_number`) or placeholder type. A deck with other names keeps the insert without a footer.
   - `ooxml.import_slide` copies charts, pictures and links; SmartArt, video and embedded files are refused when adding.

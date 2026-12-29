@@ -44,7 +44,7 @@ export function ReportBar({ origin, edited, store, viewer, setClient, setOn, rel
         <button className={edited || origin.kind === "new" ? "" : "secondary"} onClick={goRelease}>{origin.kind === "new" ? "Choose who receives it" : edited ? "Release the changes" : "Who gets it"}</button>
         {std && c && <span>{diff ? <b>{diff.replace(/^./, (x) => x.toUpperCase())}</b> : "All pages"} <button className="link small" aria-expanded={picking} onClick={() => setPicking(!picking)}>{picking ? "Done" : "Change pages"}</button></span>}
       </div>}
-      {!release && picking && std && c && <ClientPages report={std} pages={pages} off={off} inserts={inserts} who={c.name} set={(d) => setMine({ ...(d.off && { off: { ...c.off, [std]: d.off } }), ...(d.inserts && { inserts: { ...c.inserts, [std]: d.inserts } }) })} />}
+      {!release && picking && std && c && <ClientPages client={c.id} report={std} pages={pages} off={off} inserts={inserts} who={c.name} set={(d) => setMine({ ...(d.off && { off: { ...c.off, [std]: d.off } }), ...(d.inserts && { inserts: { ...c.inserts, [std]: d.inserts } }) })} />}
     </section>
   );
 }

@@ -883,3 +883,4 @@ button.good { color: #fff; }
 @media (max-width: 700px) { .cp-ways { grid-template-columns: 1fr; } }
 .po-ins { border-left: 3px solid var(--accent); padding: 4px 10px; margin: 4px 0; font-size: 13px; } .po-ins .row { gap: 8px; align-items: center; flex-wrap: wrap; } .po-ins select { width: auto; } .po-ins p { margin: 2px 0; } .po-wait { color: #92400e; }
 .sp-off ul { margin: 6px 0 0; padding-left: 18px; }
+.id-part { border-top: 1px solid var(--line, #e5e7eb); padding: 6px 0; } .id .row { gap: 8px; align-items: center; flex-wrap: wrap; } .id select { width: auto; max-width: 260px; } .id-cols { font-size: 12.5px; margin: 6px 0; border-collapse: collapse; } .id-cols th { text-align: left; font-weight: 600; } .id-cols th, .id-cols td { padding: 3px 14px 3px 0; } .id-cols select { padding: 3px 6px; }

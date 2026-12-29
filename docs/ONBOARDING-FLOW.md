@@ -115,8 +115,9 @@ investment report, without Transactions"), not a setting on each page.
 1. **Built:** compare a sample with our reports, and the page-by-page screen (`otpl/compare.py`, `web/src/Compare.tsx`).
 2. **Built:** the first decision, and pages of a standard report switched off for a client (`otpl/shared.py`,
    `web/src/ClientPages.tsx`).
-3. **Built:** standard with inserts (`otpl/inserts.py`, `web/src/ClientPages.tsx`). Open: connecting an inserted page from
-   the client's file to data. Until then it holds back that client's deck, unless someone confirms nothing on it changes.
+3. **Built:** standard with inserts (`otpl/inserts.py`, `web/src/ClientPages.tsx`). A page
+   from the client's file is filled from our data part by part (`otpl/connect.py`, `web/src/InsertData.tsx`): the app guesses the
+   source, a person confirms it, and the client's deck is held back until every part on the page is decided.
 4. The stop on typed values.
 5. One door for client requests; then the library's reports in place of the demo ones.
 

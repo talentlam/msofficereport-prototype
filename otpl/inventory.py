@@ -44,7 +44,7 @@ CLIENTS: list[dict[str, Any]] = [
     {"id": "CPF", "client": "Contoso Pension Fund", "name": "Contoso Liability-Driven Portfolio", "segment": "Pension", "new": True,
      "like": "GGP", "benchmark": "BM-GROWTH", "tables": ["portfolios", "allocation", "holdings", "performance", "returns", "bonds"]},
     {"id": "FCT", "client": "Fabrikam Charitable Trust", "name": "Fabrikam Endowment Portfolio", "segment": "Foundation", "new": True,
-     "like": "GBP", "benchmark": None, "tables": ["portfolios", "allocation", "transactions", "commentary", "ledger", "lots", "fees", *(t for t in PACK_TABLES if t.startswith("e") and t != "equity_facts")]},
+     "like": "GBP", "benchmark": None, "tables": ["portfolios", "allocation", "transactions", "commentary", "ledger", "lots", "tax_lots", "fees", *(t for t in PACK_TABLES if t.startswith("e") and t != "equity_facts")]},
 ]
 
 
