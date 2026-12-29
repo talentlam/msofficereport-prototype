@@ -12,11 +12,13 @@ const human = (s: string) => s.replace(/_/g, " ").replace(/^./, (x) => x.toUpper
 export function InsertData({ insert, client, who, set }: { insert: Insert; client: string; who: string; set: (i: Insert) => void }) {
   const parts = insert.parts ?? [], left = parts.filter((p) => !settled(p));
   const [open, setOpen] = useState(left.length > 0);
+  const now = useRef(insert); now.current = insert; // two parts can be guessed before the first is drawn: neither may undo the other
+  const put = (id: string, d: Partial<Part>) => { now.current = withPart(now.current, id, d); set(now.current); };
   return (<div className="id">
     <div className="row">{left.length ? <Badge tone="warn">{`${left.length} to decide`}</Badge> : <Badge tone="good">Ready</Badge>}
       <span className="small">{left.length ? <>Still as typed in their file, so {who}'s deck is held back.</> : names(parts.map((p) => `${p.name.replace(/^Text “.*/, "Text")} ${p.use === "data" ? "filled from our data" : p.use === "off" ? "taken off" : "stays as typed"}`))}</span>
       <button className="link small" aria-expanded={open} aria-label={`What fills ${insert.title}`} onClick={() => setOpen(!open)}>{open ? "Hide" : "Change"}</button></div>
-    {open && parts.map((p) => <PartRow key={p.id} part={p} title={insert.title} client={client} who={who} set={(d) => set(withPart(insert, p.id, d))} />)}
+    {open && parts.map((p) => <PartRow key={p.id} part={p} title={insert.title} client={client} who={who} set={(d) => put(p.id, d)} />)}
   </div>);
 }
 

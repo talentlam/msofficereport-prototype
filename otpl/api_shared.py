@@ -343,7 +343,7 @@ async def try_ep(client: str = Form(..., description="A client id, or their deta
     out: dict[str, Any] = {
         "client": {k: c.get(k) for k in ("id", "name")}, "on": day, "ok": after_rep.ok, "slides": after_rep.slides_out,
         "slides_before": before[1].slides_out if before else None,
-        "problems": list(dict.fromkeys(f.message for f in after_rep.findings if f.level == "error"))[:8],
+        "problems": _problems(after_rep.findings),
         "warnings": list(dict.fromkeys(f.message for f in after_rep.findings if f.level == "warning"))[:8],
         "used": after_used, "changed": _changed(a_before["slides"], a_after["slides"], _signatures(before[0]), _signatures(after_deck)) if before else [],
     }
@@ -353,6 +353,14 @@ async def try_ep(client: str = Form(..., description="A client id, or their deta
         if before:
             out["before"] = {"slides": a_before["slides"], "slide_size": a_before["slide_size"], "file_b64": base64.b64encode(before[0]).decode()}
     return out
+
+
+def _problems(findings: list) -> list[str]:
+    """What is wrong with a deck, each thing once and in words: a part without data is reported by the contract and by the page."""
+    empty = [f.slot for f in findings if f.level == "error" and f.code == "slot_missing" and f.slot]
+    out = [f"There is no data for {s.replace('_', ' ')}" for s in empty]
+    out += [f.message for f in findings if f.level == "error" and f.slot not in empty and not any(f.message == f"(root): '{s}' is a required property" for s in empty)]
+    return list(dict.fromkeys(out))[:8]
 
 
 def _merge(a: dict, b: dict) -> dict:

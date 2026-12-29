@@ -1,4 +1,6 @@
 /** A client's sample beside our reports: the pure part. Matching and the suggested start come from the server (otpl/compare.py). */
+import type { Insert } from "./pagesModel";
+
 export type Near = { key: string; score: number; both?: string[]; theirs_only?: string[] };
 export type SamplePage = { slide: number; title: string; shared: "cover" | "contents" | "disclosures" | null; closest: Near[]; match: "sure" | "check" | "none"; picture: boolean };
 export type OurPage = { key: string; title: string; reports: string[]; report: string; slide: number };
@@ -6,10 +8,13 @@ export type Comparison = { pages: SamplePage[]; slide_size: [number, number]; ou
 export type Choice = { use: "ours" | "theirs" | "out"; key?: string };
 export type Choices = Record<number, Choice>;
 export type Suggestion = { start: "standard" | "ours" | "sample" | null; report: { slug: string; name: string; covers: number[]; extra: string[]; extra_ids: number[] } | null; wanted: number;
-  lend: string[]; inserts: { slide: number; report: string | null; page: number; after: number | null }[]; build: number[]; missing_data: { key: string; fields: string[]; fix: string[] }[] | null };
+  lend: string[]; inserts: { slide: number; report: string | null; page: number; after: number | null }[]; build: number[]; pages: CustomPage[]; missing_data: { key: string; fields: string[]; fix: string[] }[] | null };
+/** One page of a custom report, in the client's order: ours (a report and its page), or theirs (`report` null, the page counted from 0). */
+export type CustomPage = { slide: number; report: string | null; page: number };
 /** One comparison in progress; `also` are the cover-like pages someone wants compared after all. */
 export type Compared = { file: File; name: string; res: Comparison; choices: Choices; also: number[];
-  kind?: "standard" | "custom" }; // the first decision: start from a standard report, or make a custom one
+  kind?: "standard" | "custom"; // the first decision: start from a standard report, or make a custom one
+  own?: { name: string; pages: Record<number, Insert> } }; // the custom report being put together: its name, and their pages by where they are in the file
 
 export function pageName(p: SamplePage): string { return p.title || `Page ${p.slide + 1} (no title)`; }
 
@@ -70,16 +75,22 @@ export function outcome(s: Suggestion, c: Compared, reportName: (slug: string) =
   const todo: Outcome["todo"] = [];
   const add = (label: string, items: string[]) => { if (items.length) todo.push({ label, items }); };
   if (s.start === "ours") add("Inserted, from our other reports", s.lend.map((k) => `${title(k)} (${reportName(ours.get(k)!.report)})`));
-  if (s.start === "sample") add("Pages we already have, with their data", Object.values(c.choices).filter((v) => v.use === "ours").map((v) => `${title(v.key!)} (${reportName(ours.get(v.key!)!.report)})`));
-  if (s.start !== "standard") add(s.start === "ours" ? "Inserted, from their file" : "Build new, like theirs", s.build.map(page));
+  if (s.start === "sample") add("Our pages, with their data", Object.values(c.choices).filter((v) => v.use === "ours").map((v) => `${title(v.key!)} (${reportName(ours.get(v.key!)!.report)})`));
+  if (s.start !== "standard") add(s.start === "ours" ? "Inserted, from their file" : "Their pages, filled from our data", s.build.map(page));
   const off = s.report?.extra.filter((k) => !keep.includes(k)).map(title) ?? [];
   if (s.start !== "sample") { add(SWITCHED_OFF, off); add("They also get", s.report!.extra.filter((k) => keep.includes(k)).map(title)); }
   add("Data this client doesn't have yet", (s.missing_data ?? []).map((m) => `${title(m.key)}: ${list(m.fix.map(sourceName))}`));
   const pages = (k: number) => `${k} page${k === 1 ? "" : "s"}`;
   if (s.start === "standard") return { title: `Send the standard ${s.report!.name}${off.length ? `, without ${list(off)}` : ""}`, why: s.wanted === 1 ? "It has the page they asked for, so there is no extra report to look after." : `It has all ${pages(s.wanted)} they asked for, so there is no extra report to look after.`, todo, without: [] };
   if (s.start === "ours") return { title: `Send the standard ${s.report!.name} with ${without.length} insert${without.length === 1 ? "" : "s"}${off.length ? `, without ${list(off)}` : ""}`, why: `It has ${n} of the ${pages(s.wanted)} they asked for. Those stay ours and keep getting our changes. ${list(without)} ${without.length === 1 ? "is" : "are"} put in for this client only.`, todo, without };
-  return { title: "Make them a custom report, with our cover, contents and disclosures", why: c.kind === "custom" && s.report ? `You chose to start from their sample. ${s.report.name} has ${n} of the ${pages(s.wanted)} they asked for.` : s.report ? `Our closest report, ${s.report.name}, has only ${n} of the ${pages(s.wanted)} they asked for.` : "None of our reports has a page they asked for.", todo, without };
+  return { title: "Make them a custom report, with our cover, contents and disclosures", why: c.kind === "custom" && s.report ? `${s.report.name} has ${n} of the ${pages(s.wanted)} they asked for.` : s.report ? `Our closest report, ${s.report.name}, has only ${n} of the ${pages(s.wanted)} they asked for.` : "None of our reports has a page they asked for.", todo, without };
 }
 export function outcomeText(o: Outcome, who: string): string {
   return [`${who ? `${who}: ` : ""}${o.title}. ${o.why}`, ...o.todo.map((t) => `${t.label}:\n${t.items.map((i) => `- ${i}`).join("\n")}`)].join("\n\n");
+}
+
+/** What a custom report is called to start with: the sample's name, tidied. */
+export function reportNameOf(file: string): string {
+  const t = file.replace(/\.pptx$/i, "").replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
+  return t.charAt(0).toUpperCase() + t.slice(1);
 }

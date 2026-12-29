@@ -15,6 +15,7 @@ import { DagGraph } from "./DagGraph";
 import { DagPull } from "./DagPull";
 import { DagRecipe } from "./DagRecipe";
 import { GuidedStep, type Start } from "./Guided";
+import type { OwnReport } from "./CustomReport";
 import type { Compared } from "./compareModel";
 import { LiveReports, ReportBar, SharedCard, SharedStrip, useResolved, WhyList } from "./ReportShared";
 import { ReleaseStep } from "./Release";
@@ -220,11 +221,21 @@ export default function App() {
   }
 
   const open = { manifest, bindings };
-  /** A new report from a file, whatever is open now (uploading normally means a new version of the open report). */
-  async function openSample(f: File) {
+  /** One client's own report, put together from the pages chosen in the comparison, opened like any other. */
+  async function makeOwn(o: OwnReport) {
     if (!mayLeave()) return;
-    setGuidedPrefer(null); setBindings(""); setDataWb(null); setLink(null); setPast([]); setFuture([]); setStep("template");
-    await uploadTemplate(f, null);
+    const r = await postForm("/api/requests/assemble", { name: o.name, client: o.client, pages: new File([JSON.stringify(o.pages)], "pages.json", { type: "application/json" }) });
+    const fname = `${r.manifest.template}.pptx`;
+    const t = r.template_b64 ? b64ToFile(r.template_b64, fname, PPTX) : new File([await getBlob(r.download)], fname, { type: PPTX });
+    const a = await postForm("/api/analyze", { template: t, name: r.manifest.template });
+    const c = await findClient(o.client);
+    setError(null); setGuidedPrefer(null); setPast([]); setFuture([]); setLink(null); setSampleV2(null);
+    setTemplate(t); setAnalysis(a); setManifest(r.manifest); setPayload(r.payload); setBindings(r.bindings); setDataWb(b64ToFile(r.data_b64, "inventory-data.xlsx", XLSX));
+    opened({ slug: null, name: o.name, kind: "new", clients: 0, key: `${o.name} for ${o.who}`, aud: { clients: [o.client] }, names: { [o.client]: o.who } }, t, r.manifest, r.bindings, c);
+    setStep("template");
+    const open = [...r.todo, ...r.empty].map((f: string) => fieldLabel(f).toLowerCase());
+    setNotice(`Put together for ${o.who}, with our cover, contents and disclosures.${open.length ? ` Still without data: ${open.join(", ")}. Connect ${open.length === 1 ? "it" : "them"} on 2 · Data; until then the deck is held back.` : " Every part has its data."}`);
+    setNoticeAction(null);
   }
 
   async function uploadTemplate(f: File, manifest: Json = open.manifest) {
@@ -355,9 +366,11 @@ export default function App() {
       const k = await openVersionFile(`${key}:${v}`);
       if (!k) throw new Error("That version's file isn't in this browser");
       const a = await postForm("/api/analyze", { template: k.template, name: k.manifest.template });
-      setTemplate(k.template); setAnalysis(a); setManifest(k.manifest); setBindings(k.bindings); setPayload(k.payload); setStep("template"); setOrigin(o); setReleased(null);
+      setTemplate(k.template); setAnalysis(a); setManifest(k.manifest); setBindings(k.bindings); setPayload(k.payload); setDataWb(k.data ?? null); setStep("template"); setOrigin(o); setReleased(null);
       setBaseline({ template: k.template, manifest: JSON.stringify(k.manifest), bindings: k.bindings });
       const r = store.releases[key]?.find((x) => x.v === v);
+      const only = o?.names && o.aud?.clients?.length === 1 ? await findClient(o.aud.clients[0]) : null; // one client's own report: show it as theirs
+      if (only) setViewer((w) => ({ ...w, client: only }));
       if (r) setViewer((w) => ({ ...w, on: r.effective > w.on ? r.effective : w.on }));
       setNotice(`Opened version ${v}${r ? `, which starts ${day(r.effective)}. The previews are dated that day` : ""}.`);
     });
@@ -449,7 +462,7 @@ export default function App() {
               takeBack={(v) => {
                 store.dropRelease(reportKey, v);
                 if (released?.r.v === v) released.back(); // the change is a draft again
-                else if (v === 1 && origin.slug === null) setOrigin({ ...origin, kind: "new", clients: 0, who: undefined, aud: undefined });
+                else if (v === 1 && origin.slug === null) setOrigin({ ...origin, kind: "new", clients: 0, who: undefined });
                 setReleased(null);
               }}
               onReleased={(r, o) => {
@@ -489,7 +502,7 @@ export default function App() {
           )}
           {(step === "guided" || (step === "shared" && wordingFor)) && (<div hidden={step !== "guided"}>
             <GuidedStep store={store} addWording={(c, on, reports) => void addWording(c, on, reports)} prefer={guidedPrefer} manifest={manifest} analysis={analysis} bindings={bindings} dataWb={dataWb} payload={payload} deckName={template?.name?.replace(/\.pptx$/i, "")}
-              loadSample={loadSample} openReport={openReport} openOwn={openOwn} compared={compared} setCompared={setCompared} openSample={(f) => void openSample(f)}
+              loadSample={loadSample} openReport={openReport} openOwn={openOwn} compared={compared} setCompared={setCompared} makeOwn={makeOwn}
               go={(to, sub) => {
                 if (to === "guided-client") { setGuidedPrefer((g) => ({ start: "client", n: (g?.n ?? 0) + 1 })); return; }
                 setStep(to as Step);

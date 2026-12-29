@@ -19,7 +19,7 @@ export type Impact = { on: string; clients: number; decks: number; all_clients: 
   groups: Group[]; cannot_tell: { count: number; sample: { id: string; name: string; missing: string[] }[] } };
 /** What the open report is: one from the inventory (standard or custom), or a new one nobody receives yet. */
 export type Origin = { slug: string | null; name: string; kind: "standard" | "custom" | "new"; clients: number; who?: string[];
-  key?: string; aud?: Audience }; // a report started here: where its versions are kept, and who was chosen
+  key?: string; aud?: Audience; names?: Record<string, string> }; // a report started here: where its versions are kept, and who was chosen
 
 export function todayIso(d = new Date()): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;

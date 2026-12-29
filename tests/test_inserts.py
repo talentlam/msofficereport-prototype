@@ -332,9 +332,6 @@ def test_their_total_row_starts_with_what_adds_up_or_what_our_total_has():
     part = {"id": "p", "kind": "table", "total": total, "columns": [{"name": "a", "label": "Security"}, {"name": "b", "label": "Cost"}, {"name": "c", "label": "Weight"}]}
     source = {"id": "table:x", "name": "X", "columns": ["security", "cost", "weight"]}
     assert K.totals(part, source) == ["b"] and K.totals(part, {**source, "total": ["cost", "weight"]}) == ["b", "c"]
-    mine = K.from_rows(part, {"source": "field:x", "columns": {"a": "security", "b": "cost", "c": "weight"}, "total": ["b"]},
-                       [{"row_type": "group0", "security": "g"}, {"row_type": "detail", "security": "X", "cost": 1, "weight": .5}, {"row_type": "total", "cost": 1, "weight": .5}])
-    assert K.every_cell(part, mine) == [{"row_type": "detail", "a": "X", "b": 1, "c": .5}, {"row_type": "total", "a": "Total", "b": 1, "c": None}]
 
 
 def test_a_value_missing_in_our_data_never_leaves_the_typed_one(theirs, monkeypatch):
@@ -352,3 +349,25 @@ def test_a_client_with_incomplete_data_still_gets_all_the_data_there_is():
     assert "bond_holdings" not in fct and "performance_chart" not in fct  # no data, so not there: never another client's
     whole = E.insert_data(E.client("GBP"), ACC)
     assert fct.keys() <= whole.keys()
+
+
+def test_what_fills_our_reports_can_fill_their_page_with_the_same_rows():
+    """Every table and chart of ours, taken over whole: the same values in the same order, group rows aside."""
+    from otpl import connect as K
+
+    c, data = E.client("GBP"), E.data_for(E.client("GBP"))
+    names = [k for k, v in E.report_rules()["fields"].items() if K.usable(v)]
+    assert len(names) > 25 and "fund_comparison" not in names  # a transposed table can't
+    for k in names:
+        cols, chart = E._shown(k), k.endswith("_chart") or "category" in data[k][0]
+        part = {"id": "p", "kind": "chart" if chart else "table", "total": None if chart else {"label": "All", "adds": [], "row_type": "total"}, "columns": [{"name": f"x {n}", "label": n} for n in cols], "slot": {}}
+        link = {"source": f"field:{k}", "columns": {f"x {n}": n for n in cols}, "total": [f"x {n}" for n in cols if all(isinstance(r.get(n), (int, float, type(None))) for r in data[k])]}
+        got = E.link_value(c, part, link)
+        rows = [r for r in data[k] if (r.get("row_type") or "detail") in ("detail", "total")]
+        assert len(got) == len(rows) or not any(r.get("row_type") == "total" for r in rows), k  # one without a total gets one
+        for g, r in zip(got, rows):
+            assert (g.get("row_type") == "total") == (r.get("row_type") == "total"), k
+            for n in cols[1:]:
+                if n in r and (r.get("row_type") != "total" or f"x {n}" in link["total"]):
+                    assert g[f"x {n}"] == r[n], (k, n)
+            assert str(g[f"x {cols[0]}"]) == ("All" if r.get("row_type") == "total" else str(r.get(cols[0], g[f"x {cols[0]}"]))), k

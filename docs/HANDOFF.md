@@ -296,9 +296,8 @@ report (the deck open in the editor) or for a client (the demo inventory).
 - **Client request flow** (`docs/ONBOARDING-FLOW.md`; the product owner said to build the comparison): read the
   client's sample, match it page by page to our reports, start from the closest, build only what's new. **Step 1 is
   built** ("From a client's sample"): `otpl/compare.py` (matching, `suggest`), `otpl/api_requests.py` (`/api/requests/*`),
-  `otpl/sample_requests.py` (made-up samples), UI `web/src/Compare.tsx`, `compareModel.ts`. **Not built:** assembling
-  a custom report, the stop on typed values, one door for requests, library reports instead of the demo ones; so the
-  outcome is a to-do list to copy, not an assembled deck.
+  `otpl/sample_requests.py` (made-up samples), UI `web/src/Compare.tsx`, `compareModel.ts`. **Not built:** the
+  stop on typed values, one door for requests, library reports instead of the demo ones.
   - **First decision** (`firstLook`, `decideKind` in `compareModel.ts`): close enough to a standard report, or custom, decided
     before any page. The product owner's four kinds: **standard**, **standard with pages turned off**, **standard with inserts**, **custom** with the standard cover, contents and disclosures. Use these words.
   - The comparison lives in `App` state: it survives opening a report, not a reload. The sample is never stored.
@@ -372,6 +371,17 @@ report (the deck open in the editor) or for a client (the demo inventory).
     (`footer`, `page_number`) or placeholder type. A deck with other names keeps the insert without a footer.
   - `ooxml.import_slide` copies charts, pictures and links; SmartArt, video and embedded files are refused when adding.
   - Inserts live in the browser's storage (about 5 MB in all). Move them to the server with the other client details.
+- **Custom report** (`otpl/custom.py`, `/api/requests/assemble`, UI `web/src/CustomReport.tsx`): `packs.frame` (cover, contents,
+  disclosures) with the chosen pages put in by `inserts.put_in`, in the order of the client's file. What comes out is an ordinary new
+  report (template, manifest, data connections) with `origin.aud` set to that client; nothing ties it to the inserts it was made from.
+  - Parts of their pages get a readable name (`ten_largest_positions`), never one our own data goes by: `/api/clients/{id}/data` is
+    merged into the open report by name and would overwrite it.
+  - A part nobody connected becomes a required field without data, so the deck fails until it has some. The editor must not fill it with the
+    typed values as an upload does, or it would pass unseen. A picture nobody decided about stops the assembly.
+  - `connect.rule` and `field_rule` write the same query for an insert and a custom report (`estate.link_rule`); a `field:` source reuses
+    our report's own query. `test_what_fills_our_reports_can_fill_their_page_with_the_same_rows` compares every one of them.
+  - A transposed table of ours (`fund_comparison`) can't fill a page of theirs. Pages must have our page size (16:9).
+  - Changing which pages are in it means putting it together again from the comparison, or editing the deck in PowerPoint and uploading it.
 - `audience: {"clients": []}` is nobody; `{}` is everybody. Approval needs a passing test of the same content hash.
 - A new draft starts from the latest approved version, including a scheduled one, or it would undo it.
 - A shared cover adds its own placeholders to `manifest.tokens`; re-analysis must keep them (`_carry_shared`).

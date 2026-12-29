@@ -68,3 +68,9 @@ export function pagesWithoutData(item: RecItem, pages: ReportPage[]): Set<number
   const bad = new Set(item.readiness.needs.filter((n) => !n.ok).map((n) => n.field));
   return new Set(pages.filter((p) => !p.fixed && p.fields.some((f) => bad.has(f))).map((p) => p.id));
 }
+/** What still has to be said about their pages. `must`: a picture or the like that data can't fill, so it has to stay or come off
+ *  before the report can be made. `later`: parts without data; the report can be made, and is held back until they have some. */
+export function undecided(pages: Insert[]): { must: string[]; later: string[] } {
+  const open = pages.flatMap((i) => (i.parts ?? []).filter((p) => !settled(p)).map((p) => ({ title: i.title, p })));
+  return { must: [...new Set(open.filter((x) => !x.p.slot).map((x) => x.title))], later: [...new Set(open.filter((x) => x.p.slot).map((x) => x.title))] };
+}

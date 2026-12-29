@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { settled, withPart, type Insert, type Part, difference, inOrder, offTitles, pagesOf, pagesWithoutData, readyWithout, standardOf, type ReportPage } from "../src/pagesModel.ts";
+import { settled, withPart, type Insert, type Part, difference, inOrder, offTitles, pagesOf, pagesWithoutData, readyWithout, standardOf, type ReportPage, undecided } from "../src/pagesModel.ts";
 import type { RecItem } from "../src/guidedModel.ts";
 
 const at = (slide_id: number) => ({ slide_id });
@@ -43,4 +43,10 @@ test("a page from their file is ready once every part on it is decided", () => {
   const one = withPart(i, "x", { use: "stays" });
   assert.equal(one.ready, false);
   assert.equal(withPart(one, "y", { use: "off" }).ready, true);
+});
+
+test("a custom report can be made with parts still without data, but not with a picture nobody decided about", () => {
+  const part = (d: object) => ({ id: "p", shape_id: 1, kind: "table", name: "Table", columns: [], total: null, slot: {}, use: null, link: null, ...d });
+  const page = (title: string, ...parts: object[]) => ({ id: title, title, from: "x", ready: false, after: null, deck: "", manifest: {}, parts }) as never;
+  assert.deepEqual(undecided([page("A", part({}), part({ use: "stays" })), page("B", part({ slot: null })), page("C", part({ use: "off", slot: null }))]), { must: ["B"], later: ["A"] });
 });

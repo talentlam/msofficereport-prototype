@@ -31,8 +31,9 @@ export function ReportBar({ origin, edited, store, viewer, setClient, setOn, rel
   const std = standardOf(origin), c = viewer.client;
   const off = (std && c?.off?.[std]) || [], inserts = (std && c?.inserts?.[std]) || [], diff = difference(pages, off, inserts);
   const next = versions.filter((v) => v.effective > store.today).sort((a, b) => (a.effective < b.effective ? -1 : 1))[0];
-  const kind = origin.kind === "new" ? "New report" : origin.kind === "custom" ? "Custom report" : "Standard report";
-  const who = origin.kind === "new" ? "nobody receives it yet" : origin.clients === 1 ? `only ${origin.who?.[0] ?? "1 client"} receives it` : `${plural(origin.clients, "client")} receive it`;
+  const own = origin.kind === "new" && origin.aud?.clients?.length === 1 ? origin.names?.[origin.aud.clients[0]] : undefined; // put together for one client
+  const kind = own ? "Custom report" : origin.kind === "new" ? "New report" : origin.kind === "custom" ? "Custom report" : "Standard report";
+  const who = origin.kind === "new" ? (own ? `for ${own}, who doesn't receive it yet` : "nobody receives it yet") : origin.clients === 1 ? `only ${origin.who?.[0] ?? "1 client"} receives it` : `${plural(origin.clients, "client")} receive it`;
   return (
     <section className="card sp-bar" aria-label="This report">
       <div><b>{origin.name}</b> <Badge tone={origin.kind === "standard" ? "info" : "neutral"}>{kind}</Badge> {origin.slug && origin.clients > 0 ? <button className="link" title="See who they are" onClick={() => seeClients(origin.slug!)}>{who}</button> : <span>{who}</span>}
@@ -41,7 +42,7 @@ export function ReportBar({ origin, edited, store, viewer, setClient, setOn, rel
       {!release && <div className="row small">
         <span>Preview for</span><ClientSearch label="Preview for" value={viewer.client} onPick={setClient} report={origin.slug ?? undefined} />
         <label className="inline">going out on <input type="date" aria-label="Going out on" value={viewer.on} onChange={(e) => e.target.value && setOn(e.target.value)} /></label>
-        <button className={edited || origin.kind === "new" ? "" : "secondary"} onClick={goRelease}>{origin.kind === "new" ? "Choose who receives it" : edited ? "Release the changes" : "Who gets it"}</button>
+        <button className={edited || origin.kind === "new" ? "" : "secondary"} onClick={goRelease}>{own ? "Start sending it" : origin.kind === "new" ? "Choose who receives it" : edited ? "Release the changes" : "Who gets it"}</button>
         {std && c && <span>{diff ? <b>{diff.replace(/^./, (x) => x.toUpperCase())}</b> : "All pages"} <button className="link small" aria-expanded={picking} onClick={() => setPicking(!picking)}>{picking ? "Done" : "Change pages"}</button></span>}
       </div>}
       {!release && picking && std && c && <ClientPages client={c.id} report={std} pages={pages} off={off} inserts={inserts} who={c.name} set={(d) => setMine({ ...(d.off && { off: { ...c.off, [std]: d.off } }), ...(d.inserts && { inserts: { ...c.inserts, [std]: d.inserts } }) })} />}

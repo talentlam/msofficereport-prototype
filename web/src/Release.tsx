@@ -15,7 +15,7 @@ export function ReleaseStep({ origin, edited, template, manifest, payload, bindi
   const had = new Set(pagesOf(baseline ? JSON.parse(baseline.manifest) : manifest).map((p) => p.id));
   const added = isNew ? [] : pages.filter((p) => !p.fixed && !had.has(p.id));
   const { today } = store;
-  const [aud, setAud] = useState<Audience>({ clients: [] });
+  const [aud, setAud] = useState<Audience>(origin.aud ?? { clients: [] });
   const [start, setStart] = useState(suggestStart(today));
   const [at, setAt] = useState("who");
   const [impact, setImpact] = useState<Impact | null>(null);
@@ -25,7 +25,7 @@ export function ReleaseStep({ origin, edited, template, manifest, payload, bindi
   const [pilot, setPilot] = useState(false);
   const [rest, setRest] = useState("");
   const [err, setErr] = useState<string | null>(null);
-  const [names, setNames] = useState<Record<string, string>>({});
+  const [names, setNames] = useState<Record<string, string>>(origin.names ?? {});
   const [some, setSome] = useState(false); // a standard report changed for a few of its clients: they get a report of their own
   const fork = some && origin.kind === "standard";
   const picking = isNew || fork;
@@ -65,7 +65,7 @@ export function ReleaseStep({ origin, edited, template, manifest, payload, bindi
     const name = fork ? `${origin.name} for ${impact!.clients === 1 ? names[0] : plural(impact!.clients, "client")}` : origin.name;
     const o: Origin = own ? { slug: null, name, kind: impact!.clients > 5 ? "standard" : "custom", clients: impact!.clients, who: names, aud,
       key: fork ? `${origin.slug}:${(aud.clients ?? []).join("+") || JSON.stringify(aud.rules)}` : origin.key } : origin;
-    try { await keepVersion(`${o.key ?? o.slug ?? manifest.template}:${vno}`, { template, manifest, payload, bindings }); } catch { /* private mode: the record is kept, the file is not */ }
+    try { await keepVersion(`${o.key ?? o.slug ?? manifest.template}:${vno}`, { template, manifest, payload, bindings, data: dataWb }); } catch { /* private mode: the record is kept, the file is not */ }
     setAt("who"); setNote(""); setPilot(false); setSome(false);
     onReleased(r, o);
   }
@@ -76,7 +76,7 @@ export function ReleaseStep({ origin, edited, template, manifest, payload, bindi
     const who = just.clients === 1 ? origin.who?.[0] ?? "1 client" : plural(just.clients, "client");
     return (<section className="card"><h2>Scheduled</h2>
       <p className="sp-big"><b>{just.pilot ? plural(just.pilot.clients.length, "client") : who}</b> {just.clients === 1 ? "gets" : "get"} {just.v === 1 ? <>“{origin.name}”</> : <>version {just.v} of “{origin.name}”</>} from <b>{day(just.effective)}</b>{just.pilot && <>, and everyone else from <b>{day(just.pilot.until)}</b></>}.</p>
-      <ul className="sp-facts"><li>{origin.key ? "Until then they keep the standard report." : just.v === 1 ? "Nothing goes out before then." : "Until then everyone keeps today's version."} You can take it back until that day.</li>
+      <ul className="sp-facts"><li>{base ? "Until then they keep the standard report." : just.v === 1 ? "Nothing goes out before then." : "Until then everyone keeps today's version."} You can take it back until that day.</li>
         {just.pilot && <li>First: {just.pilot.clients.slice(0, 4).join(", ")}{just.pilot.clients.length > 4 ? ` and ${just.pilot.clients.length - 4} more` : ""}.</li>}
         <li>Cover and disclosures keep themselves up to date. Any other change you make here goes out as version {just.v + 1}.</li></ul>
       {list}
@@ -89,7 +89,7 @@ export function ReleaseStep({ origin, edited, template, manifest, payload, bindi
         <Path steps={steps} at={at} go={setAt} />
         {err && <p className="error-text">{err}</p>}
         {at === "who" && <div className="sp-step">
-          {isNew ? <><p>Pick a few clients for a custom report, or describe who gets a standard one.</p><AudiencePick value={aud} set={setAud} store={store} names={{}} title="Who receives it" clientOnly />{impact && impact.cannot_tell.count > 0 && <Reach impact={impact} what={impact.clients === 1 ? "receives this report" : "receive this report"} store={store} />}</>
+          {isNew ? <><p>Pick a few clients for a custom report, or describe who gets a standard one.</p><AudiencePick value={aud} set={setAud} store={store} names={names} title="Who receives it" clientOnly />{impact && impact.cannot_tell.count > 0 && <Reach impact={impact} what={impact.clients === 1 ? "receives this report" : "receive this report"} store={store} />}</>
             : <>
             {origin.kind === "standard" && edited && <fieldset className="sp-aud"><legend>Who should get your changes?</legend>
               <label className="inline"><input type="radio" name="scope" checked={!some} onChange={() => setSome(false)} /> Everyone who receives this report ({plural(origin.clients, "client")})</label>

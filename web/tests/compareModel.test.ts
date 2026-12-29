@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { acceptSure, decideKind, firstLook, guess, nextOpen, outcome, outcomeText, toDecide, whyText, type Compared, type SamplePage, type Suggestion } from "../src/compareModel.ts";
+import { acceptSure, decideKind, firstLook, guess, nextOpen, outcome, outcomeText, toDecide, whyText, type Compared, type SamplePage, type Suggestion, reportNameOf } from "../src/compareModel.ts";
 
 const page = (slide: number, title: string, match: SamplePage["match"], shared: SamplePage["shared"] = null): SamplePage => ({ slide, title, match, shared, picture: false, closest: [{ key: `r/${slide}`, score: 0.9 }] });
 const c = (choices: Compared["choices"] = {}, also: number[] = []): Compared => ({ file: null as unknown as File, name: "Sample", choices, also,
@@ -52,4 +52,8 @@ test("pages they didn't ask for are switched off unless someone keeps them; cust
   assert.equal(outcome(s, all, () => "R", (t) => t).title, "Send the standard Equity pack, without Ours 2 and Ours 3");
   assert.equal(outcome(s, all, () => "R", (t) => t, ["r/2"]).title, "Send the standard Equity pack, without Ours 3");
   assert.match(outcome(s, { ...all, kind: "custom" }, () => "R", (t) => t).title, /^Make them a custom report/);
+});
+
+test("a custom report is called after the sample to start with", () => {
+  assert.equal(reportNameOf("investment_committee-pack.PPTX"), "Investment committee pack");
 });
