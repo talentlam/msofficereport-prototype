@@ -95,12 +95,12 @@ and build only what we don't have.** Without a sample, the same screen starts fr
 
    | | When | Who looks after it |
    |---|---|---|
-   | **1. Standard** | Every page they want is in our report | Us. All of our changes reach them |
-   | **2. Standard with pages turned off** | The same, but they don't want some of our pages | Us. All of our changes reach them, except to the pages that are off |
-   | **3. Standard with inserts** | Most pages are in our report, plus a few of their own (4 match, 2 don't) | Our pages stay ours and keep getting our changes. Each insert has an owner, for this client only |
-   | **4. Custom** | Few or none are in our reports | Every page has to be looked after for this one client; only our cover, contents and disclosures are shared |
+   | **1. Standard** | Every page they want is in our report. Pages they don't want are turned off | Us. All of our changes reach them, except to the pages that are off |
+   | **2. Standard with inserts** | Most pages are in our report, plus a few of their own (4 match, 2 don't) | Our pages stay ours and keep getting our changes. Each insert has an owner, for this client only |
+   | **3. Custom** | Few or none are in our reports | Every page has to be looked after for this one client; only our cover, contents and disclosures are shared |
 
-   The product owner's four kinds, all in the app. 2 and 3 can go together. An insert belongs to one client, as most
+   The product owner's three kinds, all in the app. Turning pages off doesn't make another kind: it is still the standard
+   report, and it can be done with inserts too. An insert belongs to one client, as most
    custom reports do: it is kept with the client, there is no list of inserts to manage, and a page taken from another
    of our reports is the client's own from then on. A page of ours is never edited for one client: turn it off and
    insert theirs. If our page before an insert is removed, the insert comes last and the release step names the client.
