@@ -47,6 +47,12 @@ async def compare_ep(template: UploadFile | None = File(None), template_blob: st
         raise HTTPException(400, f"could not read the PowerPoint file: {exc}") from exc
 
 
+@router.get("/pages")
+def pages_ep() -> dict[str, Any]:
+    """Every different page of our reports, once: what a custom report can take without a sample to compare."""
+    return {"ours": C.public_pages()}
+
+
 @router.get("/reports/{slug}")
 def report_deck(slug: str):
     """One of our reports filled with made-up data (.pptx), to show its pages beside the client's."""

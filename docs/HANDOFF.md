@@ -383,7 +383,8 @@ report (the deck open in the editor) or for a client (the demo inventory).
   - `connect.rule` and `field_rule` write the same query for an insert and a custom report (`estate.link_rule`); a `field:` source reuses
     our report's own query. `test_what_fills_our_reports_can_fill_their_page_with_the_same_rows` compares every one of them.
   - One of our pages in it is a copy, with its data connection copied too: later changes to our page or its query don't reach it. It
-    can only take the place of a page the client sent; adding one they didn't send isn't built.
+    takes the place of a page the client sent, or is added (`own.added`, `own.order` in `compareModel.ts`: only added pages move). Without a
+    sample, `Compared.file` is null and every page is an added one (`/api/requests/pages`).
   - A transposed table of ours (`fund_comparison`) can't fill a page of theirs. Pages must have our page size (16:9).
   - Changing which pages are in it means putting it together again from the comparison, or editing the deck in PowerPoint and uploading it.
 - `audience: {"clients": []}` is nobody; `{}` is everybody. Approval needs a passing test of the same content hash.

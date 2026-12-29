@@ -691,7 +691,9 @@ mapping file) to where that data comes from. Pick where you start:
   client's file. Ours come with their data. For each table, chart, text or picture on theirs, choose what fills it, as for an insert. Give the report a
   name and choose **Open their report**: it has our shared cover, contents and disclosures, and everything else in it can be edited. A part still
   without data can be connected later on 2 · Data; the client's deck is held back until then. Then **Start sending it**: the client is already chosen.
-  The pages need to be the same size as ours (widescreen). API: `/api/requests/assemble`.
+  **Add one of our slides** puts in a slide the client didn't send: choose it, then the page it comes after. Without a sample, **Make a custom report
+  from our slides** starts with only those. Each is a copy: later changes to our slide don't reach it.
+  Pages from their file need to be the same size as ours (widescreen). API: `/api/requests/assemble`.
 - **Pages switched off for a client:** a client can get a standard report without some of its pages and still be on the
   standard report. Switch pages off when you choose their reports, in the list of who gets a report, or in the bar at the
   top of an open report (**Change pages**). Cover, contents and disclosures always stay. Data only that page needs is no

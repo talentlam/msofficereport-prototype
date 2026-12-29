@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { acceptSure, decideKind, firstLook, guess, nextOpen, outcome, outcomeText, toDecide, whyText, type Compared, type SamplePage, type Suggestion, reportNameOf } from "../src/compareModel.ts";
+import { acceptSure, decideKind, firstLook, guess, nextOpen, outcome, outcomeText, toDecide, whyText, type Compared, type SamplePage, type Suggestion, reportNameOf, arranged, placed } from "../src/compareModel.ts";
 
 const page = (slide: number, title: string, match: SamplePage["match"], shared: SamplePage["shared"] = null): SamplePage => ({ slide, title, match, shared, picture: false, closest: [{ key: `r/${slide}`, score: 0.9 }] });
 const c = (choices: Compared["choices"] = {}, also: number[] = []): Compared => ({ file: null as unknown as File, name: "Sample", choices, also,
@@ -56,4 +56,12 @@ test("pages they didn't ask for are switched off unless someone keeps them; cust
 
 test("a custom report is called after the sample to start with", () => {
   assert.equal(reportNameOf("investment_committee-pack.PPTX"), "Investment committee pack");
+});
+
+test("added pages come last until moved; a page chosen later goes where the client's file has it", () => {
+  assert.deepEqual(arranged(["s1", "s2"], ["a:x"]), ["s1", "s2", "a:x"]);
+  const order = placed(["s1", "s2", "a:x"], "a:x", "s1");
+  assert.deepEqual([order, placed(order, "a:x", null)], [["s1", "a:x", "s2"], ["a:x", "s1", "s2"]]);
+  assert.deepEqual(arranged(["s1", "s2", "s3"], ["a:x"], order), ["s1", "a:x", "s2", "s3"]);
+  assert.deepEqual(arranged(["s0", "s2"], ["a:y"], order), ["s0", "s2", "a:y"]); // s1 left out, x removed, y new
 });

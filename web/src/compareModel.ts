@@ -11,10 +11,14 @@ export type Suggestion = { start: "standard" | "ours" | "sample" | null; report:
   lend: string[]; inserts: { slide: number; report: string | null; page: number; after: number | null }[]; build: number[]; pages: CustomPage[]; missing_data: { key: string; fields: string[]; fix: string[] }[] | null };
 /** One page of a custom report, in the client's order: ours (a report and its page), or theirs (`report` null, the page counted from 0). */
 export type CustomPage = { slide: number; report: string | null; page: number };
+/** The custom report being put together: its name, their pages by where they are in the file, the pages of ours added to them, and the
+ *  order once someone has changed it ("s3": the page for their fourth, "a:key": one of ours that was added). */
+export type Own = { name: string; pages: Record<number, Insert>; added?: string[]; order?: string[] };
 /** One comparison in progress; `also` are the cover-like pages someone wants compared after all. */
-export type Compared = { file: File; name: string; res: Comparison; choices: Choices; also: number[];
+export type Compared = { file: File | null; // null: no sample, a custom report made of our pages only
+  name: string; res: Comparison; choices: Choices; also: number[];
   kind?: "standard" | "custom"; // the first decision: start from a standard report, or make a custom one
-  own?: { name: string; pages: Record<number, Insert> } }; // the custom report being put together: its name, and their pages by where they are in the file
+  own?: Own }; // the custom report being put together
 
 export function pageName(p: SamplePage): string { return p.title || `Page ${p.slide + 1} (no title)`; }
 
@@ -93,4 +97,16 @@ export function outcomeText(o: Outcome, who: string): string {
 export function reportNameOf(file: string): string {
   const t = file.replace(/\.pptx$/i, "").replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
   return t.charAt(0).toUpperCase() + t.slice(1);
+}
+/** The pages in order: as arranged by hand, with pages it doesn't know yet where the client's file has them. Added pages come last until moved. */
+export function arranged(theirs: string[], added: string[], order: string[] = []): string[] {
+  const out = order.filter((id) => theirs.includes(id) || added.includes(id));
+  theirs.forEach((id, i) => { if (!out.includes(id)) out.splice(i ? out.indexOf(theirs[i - 1]) + 1 : 0, 0, id); });
+  return [...out, ...added.filter((id) => !out.includes(id))];
+}
+/** Move a page to right after another one; null: first. */
+export function placed(order: string[], id: string, after: string | null): string[] {
+  const out = order.filter((x) => x !== id);
+  out.splice(after === null ? 0 : out.indexOf(after) + 1, 0, id);
+  return out;
 }
