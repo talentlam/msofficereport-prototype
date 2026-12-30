@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { audienceChosen, audienceText, beforeIt, day, diffWords, inForce, latest, ownReports, pagesText, plural, scheduled, standing, suggestStart, verdict } from "../src/sharedModel.ts";
+import { audienceChosen, audienceText, beforeIt, day, diffWords, inForce, latest, ownReports, pagesText, plural, popupPlace, scheduled, standing, suggestStart, verdict } from "../src/sharedModel.ts";
 import type { FieldDef, Group, Page, TryResult } from "../src/sharedModel.ts";
 
 const page = (versions: Partial<Page["versions"][number]>[]): Page => ({ id: "p", kind: "disclosure", name: "P", owner: "Compliance", order: 1,
@@ -68,4 +68,14 @@ test("reports started here are listed at their latest version; releases of our o
   const rel = (v: number, slug: string | null) => ({ v, effective: "2027-01-01", by: "A", on: "2026-12-01", note: "", clients: v, report: { slug, name: `R${v}`, kind: "custom" as const, clients: v } });
   const got = ownReports({ "quarterly:GBP": [rel(2, null), rel(1, null)], quarterly: [rel(1, "quarterly")], gone: [] });
   assert.deepEqual(got.map((x) => [x.key, x.r.v]), [["quarterly:GBP", 2]]);
+});
+
+test("a popup stays inside the window: sideways, below or above its button", () => {
+  const at = (left: number, top: number) => ({ left, top, bottom: top + 36 }), big = { width: 1920, height: 970 };
+  assert.deepEqual(popupPlace(at(500, 300), 290, big), { left: 0, up: false, maxHeight: 480 }); // room enough: in line with the button
+  assert.equal(popupPlace(at(1800, 300), 290, big).left, 1920 - 290 - 8 - 1800); // near the right edge: moved left
+  assert.equal(popupPlace(at(2, 300), 290, big).left, 6);
+  const low = popupPlace(at(500, 325), 290, { width: 1280, height: 600 });
+  assert.deepEqual([low.up, low.maxHeight], [true, 313]); // more room above
+  assert.deepEqual([popupPlace(at(500, 325), 290, { width: 1280, height: 720 }).up, popupPlace(at(500, 325), 290, { width: 1280, height: 720 }).maxHeight], [false, 347]);
 });

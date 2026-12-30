@@ -36,6 +36,22 @@ try {
     await shot("home");
   });
 
+  await check("finding a client: the list stays inside the window, wide or short, with the menu shrunk too", async () => {
+    const was = page.viewportSize();
+    for (const [width, height] of [[1920, 970], [1280, 600]]) {
+      await page.setViewportSize({ width, height });
+      for (const menu of ["Collapse menu", "Expand menu"]) {
+        await page.getByRole("button", { name: "Client", exact: true }).click();
+        await page.locator(".sp-pop .sp-opt").first().waitFor();
+        const b = await page.locator(".sp-pop").boundingBox();
+        assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.width <= width && b.y + b.height <= height, `${width}x${height}: ${JSON.stringify(b)}`);
+        await page.keyboard.press("Escape");
+        await page.getByRole("button", { name: menu }).click();
+      }
+    }
+    await page.setViewportSize(was);
+  });
+
   await check("a report shows who gets it, without opening a deck or picking a client", async () => {
     await page.getByRole("button", { name: "Choose a report" }).click();
     await page.getByRole("button", { name: "See who gets Quarterly investment report" }).click();
