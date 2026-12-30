@@ -7,6 +7,7 @@ import { useSlideImages } from "./slideRender";
 import { BeforeAfter, ClientSearch, Path, Reach, TryIt } from "./SharedParts";
 import { beforeIt, latest, Audience, audienceChosen, audienceText, Client, day, daysBetween, diffWords, draftOf, Impact, inForce, Page, plural, scheduled, standing, suggestStart, TryResult, Version } from "./sharedModel";
 import type { SharedStore } from "./useShared";
+import { forPortfolio } from "./portfolioModel";
 
 type ReachMap = Record<string, { clients: number; reports: string[] }>;
 const errText = (e: unknown) => String((e as Error).message ?? e).replace(/^\d+: /, "");
@@ -252,8 +253,9 @@ export async function tryPage(store: SharedStore, page: Page, v: Version, on: st
 }
 /** A client id, or their details when some were filled in here. */
 export async function clientArg(store: SharedStore, id: string): Promise<string> {
-  const d = store.details[id];
-  return d ? JSON.stringify({ ...(await getJson(`/api/clients/${encodeURIComponent(id)}`)), ...d }) : id;
+  if (!Object.keys(store.details).length) return id;
+  const c = await getJson(`/api/clients/${encodeURIComponent(id)}`), d = store.details[c.id]; // the id may be one of their portfolios'
+  return d ? JSON.stringify(forPortfolio({ ...c, ...d }, c.portfolio?.id)) : id;
 }
 
 function StartDate({ value, set, page, today, withdrawn }: { withdrawn: boolean; value: string; set: (v: string) => void; page: Page; today: string }) {

@@ -1,11 +1,12 @@
 /** Release: the same path for a new report and for a change to one that clients already get:
  *  who gets it, try it on their decks, choose the day it starts. One client or five thousand. */
 import { useEffect, useState } from "react";
-import { Json, postForm, postJson } from "./api";
+import { getJson, Json, postForm, postJson } from "./api";
 import { ClientSearch, Path, Reach, TryIt } from "./SharedParts";
 import { AudiencePick, clientArg } from "./SharedArea";
-import { Audience, audienceChosen, day, daysBetween, Impact, Origin, plural, Release, suggestStart } from "./sharedModel";
+import { Audience, audienceChosen, type Client, day, daysBetween, Impact, Origin, plural, Release, suggestStart } from "./sharedModel";
 import { keepVersion, SharedStore } from "./useShared";
+import { portfoliosOf } from "./portfolioModel";
 import { names as listed, offTitles, pagesOf, standardOf } from "./pagesModel";
 
 export function ReleaseStep({ origin, edited, template, manifest, payload, bindings, dataWb, store, versions, onReleased, takeBack, go, baseline, just }: { origin: Origin; edited: boolean; template: File; manifest: Json; payload: Json; bindings: string; dataWb: File | null;
@@ -54,12 +55,12 @@ export function ReleaseStep({ origin, edited, template, manifest, payload, bindi
   const vno = fork ? 1 : Math.max(1, ...versions.map((v) => v.v)) + (isNew && !versions.length ? 0 : 1);
   const many = !!impact && impact.clients > 50;
   const steps = [
-    { key: "who", title: "Who gets it", done: !!impact && impact.clients > 0 && (isNew || edited) && chosen && !sameForAll, note: impact ? plural(impact.clients, "client") : "" },
+    { key: "who", title: "Who gets it", done: !!impact && impact.clients > 0 && (isNew || edited) && chosen && !sameForAll, note: impact ? `${plural(impact.clients, "client")}${impact.decks > impact.clients ? `, ${plural(impact.decks, "deck")}` : ""}` : "" },
     { key: "try", title: "Try it early", done: passed, note: passed ? `${plural(tested!.decks, "deck")} right` : "" },
     { key: "start", title: isNew ? "Start sending" : "Release", done: false, note: passed ? day(start) : "" },
   ];
   async function release() {
-    const names = impact!.groups.flatMap((g) => g.sample.map((x) => x.name));
+    const names = [...new Set(impact!.groups.flatMap((g) => g.sample.map((x) => x.client ?? x.name)))];
     const r: Release = { v: vno, effective: start, by: by.trim(), on: today, note, clients: impact!.clients, ...(many && pilot ? { pilot: { clients: tested!.who, until: rest } } : {}) };
     const own = fork || isNew;
     const name = fork ? `${origin.name} for ${impact!.clients === 1 ? names[0] : plural(impact!.clients, "client")}` : origin.name;
@@ -89,7 +90,7 @@ export function ReleaseStep({ origin, edited, template, manifest, payload, bindi
         <Path steps={steps} at={at} go={setAt} />
         {err && <p className="error-text">{err}</p>}
         {at === "who" && <div className="sp-step">
-          {isNew ? <><p>Pick a few clients for a custom report, or describe who gets a standard one.</p><AudiencePick value={aud} set={setAud} store={store} names={names} title="Who receives it" clientOnly />{impact && impact.cannot_tell.count > 0 && <Reach impact={impact} what={impact.clients === 1 ? "receives this report" : "receive this report"} store={store} />}</>
+          {isNew ? <><p>Pick a few clients for a custom report, or describe who gets a standard one.</p><AudiencePick value={aud} set={setAud} store={store} names={names} title="Who receives it" clientOnly /><WhichPortfolios aud={aud} set={setAud} />{impact && impact.cannot_tell.count > 0 && <Reach impact={impact} what={impact.clients === 1 ? "receives this report" : "receive this report"} store={store} />}</>
             : <>
             {origin.kind === "standard" && edited && <fieldset className="sp-aud"><legend>Who should get your changes?</legend>
               <label className="inline"><input type="radio" name="scope" checked={!some} onChange={() => setSome(false)} /> Everyone who receives this report ({plural(origin.clients, "client")})</label>
@@ -116,7 +117,7 @@ export function ReleaseStep({ origin, edited, template, manifest, payload, bindi
           <div className="row"><button disabled={!passed} onClick={() => setAt("start")}>Looks right: choose the start</button>{!passed && <span className="muted small">This opens once the test decks come out right.</span>}</div>
         </div>}
         {at === "start" && impact && <div className="sp-step">
-          <p className="sp-big">From <b>{day(start)}</b>, <b>{impact.clients === 1 ? impact.groups[0].sample[0].name : plural(impact.clients, "client")}</b> {impact.clients === 1 ? "gets" : "get"} {isNew ? <>“{origin.name}”</> : fork ? <>their own “{origin.name}”</> : <>version {vno} of “{origin.name}”</>}.</p>
+          <p className="sp-big">From <b>{day(start)}</b>, <b>{impact.clients === 1 ? impact.groups[0].sample[0].client ?? impact.groups[0].sample[0].name : plural(impact.clients, "client")}</b> {impact.clients === 1 ? "gets" : "get"} {isNew ? <>“{origin.name}”</> : fork ? <>their own “{origin.name}”</> : <>version {vno} of “{origin.name}”</>}.</p>
           {many && <fieldset className="sp-aud"><legend>How it starts</legend>
             <label className="inline"><input type="radio" name="pilot" checked={!pilot} onChange={() => setPilot(false)} /> Everyone on {day(start)}</label>
             <label className="inline"><input type="radio" name="pilot" checked={pilot} onChange={() => setPilot(true)} /> The {plural(tested?.who.length ?? 0, "client")} you tested first, everyone else on <input type="date" min={start} value={rest} onChange={(e) => { setRest(e.target.value); setPilot(true); }} /></label></fieldset>}
@@ -129,4 +130,21 @@ export function ReleaseStep({ origin, edited, template, manifest, payload, bindi
       <p className="muted small">Prototype: releases are recorded in this browser and nothing is sent to clients.</p>
     </section>
   );
+}
+
+/** For a named client with several portfolios: which of them get this report. All, unless someone says otherwise. */
+function WhichPortfolios({ aud, set }: { aud: Audience; set: (a: Audience) => void }) {
+  const [known, setKnown] = useState<Record<string, Client>>({});
+  const ids = (aud.clients ?? []).slice(0, 20), key = ids.join();
+  useEffect(() => {
+    let live = true;
+    for (const id of ids) if (!known[id]) getJson(`/api/clients/${encodeURIComponent(id)}`).then((c) => { if (live) setKnown((k) => ({ ...k, [id]: c })); }).catch(() => {});
+    return () => { live = false; };
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <>{ids.map((id) => known[id]).filter((c) => portfoliosOf(c).length).map((c) => {
+    const all = portfoliosOf(c).map((p) => p.id), on = aud.portfolios?.[c.id] ?? all;
+    const put = (x: string[]) => set({ ...aud, portfolios: { ...aud.portfolios, [c.id]: x } });
+    return (<fieldset key={c.id} className="sp-aud mp-which"><legend>Which of {c.name}'s portfolios</legend>
+      <div className="row small"><span>{on.length} of {all.length}, one deck for each</span><button type="button" className="link" onClick={() => put(on.length === all.length ? [] : all)}>{on.length === all.length ? "Clear" : "All of them"}</button></div>
+      <div className="mp-checks">{portfoliosOf(c).map((p) => <label key={p.id}><input type="checkbox" checked={on.includes(p.id)} onChange={() => put(on.includes(p.id) ? on.filter((x) => x !== p.id) : [...on, p.id])} /> {p.name} <span className="muted small">{p.kind}</span></label>)}</div></fieldset>); })}</>;
 }

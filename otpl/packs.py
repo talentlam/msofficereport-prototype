@@ -1,4 +1,5 @@
-"""Four sample standard reports: fixed income, equity, accounting and sustainability (made-up names and numbers).
+"""Six sample standard reports: fixed income, equity, accounting, sustainability, cash management and regulatory
+(made-up names and numbers).
 
 A pack is a list of slides from one catalogue (`SLIDES`), so what two packs have in common is the same slide with the
 same data connection, not a lookalike. Rule for the catalogue: a field name means one thing everywhere, with the same
@@ -15,7 +16,7 @@ from typing import Any, Callable
 
 import yaml
 from pptx import Presentation
-from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION, XL_LEGEND_POSITION
+from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION, XL_LEGEND_POSITION, XL_TICK_LABEL_POSITION
 from pptx.util import Inches, Pt
 
 from .sample import BLUE, GREY, INK, LIGHT, MID, PALETTE, TEAL, WHITE, _chart, _rect, _set_theme_font, _table, _tb
@@ -41,7 +42,17 @@ PACKS: dict[str, dict[str, Any]] = {
         "name": "Sustainability report", "cover": "plain-cover", "cadence": "Annual", "accent": GREEN,
         "purpose": "Sustainability scores, carbon footprint, largest emitters, company engagement and exclusions.",
         "slides": ["esg_summary", "carbon_trend", "top_emitters", "engagement", "exclusions"]},
+    "cash-pack": {
+        "name": "Cash management report", "cover": "plain-cover", "cadence": "Monthly", "accent": TEAL,
+        "purpose": "Cash balances and yield, where the cash is held, when it falls due, and money in and out.",
+        "slides": ["cash_summary", "cash_counterparties", "cash_ladder", "cash_flows"]},
+    "regulatory-pack": {
+        "name": "Regulatory report", "cover": "plain-cover", "cadence": "Quarterly", "accent": SLATE,
+        "purpose": "Checks against limits, exposure and leverage, how quickly the portfolio can be sold, and stress tests.",
+        "slides": ["limits_check", "exposure", "liquidity", "stress_tests"]},
 }
+# Which reports are usual for which kind of portfolio: the suggestion when a client has several.
+SUITS = {"fixed-income-pack": ["Bonds"], "equity-pack": ["Equities"], "cash-pack": ["Cash"], "regulatory-pack": ["Cash", "Derivatives"], "quarterly-investment-report": ["Multi-asset"]}
 
 # ------------------------------------------------------------------ the slides
 SLIDES: dict[str, dict[str, Any]] = {}
@@ -277,6 +288,59 @@ def _(s, a):
     _t(s, "exclusions", 0.5, 1.4, [("Policy", "policy", "", 4.6), ("Limit", "limit", "pct:0", 1.3), ("Portfolio", "portfolio", "pct:1", 1.4), ("Result", "result", "", 2.0)])
 
 
+@_slide("cash_summary", "Cash at a glance", ["cash_summary", "cash_types", "cash_types_chart"], ("cash_types",))
+def _(s, a):
+    _tiles(s, [("Cash balance", "{{cash_summary.balance|currency}}"), ("Yield", "{{cash_summary.yield|pct:2}}"),
+               ("Average days to maturity", "{{cash_summary.days|number:0}}"), ("Available the same day", "{{cash_summary.same_day|pct:0}}")])
+    _head(s, "types_title", 0.5, 2.7, "Kinds of cash holding")
+    _t(s, "cash_types", 0.5, 3.15, [("Kind of holding", "holding", "", 2.9), ("Balance", "balance", "currency", 1.7), ("Share", "share", "pct:1", 1.1), ("Yield", "yield", "pct:2", 1.1)],
+       ["Total", "{{.balance|currency}}", "{{.share|pct:1}}", "{{.yield|pct:2}}"])
+    _doughnut(s, "cash_types_chart", 8.0, 2.7, 4.8, 4.1, ["Money market fund", "Term deposit", "Treasury bill", "Current account"], (.4, .3, .2, .1))
+
+
+@_slide("cash_counterparties", "Where the cash is held", ["cash_counterparties"], ("cash_counterparties",))
+def _(s, a):
+    _t(s, "cash_counterparties", 0.5, 1.4, [("Bank or fund", "held_at", "", 4.0), ("Short-term rating", "rating", "", 1.8), ("Balance", "balance", "currency", 1.8), ("Share", "share", "pct:1", 1.1),
+                                            ("Most allowed", "limit", "pct:0", 1.5), ("Result", "result", "", 1.7)],
+       ["Total", "", "{{.balance|currency}}", "{{.share|pct:1}}", "", ""])
+
+
+@_slide("cash_ladder", "When the cash falls due", ["cash_ladder", "cash_ladder_chart"], ("cash_ladder",))
+def _(s, a):
+    _t(s, "cash_ladder", 0.5, 1.4, [("Falls due", "due", "", 2.4), ("Balance", "balance", "currency", 1.8), ("Share", "share", "pct:1", 1.1)], ["Total", "{{.balance|currency}}", "{{.share|pct:1}}"])
+    _bars(s, "cash_ladder_chart", 6.4, 1.3, 6.4, 5.2, ["Same day", "Within a week", "Within a month", "Later"], [("Share", (.4, .2, .25, .15))], a, column=True)
+
+
+@_slide("cash_flows", "Money in and out", ["cash_flows", "cash_flows_chart"], ("cash_flows",))
+def _(s, a):
+    _t(s, "cash_flows", 0.5, 1.4, [("Month", "month", "", 1.3), ("Money in", "money_in", "currency", 1.6), ("Money out", "money_out", "currency", 1.6), ("Net", "net", "currency", 1.5)],
+       ["Total", "{{.money_in|currency}}", "{{.money_out|currency}}", "{{.net|currency}}"])
+    _bars(s, "cash_flows_chart", 6.9, 1.3, 5.9, 5.2, ["Jul", "Aug", "Sep"], [("Money in", (3, 2, 4)), ("Money out", (2, 3, 3))], a, column=True, fmt="$#,##0,,\"m\"")
+
+
+@_slide("limits_check", "Checks against limits", ["limits_check"])
+def _(s, a):
+    _t(s, "limits_check", 0.5, 1.4, [("Rule", "rule", "", 6.2), ("Limit", "limit", "pct:0", 1.4), ("Portfolio", "actual", "pct:1", 1.5), ("Room left", "room", "signed_pct:1", 1.4), ("Result", "result", "", 1.7)], row_h=0.42)
+
+
+@_slide("exposure", "Exposure and leverage", ["exposure", "exposure_chart"])
+def _(s, a):
+    _t(s, "exposure", 0.5, 1.4, [("Measure", "measure", "", 3.4), ("Portfolio", "actual", "pct:0", 1.2), ("Limit", "limit", "pct:0", 1.1)], row_h=0.42)
+    _bars(s, "exposure_chart", 6.8, 1.3, 6.0, 5.2, ["Gross", "Net"], [("Portfolio", (1.2, .9)), ("Limit", (2, 1.5))], a, column=True)
+
+
+@_slide("liquidity", "How quickly it can be sold", ["liquidity", "liquidity_chart"])
+def _(s, a):
+    _t(s, "liquidity", 0.5, 1.4, [("Within", "within", "", 1.9), ("Can be sold", "assets", "pct:0", 1.5), ("Could be withdrawn", "withdrawals", "pct:0", 2.0)], row_h=0.42)
+    _bars(s, "liquidity_chart", 6.4, 1.3, 6.4, 5.2, ["1 day", "1 week", "1 month"], [("Can be sold", (.5, .8, 1)), ("Could be withdrawn", (.1, .2, .4))], a, column=True)
+
+
+@_slide("stress_tests", "Stress tests", ["stress_tests", "stress_chart"])
+def _(s, a):
+    _t(s, "stress_tests", 0.5, 1.4, [("If this happened", "scenario", "", 3.5), ("Effect", "effect", "signed_pct:1", 1.1), ("In money", "amount", "currency", 1.6)], row_h=0.42)
+    _bars(s, "stress_chart", 7.0, 1.3, 5.8, 5.2, ["Rates up 1%", "Shares fall 20%"], [("Effect", (-.05, -.08))], a).chart.category_axis.tick_label_position = XL_TICK_LABEL_POSITION.LOW  # beside the bars, also those to the left
+
+
 # ------------------------------------------------------------------ the decks
 def build(slug: str) -> bytes:
     """The pack's PowerPoint template: cover, contents, its slides, important information."""
@@ -335,7 +399,7 @@ def _manifest(slides: list[str], template: bytes, name: str) -> dict:
     d["style_map"] = {"negative": {"font_color": "#C0182C"}, "positive": {"font_color": "#0A7A55"}, "breach": {"font_color": "#C0182C", "bold": True}}
     totals = {t for k in slides for t in SLIDES[k]["total"]}
     signed = {"returns": "excess", "sector_weights": "difference", "country_weights": "difference", "contributors": "contribution",
-              "detractors": "contribution", "holdings": "qtd_return", "realised_gains": "gain", "transactions": "amount"}
+              "detractors": "contribution", "holdings": "qtd_return", "realised_gains": "gain", "transactions": "amount", "stress_tests": "effect", "cash_flows": "net"}
     for slot in d["slots"]:
         i = slot["id"]
         if slot["type"] == "rich_text":
@@ -349,8 +413,8 @@ def _manifest(slides: list[str], template: bytes, name: str) -> dict:
         slot["options"].update(continuation_title=" (continued)")
         if i in signed:
             f = signed[i]
-            slot["rules"] = [{"when": f"{f} < 0", "cell": f, "style": "negative"}] + ([] if i == "transactions" else [{"when": f"{f} > 0", "cell": f, "style": "positive"}])
-        if i == "exclusions":
+            slot["rules"] = [{"when": f"{f} < 0", "cell": f, "style": "negative"}] + ([] if i in ("transactions", "cash_flows") else [{"when": f"{f} > 0", "cell": f, "style": "positive"}])
+        if i in ("exclusions", "limits_check", "cash_counterparties"):
             slot["rules"] = [{"when": "result == 'Above limit'", "cell": "result", "style": "breach"}]
         if i == "transactions":
             slot["options"].update(max_bottom_in=6.8, min_rows_last_page=4)
@@ -396,6 +460,15 @@ def _text(key: str) -> dict:
     return _q(f"SELECT text FROM commentary {_W} AND key = '{key}'", "value")
 
 
+_DUE = "CASE WHEN days = 0 THEN 'Same day' WHEN days <= 7 THEN 'Within a week' WHEN days <= 31 THEN 'Within a month' ELSE 'Later' END"
+
+
+def _cash_group(expr: str, name: str, order: str, more: str = "", cols: list[str] | None = None) -> dict:
+    return _q(f"""WITH c AS (SELECT {expr} AS {name}, balance, share, yield, days FROM cash {_W})
+                  SELECT CASE WHEN GROUPING({name}) = 1 THEN 'total' ELSE 'detail' END AS rt, {name}, SUM(balance) AS balance, ROUND(SUM(share), 4) AS share{more}
+                  FROM c GROUP BY ROLLUP ({name}) HAVING COUNT(*) > 0 ORDER BY GROUPING({name}), {order}""", **_with_total([name, "balance", "share", *(cols or [])]))
+
+
 FIELDS: dict[str, dict] = {
     "bond_summary": _q(f"""SELECT SUM(market_value) AS market_value, ROUND(SUM(yield * market_value) / SUM(market_value), 4) AS yield,
         ROUND(SUM(duration * market_value) / SUM(market_value), 2) AS duration, ROUND(SUM(coupon * market_value) / SUM(market_value), 4) AS coupon FROM bonds {_W}""", "row"),
@@ -432,9 +505,29 @@ FIELDS: dict[str, dict] = {
     "top_emitters": _q(f"SELECT security, sector, weight, intensity, share FROM emitters {_W} ORDER BY share DESC"),
     "engagement": _q(f"SELECT company, topic, meetings, status FROM engagement {_W} ORDER BY company"),
     "exclusions": _q(f"SELECT policy, limit_pct AS \"limit\", portfolio, CASE WHEN portfolio > limit_pct THEN 'Above limit' ELSE 'Within limit' END AS result FROM exclusions {_W} ORDER BY sort"),
+    "cash_summary": _q(f"""SELECT SUM(balance) AS balance, ROUND(SUM(yield * balance) / SUM(balance), 4) AS yield, ROUND(SUM(days * balance) / SUM(balance), 1) AS days,
+        ROUND(SUM(CASE WHEN days = 0 THEN balance ELSE 0 END) / SUM(balance), 4) AS same_day FROM cash {_W}""", "row"),
+    "cash_types": _cash_group("kind", "holding", "SUM(balance) DESC", ", ROUND(SUM(yield * balance) / SUM(balance), 4) AS yield", ["yield"]),
+    "cash_types_chart": _q(f'SELECT kind, ROUND(SUM(share), 4) AS "Weight" FROM cash {_W} GROUP BY kind ORDER BY SUM(balance) DESC', "chart"),
+    "cash_counterparties": _q(f"""SELECT 'detail' AS rt, held_at, rating, balance, share, limit_pct AS "limit", CASE WHEN share > limit_pct THEN 'Above limit' ELSE 'Within limit' END AS result, 0 AS g FROM cash {_W}
+        UNION ALL SELECT 'total', NULL, NULL, SUM(balance), ROUND(SUM(share), 4), NULL, NULL, 1 FROM cash {_W} HAVING COUNT(*) > 0 ORDER BY g, balance DESC""",
+        **_with_total(["held_at", "rating", "balance", "share", "limit", "result"])),
+    "cash_ladder": _cash_group(_DUE, "due", "MIN(days)"),
+    "cash_ladder_chart": _q(f'SELECT {_DUE} AS due, ROUND(SUM(share), 4) AS "Share" FROM cash {_W} GROUP BY due ORDER BY MIN(days)', "chart"),
+    "cash_flows": _q(f"""SELECT 'detail' AS rt, month, money_in, money_out, money_in - money_out AS net, sort FROM cash_flows {_W}
+        UNION ALL SELECT 'total', NULL, SUM(money_in), SUM(money_out), SUM(money_in) - SUM(money_out), 99 FROM cash_flows {_W} HAVING COUNT(*) > 0 ORDER BY sort""", **_with_total(["month", "money_in", "money_out", "net"])),
+    "cash_flows_chart": _q(f'SELECT month, money_in AS "Money in", money_out AS "Money out" FROM cash_flows {_W} ORDER BY sort', "chart"),
+    "limits_check": _q(f"""SELECT rule, limit_pct AS "limit", actual, ROUND(limit_pct - actual, 4) AS room, CASE WHEN actual > limit_pct THEN 'Above limit' ELSE 'Within limit' END AS result
+        FROM limits {_W} ORDER BY sort"""),
+    "exposure": _q(f'SELECT measure, actual, limit_pct AS "limit" FROM exposures {_W} ORDER BY sort'),
+    "exposure_chart": _q(f'SELECT measure, actual AS "Portfolio", limit_pct AS "Limit" FROM exposures {_W} ORDER BY sort', "chart"),
+    "liquidity": _q(f"SELECT within, assets, withdrawals FROM liquidity {_W} ORDER BY sort"),
+    "liquidity_chart": _q(f'SELECT within, assets AS "Can be sold", withdrawals AS "Could be withdrawn" FROM liquidity {_W} ORDER BY sort', "chart"),
+    "stress_tests": _q(f"SELECT scenario, effect, amount FROM stress {_W} ORDER BY sort"),
+    "stress_chart": _q(f'SELECT scenario, effect AS "Effect" FROM stress {_W} ORDER BY sort', "chart"),
 }
 TABLES = ("bonds", "sector_weights", "country_weights", "equity_facts", "contribution", "ledger", "lots", "fees", "esg_summary", "esg_scores", "carbon",
-          "emitters", "engagement", "exclusions", "tax_lots")  # tax_lots: no report of ours shows it (a client's own page can)
+          "emitters", "engagement", "exclusions", "cash", "cash_flows", "limits", "exposures", "liquidity", "stress", "tax_lots")  # tax_lots: no report of ours shows it (a client's own page can)
 
 
 @functools.lru_cache(maxsize=None)
@@ -467,14 +560,14 @@ def _split(rng, n: int, spread: float = 0.6) -> list[float]:
     return out
 
 
-def tables(pid: str, like: str) -> dict[str, list[list]]:
-    """Every pack table's rows for one portfolio: {table: [[portfolio_id, ...]]}."""
+def tables(pid: str, like: str, size: float = 1.0) -> dict[str, list[list]]:
+    """Every pack table's rows for one portfolio: {table: [[portfolio_id, ...]]}. `size` times the money in it."""
     import datetime as dt
 
-    from .sample import HOLDINGS, portfolio_data
+    from .sample import HOLDINGS, portfolio_data, resized
 
     rng = random.Random(f"pack-{like}")
-    d = portfolio_data(like)
+    d = resized(portfolio_data(like), size)
     mv = d["market_value"]
     out: dict[str, list[list]] = {t: [] for t in TABLES}
     order = {"AAA": 0, "AA": 1, "A": 2, "BBB": 3}
@@ -520,6 +613,24 @@ def tables(pid: str, like: str) -> dict[str, list[list]]:
         out["engagement"].append([pid, co, t, rng.randrange(1, 5), rng.choice(["In progress", "Target agreed", "Completed"])])
     for k, (p, lim, v) in enumerate([("Tobacco producers", 0.0, 0.0), ("Thermal coal", .05, .012), ("Controversial weapons", 0.0, 0.0), ("Oil sands", .05, round(rng.uniform(0, .06), 3))]):
         out["exclusions"].append([pid, p, lim, v, k])
+    own = random.Random(f"cash-{like}")  # of their own too
+    held = [("Woodgrove Liquidity Fund", "Money market fund", "AAA", 0, .3), ("Contoso Treasury Fund", "Money market fund", "AAA", 0, .3), ("Bank of Example", "Current account", "A-1", 0, .15),
+            ("First Up Bank", "Term deposit", "A-1", 7, .15), ("Lucerne Bank", "Term deposit", "A-1", 30, .15), ("Government of Example bill, Nov 2026", "Treasury bill", "AAA", 46, .3),
+            ("Government of Example bill, Jan 2027", "Treasury bill", "AAA", 107, .3)]
+    for (at, kind, rating, days, lim), w in zip(held, [round(x, 4) for x in (lambda r: [x / sum(r) for x in r])([own.uniform(.5, 1) * lim for *_, lim in held])]):
+        out["cash"].append([pid, at, kind, rating, days, round(mv * w, -2), w, round(own.uniform(.031, .043), 4), lim])
+    for k, month in enumerate(["Apr", "May", "Jun", "Jul", "Aug", "Sep"]):
+        out["cash_flows"].append([pid, month, round(mv * own.uniform(.02, .06), -2), round(mv * own.uniform(.02, .06), -2), k])
+    for k, (r_, lim, lo, hi) in enumerate([("Largest single issuer", .10, .03, .09), ("Five largest issuers together", .40, .2, .38), ("One bank or fund group", .20, .06, .18), ("Holdings that are hard to sell", .15, .01, .09),
+                                           ("Derivatives, share of value at risk", .20, .02, .15), ("Borrowing", .10, 0, .04)]):
+        out["limits"].append([pid, r_, lim, round(own.uniform(lo, hi), 3), k])
+    for k, (m, lim, lo, hi) in enumerate([("Gross exposure", 2.0, 1.0, 1.6), ("Commitment method", 1.5, 1.0, 1.25), ("Derivatives", 1.0, .05, .5), ("Repurchase agreements", .3, 0, .15)]):
+        out["exposures"].append([pid, m, lim, round(own.uniform(lo, hi), 2), k])
+    a, b = own.uniform(.35, .6), own.uniform(.04, .1)
+    out["liquidity"] = [[pid, w, round(min(1, a + x), 2), round(b * y, 2), k] for k, (w, x, y) in enumerate([("1 day", 0, 1), ("1 week", .25, 2), ("1 month", .37, 3.5), ("3 months", .5, 5), ("1 year", 1, 7)])]
+    for k, (sc, lo, hi) in enumerate([("Interest rates rise 1%", -.07, -.01), ("Interest rates fall 1%", .01, .07), ("Shares fall 20%", -.12, -.01), ("Credit spreads widen 1%", -.05, -.005), ("The currency falls 10%", -.03, .02)]):
+        x = round(own.uniform(lo, hi), 3)
+        out["stress"].append([pid, sc, x, round(mv * x, -2), k])
     more = random.Random(f"lots-{like}")  # of its own, so the other tables' figures stay as they are
     for h in more.sample(d["holdings"], min(8, len(d["holdings"]))):
         value, qty = h["market_value"], more.randrange(200, 9000, 100)
@@ -537,6 +648,9 @@ COLUMNS = {
     "esg_scores": ["pillar", "portfolio", "benchmark", "sort"], "carbon": ["year", "portfolio", "benchmark", "sort"],
     "emitters": ["security", "sector", "weight", "intensity", "share"], "engagement": ["company", "topic", "meetings", "status"],
     "exclusions": ["policy", "limit_pct", "portfolio", "sort"],
+    "cash": ["held_at", "kind", "rating", "days", "balance", "share", "yield", "limit_pct"], "cash_flows": ["month", "money_in", "money_out", "sort"],
+    "limits": ["rule", "limit_pct", "actual", "sort"], "exposures": ["measure", "limit_pct", "actual", "sort"],
+    "liquidity": ["within", "assets", "withdrawals", "sort"], "stress": ["scenario", "effect", "amount", "sort"],
     "tax_lots": ["security", "bought", "quantity", "cost", "market_value", "unrealised_gain"],
 }
 TEXTS = {
@@ -546,7 +660,7 @@ TEXTS = {
 
 
 def add_to_workbook(data: bytes, clients: list[dict]) -> bytes:
-    """The sample workbook plus the packs' tables. `clients`: [{id, like, tables?}]; no `tables` means all of them."""
+    """The sample workbook plus the packs' tables. `clients`: [{id, like, tables?, size?}]; no `tables` means all of them."""
     from openpyxl import load_workbook
 
     wb = load_workbook(io.BytesIO(data))
@@ -554,7 +668,7 @@ def add_to_workbook(data: bytes, clients: list[dict]) -> bytes:
     for t, sheet in ws.items():
         sheet.append(["portfolio_id", *COLUMNS[t]])
     for c in clients:
-        for t, rows in tables(c["id"], c["like"]).items():
+        for t, rows in tables(c["id"], c["like"], c.get("size", 1.0)).items():
             for row in rows if c.get("tables") is None or t in c["tables"] else []:
                 ws[t].append(row)
         if c.get("tables") is None or "bonds" in c["tables"]:

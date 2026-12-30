@@ -738,7 +738,7 @@ Both have five steps and look alike. A client's changes less: which reports, the
   isn't Contoso Pension Fund's performance review ready?", "What does this report need?"). Simple rules read it
   today. The plan lists tasks with an owner (You, Assistant, Data team); nothing changes until you approve.
 
-The inventory has four standard packs (fixed income, equity, accounting, sustainability; `otpl/packs.py`) and six smaller
+The inventory has six standard packs (fixed income, equity, accounting, sustainability, cash management, regulatory; `otpl/packs.py`) and six smaller
 reports. They and the clients are demo data generated in code (`otpl/inventory.py`); assigning is not saved yet. The
 review behind them is in `docs/UX-REVIEW.md`.
 
@@ -759,6 +759,10 @@ can't be edited there; the contents page is made from the report's sections.
   name. It never goes out without the statement by accident, and it doesn't hold up other clients.
 - **Uploading a deck:** the app recognises its cover and disclosures, offers the shared ones, turns the typed client
   name and date into placeholders, and points out any paragraph the shared disclosures don't have ("Keep it" drafts it).
+- **A client with many portfolios:** the first step is a grid, portfolios down the side and reports across the top. Each portfolio starts with the reports usual for
+  its kind; tick or clear any of them. Every ticked pair says whether its deck is ready or what is missing. Then: a benchmark for the portfolio that has none, a page
+  left out where there is no data (or a request to copy for the data team), a few decks to check that stand for the rest, all the decks in one download, and one start date.
+  A deck that isn't complete is held back; the others go out. Try it with *Litware Insurance Group* under **Clients**.
 - **Disclaimers at the front, the back or both:** they are found by what they say, wherever they are; an executive summary on page 2 stays a normal
   page. The shared disclosures go on one of those pages, and **Where** moves them to the front or the back. Any other page of legal wording is listed as
   *Only in this report*: it stays as typed, can be taken out, and can't be switched off for one client.

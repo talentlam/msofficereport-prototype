@@ -397,7 +397,7 @@ Clients (one client) and Overview (the open report): step by step, with the conn
 - `audience: {"clients": []}` is nobody; `{}` is everybody. Approval needs a passing test of the same content hash.
 - A new draft starts from the latest approved version, including a scheduled one, or it would undo it.
 - A shared cover adds its own placeholders to `manifest.tokens`; re-analysis must keep them (`_carry_shared`).
-- `otpl/estate.py` is a made-up estate (5,002 clients, 29 without a region) for the prototype only.
+- `otpl/estate.py` is a made-up estate (5,003 clients, 29 without a region) for the prototype only.
 - `/api/clients/{id}/data` never fills gaps with another client's numbers: it returns `missing`.
 - In tests, don't unset `OTPL_DATABASE_URL`: that falls back to the developer's `.otpl/library.db`. Patch
   `api_shared._engine` for "no database".
@@ -426,6 +426,24 @@ Product owner: "Some reports might have disclaimers in the back and some in the 
 - "The end of the report", where an insert that lost its place goes, is before the run of legal pages at the back, not before the first one.
 - `/api/template/edit` has `move_slide` and `remove_slide`; the cover stays first.
 - **Not built:** the shared disclosures in two places at once (short wording at the front, the full set at the back); headings in other languages.
+
+## One client, many portfolios (`otpl/portfolios.py`, `otpl/client_decks.py`, UI `web/src/Portfolios.tsx`, `portfolioModel.ts`)
+Product owner: a client's ten portfolios can each get different standard reports (fixed income for some, cash management and regulatory for others).
+- **The rule:** a deck is made for *the client as seen for one portfolio*. `for_portfolio(client, id)` gives a plain client whose data, settings, disclosures and
+  pages are that portfolio's, so rendering, trying, releasing and previews needed no new cases. The browser has the same function (`forPortfolio`): keep the two alike.
+- Kept with the client, by portfolio: `each: {id: {reports, settings, holds, off, without, fine}}`. Region, client type, how often a report comes, pages switched off
+  and inserts are the client's, the same for all; benchmark and "invests in" are the portfolio's. No `each[id].reports` means everything the client gets.
+- An id may be a client's or a portfolio's: `estate.find()`. `/api/clients/{portfolio id}` answers the client's own record with `portfolio` saying which was asked for.
+- What a portfolio starts with comes from its kind (`packs.SUITS`), not from its data: every report whose data happens to be there would be too many.
+- **Held back, not sent empty.** A page with something missing holds that one deck until the data is there, the page is left out for that portfolio, or (when only
+  part of it is empty) someone says it may go. A production run (`batch.py`) also holds back a deck with a page on which nothing is filled.
+- Decks with the same pages are alike, so one of each is checked. Disclosures may differ within a group: they are tried on the shared pages.
+- The grid reads settings and tables once per portfolio and report (about 20 ms). `inventory.readiness` runs the whole data journey (0.4 s): don't use it for a grid.
+- "Make all" asks for five decks at a time (a deck takes about a second, half of it the file check), so an answer stays under the 4 MB and time limits.
+- Two more standard reports, cash management and regulatory, and a made-up client, Litware Insurance Group, with ten portfolios.
+- **Not built:** one deck covering several portfolios; leaving out a page that does have data for one portfolio only; a custom report's own missing-data list per portfolio;
+  new portfolios joining by themselves. Single clients still see "Reports with gaps still run" (their gaps don't hold a deck back unless a page is empty).
+- Fixed on the way: a table with a column called "kind" had its text lower-cased (meant for waterfall steps only).
 
 ## Keeping Blob usage low
 Blob bills advanced operations (put, list) at 2,000 a month on Hobby. The biggest consumer was the font sync: it

@@ -566,6 +566,7 @@ def impact(doc: dict, reports: list[dict], clients: list[dict], on: str, trial: 
     filled in, with or without this change, so they are listed in `cannot_tell` and don't hold up anyone else."""
     from .connect import ready
     from .inserts import inserts_of, lost_places, manifest_with
+    from .portfolios import decks_of, shown_name
 
     before_doc = base or doc
     rep = {r["slug"]: r for r in reports}
@@ -588,10 +589,10 @@ def impact(doc: dict, reports: list[dict], clients: list[dict], on: str, trial: 
     named = {c for d in (doc, before_doc) for p in d["pages"] for v in p["versions"] for c in (v.get("audience") or {}).get("clients") or []}
     names = {p["id"]: p["name"] for p in [*before_doc["pages"], *doc["pages"]]}
     decks = 0
-    skips: dict[int, int] = {}
-    skippers = 0
-    inserted: list[dict] = []
-    for c in clients:
+    skips: dict[int, set] = {}
+    skippers: set[str] = set()
+    inserted: dict[tuple, dict] = {}
+    for c in (x for one in clients for x in decks_of(one)):  # a client with several portfolios: a deck for each that gets the report
         for slug in c["reports"]:
             if slug not in rep:
                 continue
@@ -610,39 +611,44 @@ def impact(doc: dict, reports: list[dict], clients: list[dict], on: str, trial: 
                 continue
             if ins:
                 waiting = [i["title"] for i in ins if not ready(i)]
-                inserted.append({"id": c["id"], "name": c["name"], "pages": [i["title"] for i in ins], "lost": lost_places(rep[slug]["manifest"], ins), "waiting": waiting})
+                inserted.setdefault((c["id"], slug), {"id": c["id"], "name": c["name"], "pages": [i["title"] for i in ins], "lost": lost_places(rep[slug]["manifest"], ins), "waiting": waiting})
                 if waiting:  # held back with or without this change, like a missing detail: it doesn't hold up anyone else
                     continue
             decks += 1
             hit.add(c["id"])
-            br = by_report.setdefault(slug, {"slug": slug, "name": rep[slug]["name"], "kind": rep[slug]["kind"], "clients": 0})
-            br["clients"] += 1
+            br = by_report.setdefault(slug, {"slug": slug, "name": rep[slug]["name"], "kind": rep[slug]["kind"], "clients": set()})
+            br["clients"].add(c["id"])
             if off:
-                skippers += 1
+                skippers.add(c["id"])
                 for i in off:
-                    skips[i] = skips.get(i, 0) + 1
-            g = groups.setdefault((slug, a, b, c.get("like") if same_words else None, (off, mine) if same_words else ()), {"inserts": [i["title"] for i in ins] if same_words else [], "off": list(off) if same_words else [], "report": slug, "report_name": rep[slug]["name"], "clients": 0, "sample": [],
+                    skips.setdefault(i, set()).add(c["id"])
+            like = c["id"] if c.get("portfolio") else c.get("like")  # a client's portfolios have the same kind of data
+            g = groups.setdefault((slug, a, b, like if same_words else None, (off, mine) if same_words else ()), {"inserts": [i["title"] for i in ins] if same_words else [], "off": list(off) if same_words else [], "report": slug, "report_name": rep[slug]["name"], "clients": set(), "decks": 0, "sample": [],
                                                 "changes": _describe(a, b, names), "like": c.get("like"), "pages": [names.get(i, i) for i, _ in b[1]]})
-            g["clients"] += 1
+            g["clients"].add(c["id"])
+            g["decks"] += 1
             if len(g["sample"]) < 5:
-                g["sample"].append({"id": c["id"], "name": c["name"]})
+                g["sample"].append({"id": (c.get("portfolio") or c)["id"], "name": shown_name(c), "client": c["name"]})
+    for x in (*groups.values(), *by_report.values()):
+        x["clients"] = len(x["clients"])
     order = sorted(groups.values(), key=lambda g: (-g["clients"], g["report"]))
     for n, g in enumerate(order):
         g["key"] = f"g{n + 1}"
     return {"on": on, "clients": len(hit), "decks": decks, "all_clients": len(clients), "reports": sorted(by_report.values(), key=lambda r: -r["clients"]),
-            "groups": order, "off": {"clients": skippers, "pages": skips} if same_words else None, "inserts": inserted, "cannot_tell": {"count": len(blocked), "sample": list(blocked.values())[:8]}}
+            "groups": order, "off": {"clients": len(skippers), "pages": {k: len(v) for k, v in skips.items()}} if same_words else None, "inserts": list(inserted.values()), "cannot_tell": {"count": len(blocked), "sample": list(blocked.values())[:8]}}
 
 
 def reach(doc: dict, reports: list[dict], clients: list[dict], on: str) -> dict[str, dict]:
     """How many clients each page reaches on a day: {page id: {clients, reports: [names]}}."""
     from .inserts import inserts_of, manifest_with
+    from .portfolios import decks_of
 
     got: dict[str, set] = {p["id"]: set() for p in doc["pages"]}
     where: dict[str, set] = {p["id"]: set() for p in doc["pages"]}
     named = {c for p in doc["pages"] for v in p["versions"] for c in (v.get("audience") or {}).get("clients") or []}
     memo: dict[tuple, list[str]] = {}
     rep = {r["slug"]: r for r in reports}
-    for c in clients:
+    for c in (x for one in clients for x in decks_of(one)):
         for slug in c["reports"]:
             if slug not in rep:
                 continue
@@ -771,6 +777,7 @@ class Pages:
     trial: dict[str, int] | None = None
     find: Any = None
     report: str | None = None
+    params: Any = None  # (client, report slug) -> what the report's data is asked for with: their portfolio and settings
     data: Any = None  # (client, report slug) -> values for the client's inserts, which the report's own data doesn't have
     used: dict | None = None
 

@@ -12,8 +12,9 @@ import threading
 from collections import Counter
 from typing import Any
 
-from .inventory import CLIENTS, REPORTS
+from .inventory import CLIENTS, PORTFOLIOS, REPORTS
 from .models import Manifest
+from .portfolios import decks_of, for_portfolio, getting, shown_name
 
 N_CLIENTS = 5000
 # A few clients get a standard report without some of its pages: (report, page, client type, how many)
@@ -31,6 +32,7 @@ _DETAILS = {
     "GGP": {"region": "UK", "type": "Foundation", "holds": ["Equities", "Bonds", "Funds", "Alternatives"]},
     "CPF": {"region": None, "type": "Pension", "holds": ["Equities", "Bonds", "Derivatives"]},  # a new client: region not filled in yet
     "FCT": {"region": None, "type": "Foundation", "holds": ["Equities", "Bonds", "Funds"]},
+    "LIT": {"region": "US", "type": "Institution", "holds": ["Equities", "Bonds", "Funds", "Derivatives"]},
 }
 
 
@@ -41,9 +43,11 @@ def kind(slug: str) -> str:
 @functools.lru_cache(maxsize=1)
 def clients() -> list[dict[str, Any]]:
     """Every client: {id, name, region, type, holds, reports, off, like, new}. `off` are the pages switched off for
-    them, by report: {slug: [slide ids]}. Treat as read-only."""
+    them, by report: {slug: [slide ids]}. One with several portfolios lists them (`portfolios`, otpl/portfolios.py).
+    Treat as read-only."""
     used = {c["id"]: [r["slug"] for r in REPORTS if c["id"] in r["used_by"] and r["slug"] not in CUSTOM] for c in CLIENTS}
     out = [{"id": c["id"], "name": c["client"], **_DETAILS[c["id"]], "reports": used[c["id"]], "off": {}, "like": c["id"], "new": c["new"]} for c in CLIENTS]
+    out, many = out[:4], [{**c, "like": f"{c['id']}-01", "portfolios": [{k: p[k] for k in ("id", "name", "kind", "holds")} for p in PORTFOLIOS if p["of"] == c["id"]]} for c in out[4:]]
     rng = random.Random(20260101)
     seen = {c["name"] for c in out}
     while len(out) < N_CLIENTS + 2:  # the two new clients receive nothing yet
@@ -64,11 +68,26 @@ def clients() -> list[dict[str, Any]]:
     for slug, page, typ, n in WITHOUT:
         for c in [x for x in out[4:] if x["type"] == typ and x["region"] == "US" and x["holds"] == ["Equities", "Bonds", "Funds"]][:n]:
             c["off"] = {slug: [page]}
-    return out
+    return out + many
 
 
 def client(cid: str) -> dict | None:
     return _by_id().get(cid)
+
+
+def find(cid: str, details: dict[str, dict] | None = None, whole: bool = False) -> dict | None:
+    """A client by id, or by the id of one of their portfolios: then as seen for that portfolio (or, with `whole`, the
+    client's own record with `portfolio` saying which). `details`: what was filled in for clients, {client id: {...}}."""
+    c = client(cid)
+    p = None if c else next((p for p in PORTFOLIOS if p["id"] == cid), None)
+    if p:
+        c = client(p["of"])
+    if c is None:
+        return None
+    c = {**c, **((details or {}).get(c["id"]) or {})}
+    if not p:
+        return c
+    return {**c, "portfolio": {"id": p["id"], "name": p["name"]}} if whole else for_portfolio(c, cid)
 
 
 @functools.lru_cache(maxsize=1)
@@ -80,7 +99,7 @@ def with_details(overrides: dict[str, dict] | None) -> list[dict]:
     """The clients with details someone filled in ({id: {region, type, holds, reports, off, inserts}})."""
     if not overrides:
         return clients()
-    return [{**c, **{k: v for k, v in overrides[c["id"]].items() if k in ("region", "type", "holds", "reports", "off", "inserts", "settings")}} if c["id"] in overrides else c
+    return [{**c, **{k: v for k, v in overrides[c["id"]].items() if k in ("region", "type", "holds", "reports", "off", "inserts", "settings", "each")}} if c["id"] in overrides else c
             for c in clients()]
 
 
@@ -103,7 +122,7 @@ def receivers(slug: str | None = None, details: dict[str, dict] | None = None, a
     ql = q.strip().lower()
     found = [c for c in gets if not ql or ql in c["name"].lower() or ql == c["id"].lower()]
     want = {"type": type_, "region": region}
-    fewer = [c for c in found if (c.get("off") or {}).get(slug or "") or (c.get("inserts") or {}).get(slug or "")]
+    fewer = [c for c in found if any((x.get("off") or {}).get(slug or "") or (x.get("inserts") or {}).get(slug or "") for x in decks_of(c))]
     if off:
         found = fewer
 
@@ -116,7 +135,7 @@ def receivers(slug: str | None = None, details: dict[str, dict] | None = None, a
 
     hits = [c for c in found if ok(c)]
     return {"total": len(gets), "matching": len(hits), "types": split("type"), "regions": split("region"), "with_off": sum(ok(c) for c in fewer), "among": [c["id"] for c in gets if c["id"] in set(check or [])],
-            "items": [{k: c[k] for k in ("id", "name", "type", "region", "new", "off")} | {"also": [names[s] for s in c["reports"] if s != slug and s in names]}
+            "items": [{k: c[k] for k in ("id", "name", "type", "region", "new", "off")} | {"portfolios": getting(c, slug or "")} | {"also": [names[s] for s in c["reports"] if s != slug and s in names]}
                       for c in hits[offset:offset + limit]]}
 
 

@@ -8,7 +8,7 @@ export type Comparison = { pages: SamplePage[]; slide_size: [number, number]; ou
 export type Choice = { use: "ours" | "theirs" | "out"; key?: string };
 export type Choices = Record<number, Choice>;
 export type Suggestion = { start: "standard" | "ours" | "sample" | null; report: { slug: string; name: string; covers: number[]; extra: string[]; extra_ids: number[] } | null; wanted: number;
-  lend: string[]; inserts: { slide: number; report: string | null; page: number; after: number | null }[]; build: number[]; pages: CustomPage[]; missing_data: { key: string; fields: string[]; fix: string[] }[] | null };
+  lend: string[]; inserts: { slide: number; report: string | null; page: number; after: number | null }[]; build: number[]; pages: CustomPage[]; portfolios?: number; missing_data: { key: string; fields: string[]; fix: string[] }[] | null };
 /** One page of a custom report, in the client's order: ours (a report and its page), or theirs (`report` null, the page counted from 0). */
 export type CustomPage = { slide: number; report: string | null; page: number };
 /** The custom report being put together: its name, their pages by where they are in the file, the pages of ours added to them, and the

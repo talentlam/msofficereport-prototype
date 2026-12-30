@@ -41,8 +41,9 @@ def _known(slot) -> list[str]:
 
 def canon_rows(slot, rows: list) -> list:
     """Rename keys that match a known column ignoring case (Snowflake returns unquoted names upper-case), and
-    lower-case the row_type / kind values. Unknown keys are kept as they are."""
+    lower-case the row_type values, and the kind of a waterfall's steps. Unknown keys are kept as they are."""
     known = {k.lower(): k for k in _known(slot)}
+    steps = isinstance(slot, ChartSlot) and slot.chart_kind == "waterfall"
     if not known:
         return rows
     out = []
@@ -51,7 +52,7 @@ def canon_rows(slot, rows: list) -> list:
             out.append(r)
             continue
         row = {known.get(str(k).lower(), k): v for k, v in r.items()}
-        if isinstance(row.get("kind"), str) and "kind" in known.values():  # waterfall: START -> start
+        if steps and isinstance(row.get("kind"), str):  # START -> start; a table's own "kind" column is just text
             row["kind"] = row["kind"].lower()
         types = getattr(slot, "row_types", None) or {}
         if isinstance(row.get("row_type"), str) and row["row_type"] not in types:  # DETAIL -> detail

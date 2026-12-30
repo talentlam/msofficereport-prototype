@@ -29,7 +29,7 @@ export function ClientSearch({ value, onPick, label, report, placeholder = "Choo
       {open && <span className="sp-pop">
         <input autoFocus placeholder="Type a name" aria-label={`${label}: search`} value={q} onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && res?.items[0]) { onPick(res.items[0]); setOpen(false); } }} />
-        {(res?.items ?? []).map((c) => <button key={c.id} className="sp-opt" onClick={() => { onPick(c); setOpen(false); }}><b>{c.name}</b><small>{[c.type, c.region ?? "region not filled in"].filter(Boolean).join(" · ")}</small></button>)}
+        {(res?.items ?? []).map((c) => <button key={c.id} className="sp-opt" onClick={() => { onPick(c); setOpen(false); }}><b>{c.name}</b><small>{[c.type, c.region ?? "region not filled in", (c.portfolios?.length ?? 0) > 1 && plural(c.portfolios!.length, "portfolio")].filter(Boolean).join(" · ")}</small></button>)}
         {res && <small className="muted">{res.total === 0 ? "No client by that name" : res.total > 8 ? `${res.total.toLocaleString("en-US")} clients; type to narrow` : ""}</small>}
       </span>}
     </span>
@@ -61,13 +61,15 @@ function Held({ impact, store }: { impact: Impact; store: SharedStore }) {
       {count > sample.length && <li className="muted">and {count - sample.length} more</li>}</ul>}</div>);
 }
 
+/** The one client a change reaches; with a single deck, which portfolio it is for too. */
+const clientOf = (i: Impact) => (i.decks > 1 ? i.groups[0]?.sample[0]?.client : undefined) ?? i.groups[0]?.sample[0]?.name;
 export function Reach({ impact, what, store }: { impact: Impact; what: string; store: SharedStore }) {
   const max = Math.max(1, ...impact.reports.map((r) => r.clients));
-  const one = impact.clients === 1 ? impact.groups[0]?.sample[0]?.name : null;
+  const one = impact.clients === 1 ? clientOf(impact) : null;
   return (
     <div className="sp-reach">
       <p className="sp-big">{impact.clients === 0 ? (impact.cannot_tell.count ? <>Nobody can get it yet.</> : <>No client would see a difference on {day(impact.on)}.</>)
-        : one ? <>Only <b>{one}</b> {what}.</>
+        : one ? <>Only <b>{one}</b> {what}{impact.decks > 1 && <span className="muted">, in {plural(impact.decks, "deck")}: one for each portfolio</span>}.</>
         : <><b>{plural(impact.clients, "client")}</b> {what}{impact.reports.length > 1 && <span className="muted">, in {plural(impact.decks, "deck")} each time these reports run</span>}.</>}</p>
       {impact.reports.length > 1 && !one && <table className="sp-bars"><tbody>{impact.reports.map((r) => (
         <tr key={r.slug}><td>{r.name}{r.kind === "custom" && <> <Badge>custom</Badge></>}</td><td><i style={{ width: `${Math.max(1.5, 100 * r.clients / max)}%` }} /></td><td>{r.clients.toLocaleString("en-US")}</td></tr>
@@ -167,7 +169,7 @@ export function TryIt({ impact, tryOne, left, right, onDone, passed, note, witho
         {(busy || v.done > 0) && <span className="sp-prog" aria-label={`${v.done} of ${impact.groups.length} done`}><i style={{ width: `${100 * v.done / impact.groups.length}%` }} /></span>}
         {v.finished && !busy && (v.bad.length ? <Badge tone="bad">{plural(v.bad.length, "combination")} with problems</Badge> : <Badge tone="good">All {impact.groups.length} came out right, covering {plural(impact.clients, "client")}</Badge>)}
       </div>}
-      {few && <p>{busy ? "Making" : impact.groups.length === 1 ? "This is" : "These are"} the {impact.groups.length === 1 ? "deck" : plural(impact.groups.length, "deck")} as {impact.groups.length === 1 ? "it" : "they"} will go out on <b>{day(impact.on)}</b>{impact.clients === 1 ? <>, for <b>{impact.groups[0].sample[0].name}</b></> : ""}{busy ? "…" : "."}</p>}
+      {few && <p>{busy ? "Making" : impact.groups.length === 1 ? "This is" : "These are"} the {impact.groups.length === 1 ? "deck" : plural(impact.groups.length, "deck")} as {impact.groups.length === 1 ? "it" : "they"} will go out on <b>{day(impact.on)}</b>{impact.clients === 1 ? <>, for <b>{clientOf(impact)}</b></> : ""}{busy ? "…" : "."}</p>}
       {impact.groups.length > 1 && <table className="grid sp-groups">
         <thead><tr>{impact.reports.length > 1 && <th>Report</th>}<th>{same ? "Disclosures" : "What they'd see"}</th>{!few && <th>Clients</th>}<th>{few ? "Client" : "Tested with"}</th><th>Result</th><th /></tr></thead>
         <tbody>{rows.map((g) => {

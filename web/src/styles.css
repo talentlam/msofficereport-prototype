@@ -934,3 +934,11 @@ button.good { color: #fff; }
 .sp-check ul { list-style: none; margin: 10px 0 14px; padding: 0; } .sp-check li { padding: 8px 0; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; } .sp-check li .sp-line { flex: 1 1 160px; } .sp-check li select { width: auto; } .sp-check li small { flex: 1 1 100%; }
 @media (max-width: 900px) { .sp-check { grid-template-columns: 1fr; } }
 .sp-rows th.sp-also { font-weight: 400; color: var(--muted); } .sp-sub select { width: auto; }
+/* a client with many portfolios: which gets what */
+.mp-grid th { vertical-align: bottom; } .mp-grid th small { display: block; font-weight: 400; } .mp-grid td:first-child small { display: block; }
+.mp-grid td label { display: flex; gap: 6px; align-items: baseline; font-size: 13px; cursor: pointer; } .mp-grid td input { width: auto; margin: 0; flex: none; } .mp-grid td.on { background: #f8fafc; }
+.mp-ok { color: var(--good); } .mp-warn { color: var(--warn); } .mp-pages { margin: 10px 0; max-width: 760px; }
+.mp-pick { display: block; margin-bottom: 10px; } .mp-pick select { width: auto; margin: 0 8px; } .mp-do { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.mp-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 4px 12px; } .mp-checks input { width: auto; margin: 0; }
+.mp-wide { overflow-x: auto; } table.mp-grid th { text-transform: none; letter-spacing: 0; color: var(--ink); font-size: 13px; min-width: 150px; } table.mp-grid th small { font-size: 12px; } .mp-grid th .link { padding: 0; }
+.sp-bar .row select { width: auto; }

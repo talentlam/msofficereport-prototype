@@ -23,6 +23,8 @@ import { CompareStep } from "./Compare";
 import type { OwnReport } from "./CustomReport";
 import type { Compared } from "./compareModel";
 import { postJson } from "./api";
+import { askFor, PortfolioSteps } from "./Portfolios";
+import { portfoliosOf } from "./portfolioModel";
 
 type Go = (step: string, sub?: string) => void;
 export type GuidedProps = { start: Start; cid: string; setCid: (id: string) => void; uses: string; setUses: (key: string) => void; /** whose deck the previews show, and which of our reports is open */ client: ClientFacts | null; slug?: string; newReport?: React.ReactNode;
@@ -52,12 +54,13 @@ function useRecommend(cid: string | null, settings?: Choice) {
   const [facts, setFacts] = useState<ClientFacts | null>(null);
   const [busy, setBusy] = useState(false);
   const chosen = JSON.stringify(settings ?? {});
+  const known = facts?.id === cid, many = portfoliosOf(facts).length > 0; // with many portfolios the question is asked for each (Portfolios.tsx)
   useEffect(() => {
-    if (!cid) return;
+    if (!cid || !known || many) return;
     let live = true; setBusy(true);
     getJson(`/api/demo/recommend/${encodeURIComponent(cid)}?settings=${encodeURIComponent(chosen)}`).then((r) => { if (live) setRes(r); }).catch(() => { if (live) setRes(null); }).finally(() => { if (live) setBusy(false); });
     return () => { live = false; };
-  }, [cid, chosen]);
+  }, [cid, chosen, known, many]);
   useEffect(() => { let live = true; setFacts(null); if (cid) getJson(`/api/clients/${encodeURIComponent(cid)}`).then((x) => { if (live) setFacts(x); }).catch(() => {}); return () => { live = false; }; }, [cid]);
   return { rec: res && res.client.id === cid ? res : null, busy, facts };
 }
@@ -107,9 +110,11 @@ export function GuidedStep(p: GuidedProps) {
   /** From a report to setting it up for one more client: that report is ticked, the rest of the path is the client's. */
   const setUp = async (slug: string, id: string, mine?: { off: number[]; inserts: Insert[] }) => {
     if (mine) p.store.setDetails(id, { off: { ...p.store.details[id]?.off, [slug]: mine.off }, inserts: { ...p.store.details[id]?.inserts, [slug]: mine.inserts } });
-    try {
+    const rec = await getJson(`/api/clients/${encodeURIComponent(id)}`).catch(() => null);
+    if (portfoliosOf(rec).length) askFor(id, slug); // which of their portfolios get it is ticked there
+    else try {
       const k = `otpl.gj.chosen.${id}`, was = localStorage.getItem(k);
-      const had = was !== null ? was.split(",").filter(Boolean) : p.store.details[id]?.reports ?? (await getJson(`/api/clients/${id}`)).reports ?? [];
+      const had = was !== null ? was.split(",").filter(Boolean) : p.store.details[id]?.reports ?? rec?.reports ?? [];
       localStorage.setItem(k, [...new Set([...had, slug])].join(",")); localStorage.setItem("otpl.gj.confirmed", "");
     } catch { /* private mode: they tick it themselves */ }
     setProto("A"); setJump({ key: "reports", n: Date.now() }); setCid(id); p.go("clients");
@@ -117,7 +122,8 @@ export function GuidedStep(p: GuidedProps) {
   const ctx: Ctx = { p, inv, rec, busy, base, deck, cid, setCid, who: p.client?.name ?? "the example client", start, open, jump, toSettings: () => { setProto("A"); setJump({ key: "settings", n: Date.now() }); } };
   const few = (inv?.clients ?? []).map((c) => ({ id: c.id, name: c.client }));
   const known = rec && !few.some((c) => c.id === rec.client.id) ? [...few, { id: rec.client.id, name: rec.client.client }] : few;
-  const path = (<>
+  const many = start === "client" && portfoliosOf(base).length > 0;
+  const path = many ? <Checklist {...ctx} /> : (<>
     {proto === "A" && <Checklist {...ctx} />}
     {proto === "B" && <ConnectionMap {...ctx} />}
     {proto === "C" && <AssistantPlan {...ctx} />}
@@ -139,7 +145,8 @@ export function GuidedStep(p: GuidedProps) {
       {start === "client" && !cid && <PickClient inv={inv} pick={(id) => { setJump(null); setCid(id); }} sample={() => p.go("sample")} />}
       {start === "client" && cid && <>
         <button className="link rc-back" onClick={() => setCid("")}>‹ All clients</button>
-        <div className="card-head"><div><h2>{rec?.client.client ?? "…"} {rec?.client.new && !base?.reports?.length && <Badge tone="info">new client</Badge>}</h2>
+        <div className="card-head"><div><h2>{rec?.client.client ?? base?.name ?? "…"} {rec?.client.new && !base?.reports?.length && <Badge tone="info">new client</Badge>}</h2>
+          {!rec && many && <p className="muted small gj-lede">{[base?.type, p.store.details[cid]?.region ?? base?.region ?? "region not filled in", plural(base?.portfolios?.length ?? 0, "portfolio")].join(" · ")}</p>}
           {rec && <p className="muted small gj-lede">{[rec.client.segment, p.store.details[cid]?.region ?? base?.region ?? "region not filled in", rec.client.name].filter(Boolean).join(" · ")}</p>}</div>
           <button className="secondary" onClick={() => p.go("sample")}>They sent a sample</button></div>
         {path}</>}
@@ -154,7 +161,7 @@ function PickClient({ inv, pick, sample }: { inv: Inventory | null; pick: (id: s
   return (<><div className="card-head"><div><h2>Clients</h2><p className="muted small gj-lede">Set up a new client, or change what one gets: their reports, their benchmark and other settings, the pages they see.</p></div></div>
     <div className="row"><ClientSearch main label="Client" value={null} placeholder="Find a client" onPick={(c) => pick(c.id)} /></div>
     {fresh.length > 0 && <><h3>New, not receiving anything yet</h3>
-      <ul className="gj-new">{fresh.map((c) => <li key={c.id}><button className="secondary" onClick={() => pick(c.id)}><b>{c.client}</b><small>{c.segment}</small></button></li>)}</ul></>}
+      <ul className="gj-new">{fresh.map((c) => <li key={c.id}><button className="secondary" onClick={() => pick(c.id)}><b>{c.client}</b><small>{c.segment}{/^\d+ portfolios$/.test(c.name) ? ` · ${c.name}` : ""}</small></button></li>)}</ul></>}
     <h3>They sent the report they want?</h3>
     <p className="small">We compare it page by page with our reports first, so you only build what we don't have. <button className="link" onClick={sample}>Compare a client's sample</button></p>
     <p className="muted small">Made-up clients.</p></>);
@@ -170,7 +177,16 @@ type Milestone = { stay?: boolean; // filling it in doesn't close it: the result
   key: string; title: string; what: string; done: boolean; summary: React.ReactNode; body: React.ReactNode };
 
 function Checklist(c: Ctx) {
-  return c.start === "report" ? <MilestoneList key="report" items={reportMilestones(c)} jump={c.jump} /> : <ClientChecklist {...c} />;
+  if (c.start === "report") return <MilestoneList key="report" items={reportMilestones(c)} jump={c.jump} />;
+  return portfoliosOf(c.base).length ? <ManyPortfolios key={c.cid} {...c} base={c.base!} /> : <ClientChecklist {...c} />;
+}
+/** A client with many portfolios: the same five steps, with what each portfolio gets as the first. */
+function ManyPortfolios(c: Ctx & { base: ClientFacts }) {
+  const { store } = c.p, [jump, setJump] = useState(c.jump);
+  useEffect(() => setJump(c.jump), [c.jump]);
+  const cl = useMemo(() => ({ ...c.base, ...store.details[c.base.id] }), [c.base, store.details]);
+  return <PortfolioSteps c={cl} store={store} pagesFor={(slug) => c.inv?.reports.find((r) => r.slug === slug)?.pages ?? []} toStep={(key) => setJump({ key, n: Date.now() })}
+    open={(slug, pid, name, to) => void c.p.openReport(slug, `${cl.name} · ${name}`, pid, to)} draw={(items) => <MilestoneList items={items} jump={jump} />} />;
 }
 function ClientChecklist(c: Ctx) {
   const items = clientMilestones(c);
@@ -372,7 +388,8 @@ function RecList({ client, items: all, chosen, setChosen, who, pagesFor, off, in
   return (<>
     <ul className="gj-recs">
       {[...top, ...(more ? rest : [])].map((i) => {
-        const [word, tone] = VERDICT[i.verdict];
+        const wait = chosen.has(i.slug) && (inserts[i.slug] ?? []).some((x) => !x.ready);
+        const [word, tone] = wait ? ["An insert to finish", "warn" as const] : VERDICT[i.verdict];
         return (
           <li key={i.slug} className={chosen.has(i.slug) ? "on" : ""}>
             <label>
