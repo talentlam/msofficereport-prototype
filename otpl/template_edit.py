@@ -271,7 +271,7 @@ def _new_slide_title(prs, src, slide, text: str) -> None:
     tb.name = "Title"
 
 
-def edit_and_analyze(template: bytes, manifest, ops: list[dict[str, Any]], name: str = "template") -> dict[str, Any]:
+def edit_and_analyze(template: bytes, manifest, ops: list[dict[str, Any]], name: str = "template", cover: bytes | None = None) -> dict[str, Any]:
     """Apply file edits and fixed/component switches, then re-analyze with the current settings carried over.
 
     Besides the file ops above:
@@ -283,6 +283,8 @@ def edit_and_analyze(template: bytes, manifest, ops: list[dict[str, Any]], name:
          "include": {"256": false}, "adopt": {"footer": [places from scan]}}   # stored in the manifest; null removes it
         {"op": "add_component", "slide_id": 256, "component": "top_holdings", "slot_id": "top_holdings",
          "box": [left, top, width, height] (EMU, optional), "options": {"color": "accent2", ...}, "new_slide": false}
+        {"op": "own_cover"}   # `cover`, a slide made ready by otpl/cover.py read(), replaces what is on the cover slide;
+                              # its shape ids stay, so replace_range ops may follow for the lines that should fill in
 
     Returns analyze()'s result plus `template` (the new file's bytes).
     """
@@ -308,6 +310,21 @@ def edit_and_analyze(template: bytes, manifest, ops: list[dict[str, Any]], name:
                     sp.header_footer = include[sp.slide_id]
             apply_header_footer(prs, base.header_footer.model_dump() if base.header_footer else None,
                                 {sp.slide_id: sp.header_footer for sp in base.slides}, op.get("adopt"))
+            continue
+        if kind == "own_cover":
+            from .cover import place
+
+            if base is None or cover is None:
+                raise ValueError("'own_cover' needs the current manifest and the cover")
+            sp = base.shared
+            at = place(prs, cover, sp.cover.slide_id if sp and sp.cover else None).slide_id
+            base.slots = [s for s in base.slots if s.locator.slide_id != at]
+            base.static_shapes = [x for x in base.static_shapes if x.slide_id != at]
+            for x in base.slides:
+                if x.slide_id == at:
+                    x.header_footer = False
+            if sp and sp.cover:
+                base.shared = sp.model_copy(update={"cover": None}) if sp.disclosures else None
             continue
         if kind == "add_component":
             from .components import add_component, settings_for

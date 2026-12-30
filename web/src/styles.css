@@ -927,3 +927,9 @@ button.good { color: #fff; }
 .cs-set select, .cs-rep-h select { width: auto; max-width: 100%; }
 .cs-rep-h label { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .steps.with-report .step.tool { padding-top: 5px; padding-bottom: 5px; }
+.sp-choice { margin: 6px 0 18px; } .sp-choice h3 { margin: 0; font-size: 15px; } .sp-choice > p { margin: 2px 0 0; } .sp-now { color: var(--accent); font-weight: 550; font-size: 12px; }
+.sp-ownrow { display: flex; gap: 14px; margin-top: 8px; align-items: stretch; flex-wrap: wrap; } .sp-ownrow > .sp-cover { width: 260px; justify-content: flex-start; }
+.sp-up { flex: 1 1 280px; max-width: 420px; border: 1px dashed #c9cdd3; border-radius: var(--radius); padding: 12px 16px; } .sp-up ol { margin: 6px 0 10px; padding-left: 18px; }
+.sp-check { flex: 1 1 100%; border: 1px solid var(--accent); border-radius: var(--radius); padding: 14px 16px; display: grid; grid-template-columns: minmax(260px, 1.1fr) 1fr; gap: 20px; } .sp-check h3 { margin: 0 0 4px; }
+.sp-check ul { list-style: none; margin: 10px 0 14px; padding: 0; } .sp-check li { padding: 8px 0; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; } .sp-check li .sp-line { flex: 1 1 160px; } .sp-check li select { width: auto; } .sp-check li small { flex: 1 1 100%; }
+@media (max-width: 900px) { .sp-check { grid-template-columns: 1fr; } }

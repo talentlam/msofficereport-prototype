@@ -479,6 +479,28 @@ def page_ep(body: PageBody):
     return {"slides": a["slides"], "slide_size": a["slide_size"], "file_b64": base64.b64encode(buf.getvalue()).decode()}
 
 
+@router.post("/shared/cover/read", dependencies=[_key()])
+async def read_cover_ep(cover: UploadFile | None = File(None), cover_blob: str = Form(""), slide: int = Form(1),
+                        size: str = Form("", description="The report's page size in EMU, 'width,height'"),
+                        values: str = Form("", description="Data to show in its {{placeholders}}, JSON: for a picture of it, not for using it")):
+    """One slide of an uploaded PowerPoint as a report's own cover: the slide with everything it needs (`file_b64`, one
+    slide), and for each line of text what it could show instead of what is typed. Changes nothing; send the file as
+    `cover` to /api/template/edit with an "own_cover" op to use it."""
+    from .api import _json, _read
+    from .cover import read
+    from .template_edit import display_copy
+
+    data = await _read(cover, "cover", blob_ref=cover_blob)
+    try:
+        wh = tuple(int(x) for x in size.split(",")) if size else None
+        r = read(data, slide - 1, wh if wh and len(wh) == 2 and min(wh) > 0 else None)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if values:
+        r["deck"] = display_copy(r["deck"], _json(values, "values"))
+    return {"file_b64": base64.b64encode(r.pop("deck")).decode(), "slide_size": r.pop("size"), **r}
+
+
 @router.post("/shared/detect", dependencies=[_key()])
 async def detect_ep(template: UploadFile | None = File(None), manifest: str = Form(...), doc: str = Form(""), on: str = Form(""),
                     template_blob: str = Form("")):

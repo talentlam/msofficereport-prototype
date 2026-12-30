@@ -352,10 +352,11 @@ def draw_cover(prs, slide, cover: dict, lines: dict[str, str]) -> None:
     from pptx.enum.shapes import MSO_SHAPE
     from pptx.util import Emu, Pt
 
-    from .ooxml import remove_shape
+    from .cover import clear
 
-    for sh in list(slide.shapes):
-        remove_shape(sh)
+    clear(slide)  # also what a cover of its own left behind the shapes
+    slide.background.fill.solid()
+    slide.background.fill.fore_color.rgb = RGBColor.from_string("FFFFFF")
     W, H = prs.slide_width, prs.slide_height
     u = W / 13.333 / EMU_PER_INCH  # sizes below are for a 13.33 in wide slide
     color, ink, grey, white = _hex(cover.get("color"), "#1B2A41"), "1F2937", "6B7280", "FFFFFF"
@@ -456,7 +457,9 @@ def detect(template: bytes, m: Manifest, doc: dict, on: str) -> dict:
 
 def _read_cover(slide, m: Manifest) -> dict | None:
     """The first slide's lines, if it looks like a cover: little text, no tables or charts."""
-    boxes = []
+    from .cover import is_own, names_someone
+
+    own, boxes = is_own(slide), []
     for sh in slide.shapes:
         if getattr(sh, "has_table", False) and sh.has_table or getattr(sh, "has_chart", False) and sh.has_chart:
             return None
@@ -464,7 +467,7 @@ def _read_cover(slide, m: Manifest) -> dict | None:
             size = max([r.font.size.pt for p in sh.text_frame.paragraphs for r in p.runs if r.font.size] or
                        [44.0 if sh.is_placeholder and "itle" in sh.name and "Sub" not in sh.name else 18.0])
             boxes.append({"text": " ".join(sh.text_frame.text.split()), "size": size, "top": sh.top or 0})
-    if not boxes or len(boxes) > 9 or sum(len(b["text"]) for b in boxes) > 500:
+    if not own and (not boxes or len(boxes) > 9 or sum(len(b["text"]) for b in boxes) > 500):
         return None
     left = sorted(boxes, key=lambda b: b["top"])
     lines: dict[str, str] = {}
@@ -479,7 +482,15 @@ def _read_cover(slide, m: Manifest) -> dict | None:
     take("date", [b for b in left if re.search(r"\|date|period|as of|quarter|q[1-4]\b|20\d\d", b["text"], re.I) and b["size"] < 30])
     take("client", [b for b in left if re.search(r"client|prepared for|presented to", b["text"], re.I)])
     take("report", [b for b in left if b["size"] >= 12])
-    return {"slide": 1, "slide_id": slide.slide_id, "fields": lines, "not_carried": [b["text"] for b in left]}
+    if "client" not in lines:  # in one box with the title or the date
+        who = next((t for sh in slide.shapes if sh.has_text_frame for p in sh.text_frame.paragraphs if names_someone(t := p.text.strip())), None)
+        if who:
+            lines["client"] = who
+            when = next((t for sh in slide.shapes if sh.has_text_frame for p in sh.text_frame.paragraphs
+                         if (t := p.text.strip()) != who and t and who in lines.get("date", "") and t in lines["date"]), None)
+            if when:
+                lines["date"] = when
+    return {"slide": 1, "slide_id": slide.slide_id, "fields": lines, "not_carried": [b["text"] for b in left], "uploaded": own}
 
 
 _WORD = re.compile(r"[a-z]{4,}")

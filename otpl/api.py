@@ -281,12 +281,14 @@ async def analyze_ep(template: UploadFile | None = File(None), name: str = Form(
 
 @app.post("/api/template/edit", dependencies=[Depends(require_key)])
 async def template_edit_ep(template: UploadFile | None = File(None), ops: str = Form(...), manifest: str = Form(""),
-                           name: str = Form(""), template_blob: str = Form("")):
+                           name: str = Form(""), template_blob: str = Form(""), cover: UploadFile | None = File(None),
+                           cover_blob: str = Form("")):
     """Edit the template file in place: change a label, turn text into a {{placeholder}} or a placeholder back
     into fixed text, rename a shape, or switch a shape between fixed and component (see otpl/template_edit.py).
 
     Returns the analysis of the new file, with `manifest`'s settings carried over, and the file as `template_b64`
-    (or `download` when it's too big to return inline)."""
+    (or `download` when it's too big to return inline). `cover` is the slide for an "own_cover" op, as
+    /api/shared/cover/read returned it."""
     from .template_edit import edit_and_analyze
 
     data = await _read(template, "template", blob_ref=template_blob)
@@ -296,7 +298,7 @@ async def template_edit_ep(template: UploadFile | None = File(None), ops: str = 
         raise HTTPException(400, "ops must be a non-empty JSON list")
     fname = name or ((template.filename if template else template_blob.rsplit("/", 1)[-1]) or "template").rsplit(".", 1)[0]
     try:
-        out = edit_and_analyze(data, m, op_list, fname)
+        out = edit_and_analyze(data, m, op_list, fname, await _read(cover, "cover", required=False, blob_ref=cover_blob))
     except (ValueError, KeyError) as exc:
         raise HTTPException(400, str(exc)) from exc
     new = out.pop("template")

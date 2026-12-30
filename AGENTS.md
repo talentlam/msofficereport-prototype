@@ -84,6 +84,7 @@ Render QA, visual diffs and high-fidelity previews need LibreOffice (`soffice`) 
 | A custom report put together for one client | `otpl/custom.py`, `packs.frame`, `otpl/connect.py`; UI `web/src/CustomReport.tsx` |
 | A client's sample compared with our reports | `otpl/compare.py`, `otpl/api_requests.py`, `otpl/sample_requests.py`; UI `web/src/Compare.tsx`, `compareModel.ts` |
 | Shared pages (covers, disclosures), effective dates, releases | `otpl/shared.py` (pure), `otpl/api_shared.py`, `otpl/estate.py` (made-up clients); UI `web/src/SharedArea.tsx`, `SharedParts.tsx`, `ReportShared.tsx`, `Release.tsx`, `sharedModel.ts`, `useShared.ts` |
+| A report's own cover (an uploaded slide) | `otpl/cover.py`, `own_cover` in `otpl/template_edit.py`; UI `web/src/OwnCover.tsx` |
 | Rendering | `otpl/engine.py`, `otpl/render.py`, `otpl/layout.py`, `otpl/text.py`, `otpl/styles.py`, `otpl/ooxml.py` |
 | Template edits | `otpl/template_edit.py`, `otpl/manifest_ops.py`, `otpl/components.py` |
 | Change management | `otpl/diff.py`, `otpl/qa.py` |

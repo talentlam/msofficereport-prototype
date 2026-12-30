@@ -761,6 +761,12 @@ can't be edited there; the contents page is made from the report's sections.
   name and date into placeholders, and points out any paragraph the shared disclosures don't have ("Keep it" drafts it).
 - **4 · Release:** who gets the report, try it on their decks, start date. A change to a standard report goes to
   everyone (optionally a few clients first) or to some clients, who then get a custom report of their own.
+- **The cover of a report** (Template, Shared pages, **Change**): one of the *shared covers*, which Brand keeps up to date for every report that uses them,
+  or *this report's own*, which is only in this report. To make your own, design it in PowerPoint on one slide and **Upload a slide**: you see how it will
+  look, choose for each line whether it is the same for everyone or shows the client's name, the portfolio's name or the period's date
+  (likely ones are suggested), then **Use this cover**. After that, edit it like any other slide, or go back to a shared one at any time. Pictures, colours and fonts from
+  the file's own layout and theme come along. A slide of the same shape is scaled to the report's size; tables, charts and SmartArt must be pasted as a picture.
+  API: `POST /api/shared/cover/read`, then `/api/template/edit` with an `own_cover` op.
 - **Onboarding a client** (Clients): "Their settings" shows the disclosures they get and why.
 
 API: `/api/shared`, `/api/shared/change`, `resolve`, `impact`, `reach`, `count`, `try`, `detect`, `page`;

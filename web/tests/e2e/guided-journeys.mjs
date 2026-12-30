@@ -66,7 +66,7 @@ try {
     await page.getByRole("button", { name: "See who gets Fund review" }).click();
     await page.getByRole("button", { name: /^See the deck of/ }).first().click();
     await page.getByRole("button", { name: /receives it$/ }).waitFor({ timeout: 60000 });
-    await page.getByRole("button", { name: "Use this deck's own" }).click(); // a change that isn't released yet
+    await page.getByRole("button", { name: "Use this report's own" }).click(); // a change that isn't released yet
     await page.getByText("your changes are a draft").waitFor();
     await page.getByRole("button", { name: /receives it$/ }).click();
     await page.getByRole("button", { name: /^See the deck of/ }).first().click();

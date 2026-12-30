@@ -302,7 +302,7 @@ export default function App() {
     const snap: Snap = { label, template, analysis, manifest, payload, bindings };
     const ok = await run(label, async () => {
       if (ops.length) {
-        const r = await postForm("/api/template/edit", { template, manifest: JSON.stringify(extra.manifest ?? manifest), ops: JSON.stringify(ops), name: manifest.template });
+        const r = await postForm("/api/template/edit", { template, manifest: JSON.stringify(extra.manifest ?? manifest), ops: JSON.stringify(ops), name: manifest.template, cover: extra.cover });
         const f = r.template_b64 ? b64ToFile(r.template_b64, template.name, PPTX) : new File([await getBlob(r.download)], template.name, { type: PPTX });
         setTemplate(f); setAnalysis(r); setManifest(r.manifest);
       }
@@ -514,7 +514,7 @@ export default function App() {
           </div>)}
 
           {manifest && step === "template" && (
-            <TemplateStep shared={shared} managed={<SharedCard payload={payload} manifest={manifest} setManifest={setManifest} file={template} store={store} viewer={viewer} resolved={resolved} editTemplate={editTemplate as never}
+            <TemplateStep shared={shared} managed={<SharedCard payload={payload} size={analysis?.slide_size} manifest={manifest} setManifest={setManifest} file={template} store={store} viewer={viewer} resolved={resolved} editTemplate={editTemplate as never}
               openPage={(id) => { setSharedOpen({ page: id }); nav("shared"); }} />} onEditing={setEditing} analysis={analysis} manifest={manifest} setManifest={setManifest} run={run} file={template} payload={payload} setPayload={setPayload} editTemplate={editTemplate}
               bindings={bindings} dataWb={dataWb} history={{ past: past.map((h) => h.label), future: future.map((h) => h.label), undo, redo }} dev={dev} />
           )}

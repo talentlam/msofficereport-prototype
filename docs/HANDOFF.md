@@ -405,6 +405,17 @@ Clients (one client) and Overview (the open report): step by step, with the conn
   a pilot's later date isn't tested separately; a placeholder used only on the deck's old cover is still asked for;
   a chart given an empty list of rows gives an Open XML validation warning (seen for a client with no performance data).
 
+## A report's own cover (`otpl/cover.py`, UI `web/src/OwnCover.tsx`)
+Asked for by the product owner: the choice of cover says which are shared and which is the report's own, and their own is one uploaded slide.
+- `read()` writes onto the slide what it inherits (layout pictures, theme colours and fonts, master text sizes) and returns a one-slide file; `place()`
+  puts that on the existing cover slide, so the slide id, section and other settings stay. The slide hides its layout (`showMasterSp="0"`) and is named
+  "Own cover" in the file (`cSld name`): that is how `detect` knows it was chosen, also when it is only a picture. `ooxml.import_slide` does none of this
+  (it takes the report's theme), so a client's insert whose look sits on its layout still loses it: use `cover.read` there too if that comes up.
+- Inherited "shrink to fit" isn't copied: LibreOffice would shrink again what PowerPoint shows full size.
+- Text on a coloured shape gets its colour from the shape's style; writing the default text colour onto it turns white text black.
+- `draw_cover` now paints a white background and hides the layout, or an own cover's background would show behind a shared one.
+- One cover for every client of the report. **Not built:** a cover per client on a standard report, uploading a *shared* cover from PowerPoint.
+
 ## Keeping Blob usage low
 Blob bills advanced operations (put, list) at 2,000 a month on Hobby. The biggest consumer was the font sync: it
 listed `fonts/` on every POST to `/api/*`, at most every 30 s per instance. The UI fires `/api/format` and

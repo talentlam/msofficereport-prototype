@@ -202,7 +202,11 @@ try {
     await pick("Make it custom").click();
     await page.getByRole("button", { name: /Attribution: contributors and detractors/ }).click();
     await pick("Use theirs").click();
-    for (let n = 0; n < 9 && !(await out.count()); n++) await pick("Use ours").click(); // whatever else needs a look
+    for (let n = 0; n < 9; n++) { // whatever else needs a look
+      await out.or(pick("Use ours")).first().waitFor();
+      if (await out.count()) break;
+      await pick("Use ours").click();
+    }
     await pick("Put their report together").click();
     const row = page.getByRole("region", { name: "Their report" }).locator(".cr-pages > li", { hasText: "Attribution" });
     await row.getByRole("button", { name: "It's right, use it" }).nth(1).waitFor();
