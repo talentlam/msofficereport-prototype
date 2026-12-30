@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
-const URL = process.env.OTPL_E2E_URL ?? "http://127.0.0.1:8000/";
+const URL = (process.env.OTPL_E2E_URL ?? "http://127.0.0.1:8000/") + "?workspace=demo";
 const DELAY = Number(process.env.OTPL_E2E_DELAY_MS ?? 1500);
 const FAST = Math.min(600, DELAY / 2); // the popover must be complete well before one slow round trip
 

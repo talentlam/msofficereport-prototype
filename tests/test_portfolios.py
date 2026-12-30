@@ -110,7 +110,9 @@ def test_a_release_counts_decks_and_tests_one_of_each_kind():
     some = api.post("/api/shared/impact", json={"manifest": m, "audience": {"clients": ["LIT"], "portfolios": {"LIT": ["LIT-01", "LIT-03"]}}, "on": DAY}).json()
     assert some["decks"] == 2 and api.post("/api/shared/impact", json={"manifest": m, "audience": {"clients": ["LIT"]}, "on": DAY}).json()["decks"] == 10
     got = api.post("/api/reports/clients", json={"report": REG, "details": details}).json()
-    assert got["total"] == 1 and len(got["items"][0]["portfolios"]) == 4
+    before = api.post("/api/reports/clients", json={"report": REG}).json()["total"]
+    litware = next(x for x in api.post("/api/reports/clients", json={"report": REG, "details": details, "q": "LIT"}).json()["items"] if x["id"] == "LIT")
+    assert got["total"] == before + 1 and len(litware["portfolios"]) == 4
     # a disclosure that depends on what is invested in reaches the client through the portfolio that has it
     reach = api.post("/api/shared/reach", json={"details": {"LIT": {"reports": [CASH], "each": {p: {"reports": [CASH] if p == "LIT-08" else []} for p in usual()}}}, "on": DAY}).json()["pages"]
     before = api.post("/api/shared/reach", json={"on": DAY}).json()["pages"]

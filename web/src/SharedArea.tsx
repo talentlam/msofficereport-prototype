@@ -40,6 +40,7 @@ export function useClientNames(ids: string[]): Record<string, string> {
 
 export function SharedArea({ store, open, setOpen }: { store: SharedStore; open: { page: string; change?: boolean } | null; setOpen: (o: { page: string; change?: boolean } | null) => void }) {
   const [reach, setReach] = useState<ReachMap>({});
+  const [starting, setStarting] = useState(false);
   const { doc, today } = store;
   useEffect(() => {
     if (!store.ready) return;
@@ -48,6 +49,9 @@ export function SharedArea({ store, open, setOpen }: { store: SharedStore; open:
   const names = useClientNames([...new Set(doc.pages.flatMap((p) => p.versions.flatMap((v) => v.audience?.clients ?? [])))]);
   if (store.error) return <section className="card"><h2>Shared pages</h2><p className="error-text">Can't load the shared pages: {store.error}</p></section>;
   if (!store.ready) return <section className="card"><h2>Shared pages</h2><p className="muted">Loading…</p></section>;
+  if (!doc.pages.length && !starting) return (<section className="card"><h2>Shared pages</h2><p className="gj-lede">Covers and disclosures that many reports use, changed once for all of them. There are none here yet, and a report works fine with its own.</p>
+    <div className="row"><button onClick={() => void getJson("/api/shared/starter").then((r) => store.replace(r.doc))}>Add a starter set</button><button className="secondary" onClick={() => setStarting(true)}>Start from nothing</button></div>
+    <p className="muted small">The starter set has three covers and the usual disclosures, all made up. Change or withdraw any of them.</p></section>);
   const page = open && doc.pages.find((p) => p.id === open.page);
   if (page) return <PageDetail key={page.id} page={page} store={store} reach={reach} names={names} back={() => setOpen(null)} startChange={!!open?.change} />;
   return <SharedList store={store} reach={reach} names={names} open={(p, change) => setOpen({ page: p, change })} />;

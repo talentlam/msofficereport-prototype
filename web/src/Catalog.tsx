@@ -2,7 +2,7 @@
 //   data model column -> report fields -> templates (live / draft / open here) -> slides and components, and how
 // Built by POST /api/catalog from the template library plus the template open in the editor.
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { download, type Json, postJson } from "./api";
+import { call, download, type Json, postJson } from "./api";
 import { Badge } from "./components";
 import { TYPE_LABEL } from "./FieldInfo";
 
@@ -55,7 +55,7 @@ export function CatalogStep({ manifest, analysis, bindings, name, setManifest, r
           <input className="catalog-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search, e.g. market_value or holdings" aria-label="Search the catalog" />
           <button className="secondary" onClick={() => run("Building the catalog", async () => { await load(); })}>↻ Refresh</button>
           <button className="secondary" onClick={() => run("Exporting", async () => {
-            const res = await fetch("/api/catalog?format=csv", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+            const res = await call("/api/catalog?format=csv", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
             download(await res.blob(), "data-catalog.csv");
           })}>Download (.csv)</button>
         </div>

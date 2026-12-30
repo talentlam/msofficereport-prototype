@@ -57,7 +57,7 @@ uvicorn app:app --reload                    # UI at http://127.0.0.1:8000, API d
 cd web && npm install && npm run build      # rebuilds the UI into public/ (commit the result)
 cd web && npm run dev                       # UI dev server, proxies /api to :8000
 cd web && npm test                         # UI unit tests (node --test, no packages)
-cd web && npm run e2e                      # browser checks: placeholder popover, data journey + prototypes, home and the client and report paths, client sample, shared pages, many portfolios (needs the app on :8000)
+cd web && npm run e2e                      # browser checks: placeholder popover, data journey + prototypes, home and the client and report paths, client sample, shared pages, many portfolios, one's own workspace (needs the app on :8000)
 otpl --help                                 # CLI: sample, analyze, contract, render, validate, diff, fidelity
 ```
 Library tests on Postgres: `OTPL_TEST_POSTGRES=postgresql://user@host:port/postgres pytest -q tests/test_library.py`.
@@ -80,6 +80,7 @@ Render QA, visual diffs and high-fidelity previews need LibreOffice (`soffice`) 
 | Run pipeline, data journey | `otpl/pipeline.py` (`journey()` dry run, `run()` settings -> deck); UI `web/src/Journey.tsx`; as a graph of steps (prototypes) `web/src/dagModel.ts`, `DagShared.tsx`, `DagGraph.tsx`, `DagPull.tsx`, `DagRecipe.tsx` |
 | A client's settings (benchmark, how often) and the pages they decide | `otpl/client_settings.py`, `estate.run_params`; UI `web/src/ClientSettings.tsx`, `clientModel.ts` |
 | Paths for a client and a report, report inventory | `otpl/inventory.py` (demo reports and clients, readiness, recommendations; `/api/demo/*`), `otpl/packs.py` (the six standard packs); suggested client-request flow `docs/ONBOARDING-FLOW.md`; UI `web/src/Guided.tsx`, `ReportClients.tsx` (start from a report: who gets it), `web/src/guidedModel.ts`; review `docs/UX-REVIEW.md` |
+| Two workspaces (own, empty / demo firm); the data store; matching an uploaded report to it; practice decks | `otpl/workspace.py`, `otpl/datastore.py`, `otpl/report_match.py`, `otpl/practice.py`, `otpl/api_store.py`; UI `web/src/workspace.ts`, `Mine.tsx`, `Connect.tsx`, `connectModel.ts`, `DataStore.tsx`, `drafts.ts` |
 | A client with many portfolios: which gets what, all their decks | `otpl/portfolios.py` (pure), `otpl/client_decks.py`; UI `web/src/Portfolios.tsx`, `portfolioModel.ts` |
 | Pages switched off or inserted for a client | `otpl/shared.py` (`pages_off`, `leave_out`), `otpl/inserts.py`, `otpl/connect.py` (their page filled from our data), `otpl/estate.py`; UI `web/src/ClientPages.tsx`, `InsertData.tsx`, `pagesModel.ts` |
 | A custom report put together for one client | `otpl/custom.py`, `packs.frame`, `otpl/connect.py`; UI `web/src/CustomReport.tsx` |

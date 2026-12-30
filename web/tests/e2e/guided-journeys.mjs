@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
-const URL = process.env.OTPL_E2E_URL ?? "http://127.0.0.1:8000/";
+const URL = (process.env.OTPL_E2E_URL ?? "http://127.0.0.1:8000/") + "?workspace=demo";
 const SHOTS = process.env.OTPL_E2E_SHOTS;
 
 const browser = await chromium.launch();
@@ -52,10 +52,10 @@ try {
 
   await check("from a report: one that nobody gets is set up for a client, with that report ticked", async () => {
     await page.getByRole("button", { name: /All reports/ }).click();
-    await page.getByRole("button", { name: "See who gets Sustainability report" }).click();
+    await page.getByRole("button", { name: "See who gets Equity investment pack" }).click();
     await page.getByText("No client gets this report yet.").waitFor();
     await page.getByLabel("Set it up for").selectOption("CPF");
-    await page.locator(".gj-recs li", { hasText: "Sustainability report" }).waitFor({ timeout: 30000 });
+    await page.locator(".gj-recs li", { hasText: "Equity investment pack" }).waitFor({ timeout: 30000 });
     assert.equal(await page.locator(".gj-recs li.on").count(), 1);
     await page.evaluate(() => localStorage.clear());
     await page.reload();

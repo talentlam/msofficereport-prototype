@@ -16,6 +16,7 @@ import io
 import re
 from typing import Any
 
+from . import workspace
 from .models import Manifest
 from .packs import PACKS, SUITS, TABLES as PACK_TABLES
 
@@ -35,6 +36,11 @@ REPORTS: list[dict[str, Any]] = [
      "purpose": "Funds by asset class and a side-by-side fund comparison.", "used_by": []},
     {"slug": "market-letter", "cover": "private-cover", "name": "Market commentary letter", "keep": [0, 8, 9], "cadence": "Quarterly",
      "purpose": "The investment team's commentary and outlook.", "used_by": ["GBP"]},
+    # custom reports, each put together for one or two clients from pages of ours (otpl/custom.py): kept out of what is offered to others
+    {"slug": "wealth-review", "assembled": [("equity-pack", "Portfolio summary"), ("equity-pack", "Top 10 holdings"), ("equity-pack", "Performance"), ("accounting-pack", "Fees and charges"), ("equity-pack", "Market commentary")],
+     "cover": "private-cover", "name": "Family wealth review", "cadence": "Quarterly", "purpose": "One family's own report: summary, holdings, performance, fees and commentary.", "used_by": ["GBP"]},
+    {"slug": "treasury-board-pack", "assembled": [("cash-pack", "Cash at a glance"), ("cash-pack", "When the cash falls due"), ("cash-pack", "Money in and out"), ("regulatory-pack", "Checks against limits"), ("regulatory-pack", "Stress tests")],
+     "cover": "plain-cover", "name": "Treasury board pack", "cadence": "Monthly", "purpose": "Cash and risk on five pages, for the boards of two insurers.", "used_by": []},
 ]
 
 # Clients: two existing ones (all data), two new ones whose data is only partly there.
@@ -97,7 +103,11 @@ def bindings(slug: str | None = None) -> str:
     from . import packs
     from .sample import SAMPLE_BINDINGS
 
-    text = packs.bindings(slug) if slug in PACKS else SAMPLE_BINDINGS.split("  disclosures:\n")[0]
+    spec = next((r for r in REPORTS if r["slug"] == slug), {})
+    if spec.get("assembled"):
+        text = packs.bindings(fields=frozenset(f for r, t in spec["assembled"] for p in pages(r) if p["title"] == t for f in p["fields"]))
+    else:
+        text = packs.bindings(slug) if slug in PACKS else SAMPLE_BINDINGS.split("  disclosures:\n")[0]
     return re.sub(r"example: quarterly\b", f"example: {frequency(slug)}", text, count=1)
 
 
@@ -129,7 +139,12 @@ def report(slug: str) -> dict:
     spec = next((r for r in REPORTS if r["slug"] == slug), None)
     if spec is None:
         raise KeyError(f"no report '{slug}'")
-    if spec.get("pack"):
+    if spec.get("assembled"):
+        from .custom import assemble
+
+        got = assemble(spec["name"], [{"report": r, "page": next(p["id"] for p in pages(r) if p["title"] == t)} for r, t in spec["assembled"]], spec["cover"])
+        data, m = got["template"], got["manifest"]
+    elif spec.get("pack"):
         data = packs.build(slug)
         m = packs.manifest(slug, data)
     else:
@@ -242,17 +257,26 @@ def _readiness(slug: str, params: tuple) -> dict:
             "needs": needs}
 
 
+def offered() -> list[dict[str, Any]]:
+    """The reports anyone can be given: all but those put together for one or two clients. None in an empty workspace."""
+    return [r for r in listed() if not r.get("assembled")]
+
+
+def listed() -> list[dict[str, Any]]:
+    return [] if workspace.mine() else REPORTS
+
+
 def inventory() -> dict:
     """The reports and clients, without the files: what a picker shows."""
     from .contract import contract_summary
 
     reports = []
-    for spec in REPORTS:
+    for spec in listed():
         r = report(spec["slug"])
         m = Manifest.model_validate(r["manifest"])
         reports.append({k: spec[k] for k in ("slug", "name", "purpose", "cadence", "used_by")}
-                       | {"pack": bool(spec.get("pack")), "suits": SUITS.get(spec["slug"], []), "slides": r["slides"], "pages": pages(spec["slug"]), "fields": len(contract_summary(m))})
-    return {"reports": reports, "clients": [{k: c[k] for k in ("id", "client", "name", "segment", "new")} for c in CLIENTS]}
+                       | {"pack": bool(spec.get("pack")), "own": bool(spec.get("assembled")), "suits": SUITS.get(spec["slug"], []), "slides": r["slides"], "pages": pages(spec["slug"]), "fields": len(contract_summary(m))})
+    return {"reports": reports, "clients": [{k: c[k] for k in ("id", "client", "name", "segment", "new")} | ({"new": True} if workspace.mine() else {}) for c in CLIENTS]}
 
 
 def recommend(cid: str, settings: dict | None = None) -> dict:
@@ -263,7 +287,7 @@ def recommend(cid: str, settings: dict | None = None) -> dict:
     gets = (estate_client(cid) or {}).get("reports") or []
     peers = {p["id"]: p for p in CLIENTS if p["id"] != cid}
     items = []
-    for spec in REPORTS:
+    for spec in offered():
         rd = readiness(spec["slug"], cid, settings)
         same = [peers[p]["client"] for p in spec["used_by"] if p in peers and peers[p]["segment"] == c["segment"]]
         others = [peers[p]["client"] for p in spec["used_by"] if p in peers and peers[p]["segment"] != c["segment"]]

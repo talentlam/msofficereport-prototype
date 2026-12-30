@@ -23,6 +23,13 @@ import type { Compared } from "./compareModel";
 import { ReportBar, SharedCard, SharedStrip, useResolved, WhyList } from "./ReportShared";
 import { ReleaseStep } from "./Release";
 import { SharedArea } from "./SharedArea";
+import { mine, moveTo } from "./workspace";
+import { MyHome } from "./Mine";
+import { Connect } from "./Connect";
+import { DataStoreStep } from "./DataStore";
+import { unfilled } from "./connectModel";
+import { useBindingIndex } from "./lookups";
+import { type Draft, freeKey, useDrafts } from "./drafts";
 import { Release, type Client, day, type Origin } from "./sharedModel";
 import { pagesOf, standardOf } from "./pagesModel";
 import { openVersionFile, sharedArg, useShared, type Viewer } from "./useShared";
@@ -55,7 +62,7 @@ function formatsOf(analysis: Json, path: string, shapes?: [number, number][]): s
   return out;
 }
 
-type Step = "home" | "clients" | "sample" | "reports" | "shared" | "guide" | "template" | "data" | "render" | "release" | "compare" | "library" | "catalog" | "setup";
+type Step = "home" | "clients" | "sample" | "reports" | "shared" | "guide" | "template" | "data" | "render" | "release" | "compare" | "library" | "store" | "catalog" | "setup";
 type NavItem = { id: Step; n?: number; label: string; hint: string };
 /** Where work starts: by what is being changed. The open report's own steps come next, and only while one is open. */
 const PLACES: NavItem[] = [
@@ -73,7 +80,8 @@ const REPORT: NavItem[] = [
   { id: "compare", n: 5, label: "Compare versions", hint: "What a changed deck does" },
 ];
 const TOOLS: NavItem[] = [
-  { id: "library", label: "Library", hint: "Saved versions" },
+  { id: "store", label: "Data store", hint: "The tables reports are filled from" },
+  ...(mine ? [{ id: "library", label: "Library", hint: "Saved versions" } as NavItem] : []), // what is saved is one's own
   { id: "catalog", label: "Data catalog", hint: "Which reports a data point touches" },
   { id: "setup", label: "Setup", hint: "Fonts and the preview renderer" },
 ];
@@ -152,6 +160,8 @@ export default function App() {
   /** Moving on by hand: a message about the last screen would only confuse here. */
   const nav = (s: Step) => { setWordingFor(null); setNotice(null); setNoticeAction(null); setStep(s); };
   const shared = sharedArg(manifest, store, viewer, standardOf(origin));
+  const drafts = useDrafts();
+  const index = useBindingIndex(bindings), openParts = useMemo(() => unfilled(manifest, index), [manifest, index]);
   const reportKey = origin ? origin.key ?? origin.slug ?? manifest?.template ?? "" : "";
   /** Everything that says which report is open, in one place. */
   function opened(o: Origin, t: File, m: Json, b: string, c: Client | null) {
@@ -163,6 +173,7 @@ export default function App() {
   }
   /** Their deck is made for one portfolio at a time: the one asked for, or the first that gets the open report. */
   const seen = (c: Client, slug = openSlug.current) => forPortfolio(c, c.portfolio?.id ?? firstPortfolio(c, slug));
+  const [matched, setMatched] = useState(0); // a report was just matched to the data store: the fields it gained are no news
   const openSlug = useRef<string | null>(null); // which of our reports is open, also while it is being opened
   /** What was chosen for a client is used in all their reports from now on; a deck of theirs that is open shows it. */
   function setSettings(id: string, settings: Choice, of?: Client | null) {
@@ -272,7 +283,11 @@ export default function App() {
       const carry = manifest ? { base_manifest: JSON.stringify(manifest), name: manifest.template } : {};
       const a = await postForm("/api/analyze", { template: f, ...carry });
       setTemplate(f); setAnalysis(a); setManifest(a.manifest); setStep("template");
-      if (!manifest) opened({ slug: null, name: ((x) => x.charAt(0).toUpperCase() + x.slice(1))(f.name.replace(/\.pptx$/i, "").replace(/[-_]+/g, " ")), kind: "new", clients: 0 }, f, a.manifest, bindings, null);
+      if (!manifest) { // a report of its own: it is filled from the data store like any other
+        const name = ((x) => x.charAt(0).toUpperCase() + x.slice(1))(f.name.replace(/\.pptx$/i, "").replace(/[-_]+/g, " ")), rules = (await getJson("/api/store/start")).bindings;
+        setBindings(rules); setDataWb(await storeFile());
+        opened({ slug: null, name, kind: "new", clients: 0, key: freeKey(name, [...drafts.list.map((d) => d.key), ...Object.keys(store.releases)]) }, f, a.manifest, rules, null);
+      }
       // example data straight away: each chart's and table's own values from the deck, so every view has something real
       const sample: Json = await postJson("/api/sample-payload", { manifest: a.manifest }).catch(() => null);
       const mp = a.mapping;
@@ -297,7 +312,7 @@ export default function App() {
           ". Your data stays loaded. To start from scratch instead, reload the page.");
       } else {
         setPayload(sample);
-        setNotice(`Detected ${a.manifest.slots.length} part${a.manifest.slots.length === 1 ? "" : "s"} to fill with data and ${a.manifest.tokens.length} placeholder${a.manifest.tokens.length === 1 ? "" : "s"}. Previews use the values typed in the deck until you connect data on 2 · Data.`);
+        setNotice(`Detected ${a.manifest.slots.length} part${a.manifest.slots.length === 1 ? "" : "s"} to fill with data and ${a.manifest.tokens.length} placeholder${a.manifest.tokens.length === 1 ? "" : "s"}. Until it is matched to the data store, previews show the figures typed in the deck.`);
       }
     });
   }
@@ -379,8 +394,45 @@ export default function App() {
   }
   /** Back to the start, to open or upload another report. */
   function mayLeave() {
-    const unsaved = edited || (origin?.kind === "new" && past.length > 0);
+    const unsaved = !draftOpen && (edited || (origin?.kind === "new" && past.length > 0));
     return !unsaved || window.confirm("Leave this report? Your unreleased changes will be lost.");
+  }
+  // a report of one's own is kept as it is worked on, until it goes out: closing the page loses nothing
+  useEffect(() => {
+    if (!mine || !origin || origin.kind !== "new" || !origin.key || !template || !manifest || !payload || link) return;
+    const d: Draft = { key: origin.key, name: origin.name, at: new Date().toISOString(), origin, client: viewer.client?.portfolio?.id ?? viewer.client?.id };
+    const t = setTimeout(() => void drafts.save(d, { template, manifest, payload, bindings, data: null }).catch(() => {}), 700);
+    return () => clearTimeout(t);
+  }, [origin, template, manifest, payload, bindings, viewer.client, link]); // eslint-disable-line react-hooks/exhaustive-deps
+  const draftOpen = mine && origin?.kind === "new" && !!origin.key;
+  async function openDraft(d: Draft) {
+    if (!mayLeave()) return;
+    closeReport();
+    await run("Opening report", async () => {
+      const k = await drafts.open(d.key);
+      if (!k) throw new Error("That report's file isn't in this browser any more");
+      const a = await postForm("/api/analyze", { template: k.template, name: k.manifest.template });
+      setTemplate(k.template); setAnalysis(a); setManifest(k.manifest); setPayload(k.payload); setBindings(k.bindings); setDataWb(await storeFile()); setStep("template");
+      opened(d.origin, k.template, k.manifest, k.bindings, d.client ? await findClient(d.client) : null);
+    });
+  }
+  /** The data store's tables, as the file a run takes its data from. */
+  const storeFile = async () => new File([await getBlob("/api/store/file")], "data-store.xlsx", { type: XLSX });
+  /** What was recognised in an uploaded report is connected: placeholders in the deck, data for its tables and charts. */
+  async function connect(sent: Json, who: string, said: string): Promise<boolean> {
+    if (!template) return false;
+    const snap: Snap = { label: said, template, analysis, manifest, payload, bindings };
+    const ok = await run("Connecting", async () => {
+      const r = await postForm("/api/store/apply", { template, manifest: JSON.stringify(manifest), bindings, accepted: new File([JSON.stringify(sent)], "accepted.json", { type: "application/json" }), client: who });
+      const f = r.template_b64 ? b64ToFile(r.template_b64, template.name, PPTX) : new File([await getBlob(r.download)], template.name, { type: PPTX });
+      const c = await findClient(who);
+      setTemplate(f); setAnalysis(r); setManifest(r.manifest); setBindings(r.bindings); setPayload((p: Json) => ({ ...p, ...r.payload })); if (!dataWb) setDataWb(await storeFile());
+      setMatched((n) => n + 1); setBaseline({ template: f, manifest: JSON.stringify(r.manifest), bindings: r.bindings }); if (c) setViewer((v) => ({ ...v, whole: c, client: seen(c) }));
+      setNotice(`${said}. The preview shows ${c?.name ?? "the client"}'s figures; pick another client under “Preview for” to see theirs.`);
+      return true;
+    });
+    if (ok) { setPast((h) => [...h.slice(-29), snap]); setFuture([]); }
+    return !!ok;
   }
   function closeReport() {
     openSlug.current = null; setManifest(null); setTemplate(null); setAnalysis(null); setPayload(null); setBindings(""); setDataWb(null); setLink(null); setOrigin(null); setBaseline(null); setPast([]); setFuture([]);
@@ -421,6 +473,8 @@ export default function App() {
           <Logo />
           <div><strong>{BRAND.name}</strong><span className="brand-tag">{BRAND.tagline}</span></div>
         </div>
+        <div className="ws" role="group" aria-label="Workspace">{([[true, "My workspace"], [false, "Demo firm"]] as const).map(([own, label]) => <button key={label} aria-pressed={mine === own} className={mine === own ? "on" : ""} title={own ? "Yours: starts empty" : "Made-up clients and reports, all set up"}
+          onClick={() => { if (mine !== own && mayLeave()) moveTo(own ? "mine" : "demo"); }}>{label}</button>)}</div>
         <nav className="links">
           <a href="https://github.com/talentlam/msofficereport-prototype/blob/main/docs/GUIDE.md" target="_blank" rel="noreferrer">Guide</a>
           <a href="/api/docs" target="_blank" rel="noreferrer">API docs</a>
@@ -452,7 +506,7 @@ export default function App() {
           </Fragment>))}
           {narrow ? (
             <div className="side-actions narrow">
-              <button className="icon-btn" onClick={loadSample} disabled={!!busy} title="Load sample" aria-label="Load sample">{ICONS.sample}</button>
+              {!mine && <button className="icon-btn" onClick={loadSample} disabled={!!busy} title="Load sample" aria-label="Load sample">{ICONS.sample}</button>}
               {manifest && <label className="icon-btn file" title="Upload a changed deck" aria-label="Upload a changed deck">{ICONS.upload}
                 <input type="file" accept=".pptx" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadTemplate(f); e.target.value = ""; }} /></label>}
               <button className={`icon-btn ${dev ? "on" : ""}`} onClick={() => setDev(!dev)} title={`Developer view: ${dev ? "on" : "off"}`} aria-pressed={dev} aria-label="Developer view">{ICONS.code}</button>
@@ -460,7 +514,7 @@ export default function App() {
           ) : (
             <div className="side-actions">
               {manifest && <FilePick label="Upload a changed deck" accept=".pptx" onFile={(f) => void uploadTemplate(f)} />}
-              {step !== "home" && <button className="secondary" onClick={loadSample} disabled={!!busy}>Load sample</button>}
+              {step !== "home" && !mine && <button className="secondary" onClick={loadSample} disabled={!!busy}>Load sample</button>}
               {template && <p className="muted small">Template: {template.name} ({(template.size / 1048576).toFixed(1)} MB)</p>}
               {link && <p className="muted small">Library: <b>{link.slug} v{link.version}</b> ({link.status})</p>}
               {health?.ok && manifest && <p className="muted small">Upload limit: {uploadLimitLabel()}</p>}
@@ -474,7 +528,7 @@ export default function App() {
           {busy && <div className="banner info">{busy}…</div>}
           {error && <div className="banner bad"><pre>{error}</pre><button className="link" onClick={() => setError(null)}>dismiss</button></div>}
           <BuildStamp build={health?.build} />
-          {manifest && <div hidden={step !== "template" && step !== "data"}><ContractChange manifest={manifest} resetKey={template?.name ?? ""} open={() => { setStep("data"); setContractTick((n) => n + 1); }}
+          {manifest && <div hidden={step !== "template" && step !== "data"}><ContractChange manifest={manifest} resetKey={`${template?.name ?? ""}/${matched}`} open={() => { setStep("data"); setContractTick((n) => n + 1); }}
             bindings={bindings} setBindings={setBindings} payload={payload} setPayload={setPayload} /></div>}
           {notice && !error && <div className="banner good">{notice}{noticeAction && <> <button className="link" onClick={noticeAction.go}>{noticeAction.label}</button></>}</div>}
 
@@ -497,11 +551,14 @@ export default function App() {
               }}
               onReleased={(r, o) => {
                 const was = { origin, baseline };
-                store.addRelease(o.key ?? o.slug ?? manifest.template, { ...r, report: o }); setReleased({ r, back: () => { setOrigin(was.origin); setBaseline(was.baseline); } }); setOrigin(o); setBaseline({ template, manifest: JSON.stringify(manifest), bindings });
+                if (origin.key) drafts.drop(origin.key); store.addRelease(o.key ?? o.slug ?? manifest.template, { ...r, report: o }); setReleased({ r, back: () => { setOrigin(was.origin); setBaseline(was.baseline); } }); setOrigin(o); setBaseline({ template, manifest: JSON.stringify(manifest), bindings });
               }} />
           )}
 
-          {step === "home" && (<div className="home">
+          {step === "home" && mine && <MyHome store={store} drafts={drafts.list} ready={!!health?.ok} newReport={newReport} openDraft={(d) => void openDraft(d)} openOwn={openOwn}
+            open={manifest && origin && <p className="home-open">You have <b>{origin.name}</b> open. <button className="link" onClick={() => nav("template")}>Go back to it</button></p>} />}
+          {step === "home" && !mine && (<div className="home">
+            <p className="home-firm small"><Badge tone="info">Demo firm</Badge> Made-up clients and reports, all set up. To try a report of your own, use <button className="link" onClick={() => moveTo("mine")}>your workspace</button>.</p>
             <h1>What are you working on?</h1>
             {manifest && origin && <p className="home-open">You have <b>{origin.name}</b> open. <button className="link" onClick={() => nav("template")}>Go back to it</button></p>}
             <div className="home-doors">
@@ -520,6 +577,9 @@ export default function App() {
             <p className="home-sample">Just looking around? <button className="secondary" onClick={loadSample} disabled={!!busy}>Load the sample deck</button> <span className="muted small">A finished quarterly report with made-up data.</span></p>
           </div>)}
 
+          {manifest && template && origin?.slug === null && step === "template" && openParts.length > 0 && !(sampleV2 || link) && (
+            <Connect key={origin.key ?? "new"} template={template} manifest={manifest} open={openParts} first={openParts.length === unfilled(manifest, {}).length} client={viewer.client ? { id: viewer.client.portfolio?.id ?? viewer.client.id, name: viewer.client.name } : null} use={connect} />
+          )}
           {manifest && step === "template" && (
             <TemplateStep shared={shared} managed={<SharedCard payload={payload} size={analysis?.slide_size} manifest={manifest} setManifest={setManifest} file={template} store={store} viewer={viewer} resolved={resolved} editTemplate={editTemplate as never}
               openPage={(id) => { setSharedOpen({ page: id }); nav("shared"); }} />} onEditing={setEditing} analysis={analysis} manifest={manifest} setManifest={setManifest} run={run} file={template} payload={payload} setPayload={setPayload} editTemplate={editTemplate}
@@ -541,6 +601,7 @@ export default function App() {
             <GuidedStep start={GUIDED[step] ?? "client"} cid={cid} setCid={setCid} uses={uses} setUses={setUses} client={viewer.client} slug={standardOf(origin)} setSettings={setSettings}
               newReport={<FilePick label="New report from a PowerPoint" accept=".pptx" onFile={newReport} />}
               store={store} addWording={(c, on, reports) => void addWording(c, on, reports)} manifest={manifest} analysis={analysis} bindings={bindings} dataWb={dataWb} payload={payload} deckName={origin?.name}
+              drafts={drafts.list} openDraft={(d) => void openDraft(d)} dropDraft={drafts.drop} startNew={newReport}
               openReport={openReport} openOwn={openOwn} compared={compared} setCompared={setCompared} makeOwn={makeOwn}
               go={(to, sub) => {
                 nav(to as Step);
@@ -548,6 +609,7 @@ export default function App() {
                 else if (to === "data" && sub) setDataJump((j) => ({ mode: sub, n: (j?.n ?? 0) + 1 }));
               }} /></div>
           )}
+          {step === "store" && <DataStoreStep />}
           {step === "setup" && <SetupStep health={health} analysis={analysis} run={run} />}
           {step === "catalog" && <CatalogStep manifest={manifest} analysis={analysis} bindings={bindings} name={template?.name?.replace(/\.pptx$/i, "")} setManifest={setManifest} run={run} />}
           {step === "library" && (
@@ -747,7 +809,7 @@ function TemplateStep({ shared, managed, analysis, manifest, setManifest, run, f
       </section>
 
 
-      <div className="two-col">
+      <div className="two-col settings">
         <section className="card">
           <h2>Component settings</h2>
           <p className="muted small">Tip: click a component on a slide (✎ Edit text on the slides) to change it right next to it.</p>

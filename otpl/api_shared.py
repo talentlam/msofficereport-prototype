@@ -17,7 +17,7 @@ from lxml import etree
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
-from . import estate as E
+from . import estate as E, workspace
 from . import shared as S
 from .inserts import inserts_of, manifest_with
 from .models import Manifest
@@ -41,6 +41,8 @@ def _day(v: str | None) -> str:
 def _engine():
     from . import store
 
+    if workspace.mine():
+        return None  # kept by the caller: the database holds the demo firm's
     return store.engine() if store.database_url() else None
 
 
@@ -59,7 +61,7 @@ def stored() -> tuple[dict | None, int]:
 
 
 def current() -> dict:
-    return stored()[0] or E.demo_doc(today())
+    return stored()[0] or E.start_doc(today())
 
 
 def pages_for(m: Manifest, spec: dict | None) -> S.Pages | None:
@@ -84,7 +86,7 @@ def pages_for(m: Manifest, spec: dict | None) -> S.Pages | None:
 def get_shared():
     """The shared covers and disclosures with all their versions, and what rules can look at."""
     doc, rev = stored()
-    return {"doc": doc or E.demo_doc(today()), "rev": rev, "saved": _engine() is not None, "today": today(), "fields": S.FIELDS, "designs": S.DESIGNS}
+    return {"doc": doc or E.start_doc(today()), "rev": rev, "saved": _engine() is not None, "today": today(), "fields": S.FIELDS, "designs": S.DESIGNS}
 
 
 class SaveBody(BaseModel):
@@ -107,7 +109,7 @@ def change_shared(body: SaveBody):
     cur, rev = stored()
     if eng is not None and body.rev is not None and body.rev != rev:
         raise HTTPException(409, "someone else changed the shared pages meanwhile: reload, then make your change again")
-    base = (cur or E.demo_doc(today())) if eng is not None else (body.doc or E.demo_doc(today()))
+    base = (cur or E.start_doc(today())) if eng is not None else (body.doc or E.start_doc(today()))
     try:
         doc = S.apply_op(base, body.op, _day(body.on))
     except (S.Refused, KeyError, TypeError) as exc:
@@ -133,6 +135,18 @@ def clients(q: str = "", report: str = "", limit: int = Query(20, ge=1, le=200))
     ql = q.strip().lower()
     hits = [c for c in E.clients() if (not ql or ql in c["name"].lower() or ql == c["id"].lower()) and (not report or report in c["reports"])]
     return {"total": len(hits), "items": hits[:limit]}
+
+
+@router.get("/clients/examples")
+def examples_ep():
+    """A few clients worth a look, with how many standard and custom reports each gets."""
+    return {"items": E.examples()}
+
+
+@router.get("/shared/starter")
+def starter_ep():
+    """A starting set of covers and disclosures, for a workspace that has none."""
+    return {"doc": E.demo_doc(today())}
 
 
 @router.get("/clients/{client_id}")

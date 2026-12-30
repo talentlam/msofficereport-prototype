@@ -11,14 +11,15 @@ import { alike, columnsOf, decided, decksOf, forPortfolio, gapsOf, sameTicks, se
 import { sourceLabel } from "./guidedModel";
 import { type Client, day, plural, suggestStart } from "./sharedModel";
 import type { SharedStore } from "./useShared";
+import { kept as named } from "./workspace";
 
 type Made = { portfolio: string; name: string; report: string; report_name: string; ok: boolean; slides: number; problems: string[]; file: string | null };
 type Step = { key: string; title: string; what: string; done: boolean; stay?: boolean; summary: React.ReactNode; body: React.ReactNode };
 type Props = { c: Client; store: SharedStore; pagesFor: (slug: string) => ReportPage[]; draw: (steps: Step[]) => React.ReactNode;
   /** opens a report with one portfolio's data and settings */ open: (slug: string, portfolio: string, name: string, to?: "journey") => void; toStep: (key: string) => void };
 
-const read = <T,>(k: string): T | null => { try { return JSON.parse(localStorage.getItem(k) ?? "null"); } catch { return null; } };
-const write = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } };
+const read = <T,>(k: string): T | null => { try { return JSON.parse(localStorage.getItem(named(k)) ?? "null"); } catch { return null; } };
+const write = (k: string, v: unknown) => { try { localStorage.setItem(named(k), JSON.stringify(v)); } catch { /* private mode */ } };
 /** A report chosen elsewhere (from a sample, or a report's own page) waits here until the grid is drawn. */
 export const askFor = (cid: string, slug: string) => write(`otpl.gj.add.${cid}`, [...new Set([...(read<string[]>(`otpl.gj.add.${cid}`) ?? []), slug])]);
 

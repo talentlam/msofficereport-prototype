@@ -73,11 +73,11 @@ def grid(c: dict, slugs: list[str], doc: dict, on: str) -> dict:
     A cell: {usual, ready, missing: [{page | insert, title, parts, all, fix, choice}], waiting: [insert titles], off: [page titles],
     disclosures: [names], unknown: [names], setting}. `choice` is what was decided about a page with something missing: "out"
     (left out for this portfolio), "fine" (goes out as it is) or None, which holds the deck back. `usual`: a report portfolios of this kind get."""
-    from .inventory import REPORTS, bindings
+    from .inventory import bindings, offered
     from .packs import SUITS
 
     src = E._tables()[0]
-    by = {r["slug"]: r for r in REPORTS if r["slug"] in slugs}
+    by = {r["slug"]: r for r in offered() if r["slug"] in slugs}
     specs = {s: load_spec(bindings(s)) for s in by}
     models = {r["slug"]: r["manifest"] for r in E.reports() if r["slug"] in by}
     out: dict[str, Any] = {"portfolios": [], "reports": [{k: by[s][k] for k in ("slug", "name", "cadence", "purpose")} for s in dict.fromkeys(slugs) if s in by], "cells": {}}
@@ -102,7 +102,7 @@ def grid(c: dict, slugs: list[str], doc: dict, on: str) -> dict:
                            "off": [s.section or "a page" for s in m.slides if s.slide_id in off], "disclosures": [d["name"] for d in r["disclosures"]], "unknown": [d["name"] for d in r["unknown"]]}
         out["cells"][p["id"]] = cells
         out["portfolios"].append({**{k: p[k] for k in ("id", "name", "kind")}, "holds": w["holds"], "benchmark": values.get("benchmark_name")})
-    out["all"] = [{"slug": r["slug"], "name": r["name"], "cadence": r["cadence"], "for": SUITS.get(r["slug"], [])} for r in REPORTS]
+    out["all"] = [{"slug": r["slug"], "name": r["name"], "cadence": r["cadence"], "for": SUITS.get(r["slug"], [])} for r in offered()]
     return out
 
 

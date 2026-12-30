@@ -209,7 +209,7 @@ def test_the_data_no_longer_has_to_send_what_the_shared_pages_fill():
 # ---------------------------------------------------------------- how far a change reaches
 def test_starting_from_a_report_shows_who_gets_it():
     use = {r["slug"]: r["clients"] for r in http.post("/api/reports/usage", json={}).json()["reports"]}
-    assert len(use) == 12 and use["quarterly-investment-report"] == 5000 and use["fund-review"] == 1 and use["equity-pack"] == 0
+    assert len(use) == 14 and use["quarterly-investment-report"] == 5000 and use["fund-review"] == 1 and use["equity-pack"] == 0
     ask = lambda **k: http.post("/api/reports/clients", json={"report": "quarterly-investment-report", **k})  # noqa: E731
     r = ask(check=["GBP", "CPF"]).json()
     assert r["total"] == r["matching"] == 5000 and len(r["items"]) == 25 and r["among"] == ["GBP"]
@@ -248,7 +248,7 @@ def test_the_demo_estate_has_a_standard_report_for_5000_and_custom_ones_for_a_fe
 def test_one_test_per_group_covers_every_client_a_change_reaches(doc, pid):
     d, v = draft(doc, pid, text="New words.")
     i = S.impact(d, E.reports(), E.clients(), "2027-01-01", {pid: v["v"]}, base=doc)
-    assert i["clients"] > 1000 and len(i["groups"]) < 60
+    assert i["clients"] > 1000 and len(i["groups"]) < 100
     assert sum(g["clients"] for g in i["groups"]) == i["decks"]
     # clients nobody can decide for are named, in no group, and hold up nobody else
     assert i["cannot_tell"]["count"] > 0 and all(x["missing"] for x in i["cannot_tell"]["sample"])

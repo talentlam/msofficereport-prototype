@@ -4,6 +4,8 @@ import { postJson } from "./api";
 import { Badge } from "./components";
 import { day, ownReports, plural, type Release } from "./sharedModel";
 import type { SharedStore } from "./useShared";
+import type { Draft } from "./drafts";
+import { mine, moveTo } from "./workspace";
 import { ClientPages } from "./ClientPages";
 import { difference, type ReportPage } from "./pagesModel";
 
@@ -13,7 +15,7 @@ type Got = { total: number; matching: number; types: Split; regions: Split; amon
 const PAGE = 25;
 const NOT_SET = "Not filled in";
 
-type Props = { store: SharedStore; picked: string; pick: (key: string) => void; canSetUp: { id: string; name: string }[]; setUp: (slug: string, clientId: string) => void;
+type Props = { drafts: Draft[]; openDraft: (d: Draft) => void; dropDraft: (key: string) => void; store: SharedStore; picked: string; pick: (key: string) => void; canSetUp: { id: string; name: string }[]; setUp: (slug: string, clientId: string) => void;
   pages: (slug: string) => ReportPage[]; open: (slug: string, c?: { id: string; name: string }) => void; openOwn: (key: string) => void; toClient: (id: string) => void };
 
 export function ReportClients(p: Props) {
@@ -39,11 +41,16 @@ export function ReportClients(p: Props) {
       {xs.map((x) => <tr key={x.key}><td><b>{x.name}</b><div className="muted small">{x.purpose}</div></td>
         <td><button className="link" aria-label={`See who gets ${x.name}`} onClick={() => p.pick(x.key)}>{x.clients ? plural(x.clients, "client") : "Nobody yet"}</button> <Badge tone={x.kind === "standard" ? "info" : "neutral"}>{x.kind === "standard" ? "Standard" : "Custom"}</Badge></td>
         {soon && <td className="small">{next(x.key) ? `Version ${next(x.key).v} starts ${day(next(x.key).effective)}` : ""}</td>}
-        <td><button className="secondary small" aria-label={`Open ${x.name}`} onClick={() => (x.own ? p.openOwn(x.key) : p.open(x.key))}>Open</button></td></tr>)}</tbody></table>);
+        <td className="rc-do">{!mine && !x.own && x.kind === "custom" && <a className="link small" href={`/api/demo/reports/${x.key}/deck`} download aria-label={`Download ${x.name} as PowerPoint`} title="As its client gets it. Upload it in your own workspace to see how a new report comes in">Download</a>} <button className="secondary small" aria-label={`Open ${x.name}`} onClick={() => (x.own ? p.openOwn(x.key) : p.open(x.key))}>Open</button></td></tr>)}</tbody></table>);
   return (<div>
-    {table(used)}
+    {p.drafts.length > 0 && <><h3>Not sent yet</h3><table className="grid rc-list"><tbody>{p.drafts.map((d) => <tr key={d.key}><td><b>{d.name}</b><div className="muted small">Last changed {day(d.at.slice(0, 10))}</div></td>
+      <td className="rc-do"><button className="link small" aria-label={`Delete ${d.name}`} onClick={() => { if (window.confirm(`Delete “${d.name}”? It is only kept in this browser.`)) p.dropDraft(d.key); }}>Delete</button> <button className="secondary small" aria-label={`Open ${d.name}`} onClick={() => p.openDraft(d)}>Open</button></td></tr>)}</tbody></table></>}
+    {mine && used.length > 0 && <h3>Going out</h3>}
+    {mine && !used.length && !p.drafts.length && <p>No reports yet. Upload one, or download a practice report on <b>Home</b> first.</p>}
+    {used.length > 0 && table(used)}
     {none.length > 0 && <><h3>No client gets these yet</h3>{table(none)}</>}
-    <p className="muted small">Made-up reports and clients. To change a cover or a disclosure in every report at once, use Shared pages.</p></div>);
+    {!mine && rows.some((x) => x.kind === "custom" && !x.own) && <p className="small">Custom reports can be downloaded as their client gets them: a good file to upload in <button className="link" onClick={() => moveTo("mine")}>your own workspace</button>, as if it were new.</p>}
+    <p className="muted small" hidden={mine}>Made-up reports and clients. To change a cover or a disclosure in every report at once, use Shared pages.</p></div>);
 }
 
 function Receivers({ r, store, pick, canSetUp, setUp, pages, open, openOwn, toClient }: Props & { r: Row }) {

@@ -1,5 +1,6 @@
 // Thin client over the public API. The UI uses nothing the API doesn't expose to agents.
 import { upload, uploadPresigned } from "@vercel/blob/client";
+import { space } from "./workspace";
 
 export type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -36,6 +37,9 @@ async function toBlobRef(file: Blob, field: string): Promise<string> {
   return res.pathname;
 }
 
+/** Every request says which workspace it is for. */
+export const call = (path: string, init: RequestInit = {}) => fetch(path, { ...init, headers: { ...init.headers, "X-Workspace": space } });
+
 export class ApiError extends Error {}
 
 async function handle(res: Response): Promise<Response> {
@@ -49,25 +53,25 @@ async function handle(res: Response): Promise<Response> {
 }
 
 export async function getJson(path: string): Promise<Json> {
-  return (await handle(await fetch(path))).json();
+  return (await handle(await call(path))).json();
 }
 
 export async function postJson(path: string, body: Json): Promise<Json> {
-  const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const res = await call(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   return (await handle(res)).json();
 }
 
 export async function postJsonBlob(path: string, body: Json): Promise<Blob> {
-  const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const res = await call(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   return (await handle(res)).blob();
 }
 
 export async function postForm(path: string, fields: Record<string, string | Blob | File | undefined | null>): Promise<Json> {
-  return (await handle(await fetch(path, { method: "POST", body: await formData(fields) }))).json();
+  return (await handle(await call(path, { method: "POST", body: await formData(fields) }))).json();
 }
 
 export async function postFormBlob(path: string, fields: Record<string, string | Blob | File | undefined | null>): Promise<Blob> {
-  return (await handle(await fetch(path, { method: "POST", body: await formData(fields) }))).blob();
+  return (await handle(await call(path, { method: "POST", body: await formData(fields) }))).blob();
 }
 
 async function formData(fields: Record<string, string | Blob | File | undefined | null>): Promise<FormData> {
@@ -107,7 +111,7 @@ export const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml
 
 /** JSON request with any method (PUT/DELETE/POST); returns null for 204. */
 export async function sendJson(method: string, path: string, body?: Json): Promise<Json> {
-  const res = await fetch(path, {
+  const res = await call(path, {
     method, headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -116,5 +120,5 @@ export async function sendJson(method: string, path: string, body?: Json): Promi
 }
 
 export async function getBlob(path: string): Promise<Blob> {
-  return (await handle(await fetch(path))).blob();
+  return (await handle(await call(path))).blob();
 }

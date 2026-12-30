@@ -129,7 +129,7 @@ def connect_ep(body: ConnectBody) -> dict[str, Any]:
             value = E.link_value(c, part, link) if part["kind"] == "text" or any((link.get("columns") or {}).values()) else []
             shows, wrong = K.check(part, value)
             total = (part.get("total") or {}).get("label") if link.get("total") else None
-            first = part["columns"][0]["name"] if part["columns"] else ""
+            first = (part.get("total") or {}).get("column") or (part["columns"][0]["name"] if part["columns"] else "")
             out.update(shows=shows, wrong=wrong, rows=1 if isinstance(value, str) else sum(r.get("row_type", "detail") != "total" and not (total and r.get(first) == total) for r in value or []))
         return out
     except (KeyError, ValueError, TypeError) as exc:

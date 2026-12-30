@@ -23,7 +23,7 @@ export function InsertData({ insert, client, who, set, many }: { many?: number; 
   </div>);
 }
 
-function PartRow({ part: p, title, client, who, set }: { part: Part; title: string; client: string; who: string; set: (d: Partial<Part>) => void }) {
+export function PartRow({ part: p, title, client, who, set }: { part: Part; title: string; client: string; who: string; set: (d: Partial<Part>) => void }) {
   const [got, setGot] = useState<Found | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const latest = useRef(set); latest.current = set;

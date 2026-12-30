@@ -6,7 +6,7 @@ import { Badge } from "./components";
 import { InsertData } from "./InsertData";
 import { inOrder, names, type Insert, type ReportPage } from "./pagesModel";
 
-type Inv = { reports: { slug: string; name: string; pages: ReportPage[] }[] };
+type Inv = { reports: { slug: string; name: string; own?: boolean; pages: ReportPage[] }[] };
 let inventory: Promise<Inv> | null = null;
 
 /** Make one page into an insert for the report `into`: a page of another of our reports, or one of the client's file. */
@@ -59,7 +59,7 @@ export function ClientPages({ client, report, pages, off, inserts, set, who, noD
     })}
     {!adding ? <button className="link small" onClick={openAdd}>Insert a page from another report</button>
       : <div className="row small">{inv ? <select aria-label="Page to insert" disabled={busy} value="" onChange={(e) => e.target.value && void add(e.target.value)}><option value="">{busy ? "Inserting…" : "Choose a page…"}</option>
-        {inv.reports.filter((r) => r.slug !== report).map((r) => <optgroup key={r.slug} label={r.name}>{r.pages.filter((p) => !p.fixed && !pages.some((q) => q.title === p.title)).map((p) => <option key={p.id} value={`${r.slug}/${p.id}`}>{p.title}</option>)}</optgroup>)}</select> : !err && <span className="muted">Loading our pages…</span>}
+        {inv.reports.filter((r) => r.slug !== report && !r.own).map((r) => <optgroup key={r.slug} label={r.name}>{r.pages.filter((p) => !p.fixed && !pages.some((q) => q.title === p.title)).map((p) => <option key={p.id} value={`${r.slug}/${p.id}`}>{p.title}</option>)}</optgroup>)}</select> : !err && <span className="muted">Loading our pages…</span>}
         <button className="link small" onClick={() => setAdding(false)}>Cancel</button></div>}
     {err && <p className="error-text small">{err}</p>}
     <p className="muted small">{names(always).replace(/^./, (x) => x.toUpperCase())} {always.length === 1 ? "is" : "are"} always included. {who} stays on the standard report: our pages keep getting our changes, and any page added to it. An insert is theirs alone.</p>

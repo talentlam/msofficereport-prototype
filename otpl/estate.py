@@ -12,14 +12,17 @@ import threading
 from collections import Counter
 from typing import Any
 
-from .inventory import CLIENTS, PORTFOLIOS, REPORTS
+from . import workspace
+from .inventory import CLIENTS, PORTFOLIOS, REPORTS, listed
 from .models import Manifest
 from .portfolios import decks_of, for_portfolio, getting, shown_name
 
 N_CLIENTS = 5000
+# How many also get a standard report that only suits some: (report, client types, how many)
+SOME = [("sustainability-pack", ("Foundation", "Pension"), 150), ("cash-pack", ("Institution",), 180), ("regulatory-pack", ("Institution",), 120)]
 # A few clients get a standard report without some of its pages: (report, page, client type, how many)
 WITHOUT = [("quarterly-investment-report", 264, "Institution", 26), ("quarterly-investment-report", 263, "Family office", 14)]
-CUSTOM = {"fund-review": 1, "market-letter": 4}  # built for a handful of clients; the other reports are standard
+CUSTOM = {"fund-review": 1, "market-letter": 4, "wealth-review": 0, "treasury-board-pack": 2}  # built for a handful of clients; the other reports are standard
 
 _FIRST = ("Adatum", "Alpine", "Bellows", "Blue Yonder", "Coho", "Consolidated", "Datum", "Fourth", "Graphic", "Humongous", "Lamna",
           "Liberty", "Litware", "Lucerne", "Margie", "Munson", "Nod", "Proseware", "Relecloud", "School of Fine", "Southridge",
@@ -40,12 +43,22 @@ def kind(slug: str) -> str:
     return "custom" if slug in CUSTOM else "standard"
 
 
-@functools.lru_cache(maxsize=1)
 def clients() -> list[dict[str, Any]]:
+    return _in_the_store() if workspace.mine() else _made_up()
+
+
+@functools.lru_cache(maxsize=1)
+def _in_the_store() -> list[dict[str, Any]]:
+    """The clients the data store knows, before anyone sends them anything: those of an empty workspace."""
+    return [{**c, "reports": [], "off": {}, "new": True} for c in _made_up() if c["id"] in {x["id"] for x in CLIENTS}]
+
+
+@functools.lru_cache(maxsize=1)
+def _made_up() -> list[dict[str, Any]]:
     """Every client: {id, name, region, type, holds, reports, off, like, new}. `off` are the pages switched off for
     them, by report: {slug: [slide ids]}. One with several portfolios lists them (`portfolios`, otpl/portfolios.py).
     Treat as read-only."""
-    used = {c["id"]: [r["slug"] for r in REPORTS if c["id"] in r["used_by"] and r["slug"] not in CUSTOM] for c in CLIENTS}
+    used = {c["id"]: [r["slug"] for r in REPORTS if c["id"] in r["used_by"] and (r["slug"] not in CUSTOM or r.get("assembled"))] for c in CLIENTS}
     out = [{"id": c["id"], "name": c["client"], **_DETAILS[c["id"]], "reports": used[c["id"]], "off": {}, "like": c["id"], "new": c["new"]} for c in CLIENTS]
     out, many = out[:4], [{**c, "like": f"{c['id']}-01", "portfolios": [{k: p[k] for k in ("id", "name", "kind", "holds")} for p in PORTFOLIOS if p["of"] == c["id"]]} for c in out[4:]]
     rng = random.Random(20260101)
@@ -62,6 +75,9 @@ def clients() -> list[dict[str, Any]]:
         reports = ["quarterly-investment-report"] + [s for s, p in (("portfolio-snapshot", .38), ("activity-statement", .52), ("performance-review", .25)) if rng.random() < p]
         out.append({"id": f"C{n:04d}", "name": name, "region": region if rng.random() > .004 else None, "type": typ, "holds": holds,
                     "reports": reports, "off": {}, "like": rng.choice(["GBP", "GGP"]), "new": False})
+    for slug, types, n in SOME:
+        for c in [x for x in out[4:] if x["type"] in types][::3][:n]:
+            c["reports"] = [*c["reports"], slug]
     for slug, n in CUSTOM.items():
         for c in [x for x in out[4:] if x["type"] == ("Foundation" if n == 1 else "Institution") and x["region"]][:n]:
             c["reports"] = [*c["reports"], slug]
@@ -90,9 +106,13 @@ def find(cid: str, details: dict[str, dict] | None = None, whole: bool = False) 
     return {**c, "portfolio": {"id": p["id"], "name": p["name"]}} if whole else for_portfolio(c, cid)
 
 
-@functools.lru_cache(maxsize=1)
 def _by_id() -> dict[str, dict]:
-    return {c["id"]: c for c in clients()}
+    return _ids(workspace.mine())
+
+
+@functools.lru_cache(maxsize=2)
+def _ids(mine: bool) -> dict[str, dict]:
+    return {c["id"]: c for c in (_in_the_store() if mine else _made_up())}
 
 
 def with_details(overrides: dict[str, dict] | None) -> list[dict]:
@@ -143,7 +163,7 @@ def usage(details: dict[str, dict] | None = None) -> list[dict]:
     """Every report with how many clients get it, the most used first."""
     n = Counter(s for c in with_details(details) for s in c["reports"])
     return sorted(({"slug": r["slug"], "name": r["name"], "purpose": r["purpose"], "cadence": r["cadence"], "kind": kind(r["slug"]), "clients": n[r["slug"]]}
-                   for r in REPORTS), key=lambda r: -r["clients"])
+                   for r in listed()), key=lambda r: -r["clients"])
 
 
 def reports() -> list[dict]:
@@ -155,7 +175,7 @@ def reports() -> list[dict]:
         for s in c["reports"]:
             count[s] = count.get(s, 0) + 1
     return [{"slug": r["slug"], "name": r["name"], "kind": kind(r["slug"]), "clients": count.get(r["slug"], 0),
-             "manifest": Manifest.model_validate(report(r["slug"])["manifest"])} for r in REPORTS]
+             "manifest": Manifest.model_validate(report(r["slug"])["manifest"])} for r in listed()]
 
 
 def run_params(c: dict, slug: str = "") -> dict[str, str]:
@@ -386,6 +406,34 @@ def picks(c: dict, source: str) -> list[dict]:
 def _quarter_after(day: dt.date) -> dt.date:
     q = (day.month - 1) // 3 * 3 + 4
     return dt.date(day.year + (q > 12), (q - 1) % 12 + 1, 1)
+
+
+def start_doc(today: str) -> dict:
+    """The shared pages a workspace starts with: the made-up firm has some, a firm's own has none yet."""
+    return {"pages": []} if workspace.mine() else demo_doc(today)
+
+
+def examples() -> list[dict]:
+    """A few clients worth a look: with one report and with many, standard and custom, new ones, one with pages switched off."""
+    rows, seen = [], set()
+
+    def add(c: dict | None, why: str) -> None:
+        if c and c["id"] not in seen:
+            seen.add(c["id"])
+            own = sum(kind(s) == "custom" for s in c["reports"])
+            rows.append({"id": c["id"], "name": c["name"], "type": c["type"], "standard": len(c["reports"]) - own, "custom": own, "portfolios": len(c.get("portfolios") or []), "why": why})
+
+    every = [c for c in clients() if c["region"]]
+    has = lambda n: next((c for c in every[4:] if len(c["reports"]) == n and not c["off"] and not any(kind(s) == "custom" for s in c["reports"])), None)  # noqa: E731
+    add(client("GBP"), "Standard reports, and one custom report of their own")
+    add(next((c for c in every if "treasury-board-pack" in c["reports"]), None), "Shares a custom report with one other client")
+    add(max(every, key=lambda c: len(c["reports"]), default=None), "Gets the most reports")
+    add(has(2), "Two standard reports")
+    add(has(1), "One standard report")
+    add(next((c for c in every if c["off"]), None), "A standard report with a page switched off")
+    add(client("LIT"), "New: ten portfolios, nothing sent yet")
+    add(client("CPF"), "New: nothing sent yet, and a detail is missing")
+    return rows
 
 
 def demo_doc(today: str) -> dict:

@@ -8,7 +8,7 @@ export type Insert = { id: string; title: string; from: string; after: number | 
 /** Something on a page from the client's file that can change, and what was decided about it (otpl/connect.py). */
 export type Part = { id: string; kind: "table" | "chart" | "text" | "picture" | "group"; name: string; columns: { name: string; label: string; typed: string }[];
   total: { label: string; adds: string[] } | null; slot: unknown; use: "data" | "stays" | "off" | null; link: Link | null };
-export type Link = { source: string; columns?: Record<string, string | null>; where?: { column: string; value: string } | null; total?: string[]; guess?: boolean };
+export type Link = { source: string; columns?: Record<string, string | null>; where?: { column: string; value: string } | null; total?: string[]; first?: number; guess?: boolean };
 /** Decided: it stays, comes off, or every column says where it comes from (null: left blank). */
 export function settled(p: Part): boolean {
   if (p.use === "stays" || p.use === "off") return true;

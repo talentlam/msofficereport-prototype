@@ -531,13 +531,15 @@ TABLES = ("bonds", "sector_weights", "country_weights", "equity_facts", "contrib
 
 
 @functools.lru_cache(maxsize=None)
-def bindings(slug: str | None = None) -> str:
-    """The SQL rules of one pack; without a slug, every rule in the catalogue (the sample report's included)."""
+def bindings(slug: str | None = None, fields: frozenset[str] | None = None) -> str:
+    """The SQL rules of one pack, or of these fields; without either, every rule in the catalogue (the sample report's included)."""
     from .sample import SAMPLE_BINDINGS
 
     base = yaml.safe_load(SAMPLE_BINDINGS.split("  disclosures:\n")[0])
     every = {**base["fields"], **FIELDS}
-    if slug is not None:
+    if fields is not None:
+        every = {k: v for k, v in every.items() if k in ("portfolio", "client", "period.end") or any(f == k or f.startswith(k + ".") for f in fields)}
+    elif slug is not None:
         want = {"portfolio", "client", "period.end", *(f for k in PACKS[slug]["slides"] for f in SLIDES[k]["fields"])}
         every = {k: v for k, v in every.items() if k in want}
     return yaml.safe_dump({"params": base["params"], "fields": every}, sort_keys=False, width=110, allow_unicode=True)

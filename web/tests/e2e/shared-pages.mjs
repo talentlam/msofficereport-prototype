@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
-const URL = process.env.OTPL_E2E_URL ?? "http://127.0.0.1:8000/";
+const URL = (process.env.OTPL_E2E_URL ?? "http://127.0.0.1:8000/") + "?workspace=demo";
 const SHOTS = process.env.OTPL_E2E_SHOTS;
 
 const browser = await chromium.launch();

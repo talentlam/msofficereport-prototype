@@ -759,6 +759,11 @@ can't be edited there; the contents page is made from the report's sections.
   name. It never goes out without the statement by accident, and it doesn't hold up other clients.
 - **Uploading a deck:** the app recognises its cover and disclosures, offers the shared ones, turns the typed client
   name and date into placeholders, and points out any paragraph the shared disclosures don't have ("Keep it" drafts it).
+- **Two workspaces** (switch at the top): *My workspace* is yours and starts empty; *Demo firm* is made up and all set up, with clients who get one report or many, standard and custom.
+  Nothing crosses between them. Both are filled from the same **Data store** (left menu, to browse its tables).
+- **Bring in a report:** upload a finished PowerPoint in your workspace. The app finds whose figures it shows and recognises each table and chart by them, whatever its headings; typed names, dates and
+  figures become placeholders, and a typed contents table makes itself. You confirm, and choose for what the data store doesn't have. Then preview it for another client and release it.
+- **Practice reports:** three to download on Home and upload as if a client had sent them. In the demo firm, **Reports** has a *Download* beside each custom report for the same purpose.
 - **A client with many portfolios:** the first step is a grid, portfolios down the side and reports across the top. Each portfolio starts with the reports usual for
   its kind; tick or clear any of them. Every ticked pair says whether its deck is ready or what is missing. Then: a benchmark for the portfolio that has none, a page
   left out where there is no data (or a request to copy for the data team), a few decks to check that stand for the rest, all the decks in one download, and one start date.
