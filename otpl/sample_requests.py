@@ -8,13 +8,13 @@ from pptx import Presentation
 from pptx.util import Inches, Pt
 from pptx.chart.data import CategoryChartData
 from pptx.enum.chart import XL_CHART_TYPE as X
-def deck(slides, title, who, legal=True):
+def deck(slides, title, who, legal=True, when="Quarter ended 30 June 2026"):
     prs=Presentation(); prs.slide_width,prs.slide_height=Inches(13.333),Inches(7.5)
     def tb(s,x,y,w,h,t,sz=14,b=False):
         f=s.shapes.add_textbox(Inches(x),Inches(y),Inches(w),Inches(h)).text_frame; f.word_wrap=True
         for k,l in enumerate(t.split('\n')):
             p=f.paragraphs[0] if k==0 else f.add_paragraph(); r=p.add_run(); r.text=l; r.font.size=Pt(sz); r.font.bold=b
-    s=prs.slides.add_slide(prs.slide_layouts[6]); tb(s,1,2,11,1,title,40,True); tb(s,1,3.2,10,.6,'Prepared for '+who,20); tb(s,1,3.9,10,.5,'Quarter ended 30 June 2026',16)
+    s=prs.slides.add_slide(prs.slide_layouts[6]); tb(s,1,2,11,1,title,40,True); tb(s,1,3.2,10,.6,'Prepared for '+who,20); tb(s,1,3.9,10,.5,when,16)
     for sl in slides:
         s=prs.slides.add_slide(prs.slide_layouts[6])
         if sl.get('t'): tb(s,.5,.3,12,.7,sl['t'],26,True)

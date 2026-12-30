@@ -285,6 +285,8 @@ def edit_and_analyze(template: bytes, manifest, ops: list[dict[str, Any]], name:
          "box": [left, top, width, height] (EMU, optional), "options": {"color": "accent2", ...}, "new_slide": false}
         {"op": "move_slide", "slide_id": 265, "to": 1}   # 0 is the cover's place and is refused; past the end means last
         {"op": "remove_slide", "slide_id": 257}
+        {"op": "remove_shape", "slide_id": 257, "shape_id": 4}
+        {"op": "make_contents", "slide_id": 257, "shape_id": 4}   # a typed contents table: from now on made from the sections
         {"op": "own_cover"}   # `cover`, a slide made ready by otpl/cover.py read(), replaces what is on the cover slide;
                               # its shape ids stay, so replace_range ops may follow for the lines that should fill in
 
@@ -330,6 +332,29 @@ def edit_and_analyze(template: bytes, manifest, ops: list[dict[str, Any]], name:
                 base.slides = sorted((x for x in base.slides if x.slide_id in at), key=lambda x: at[x.slide_id])
                 base.slots = [x for x in base.slots if x.locator.slide_id in at]
                 base.static_shapes = [x for x in base.static_shapes if x.slide_id in at]
+            continue
+        if kind == "remove_shape":
+            from .ooxml import remove_shape
+
+            at = (int(op["slide_id"]), int(op["shape_id"]))
+            remove_shape(_shape(prs, *at))
+            if base is not None:
+                base.slots = [s for s in base.slots if (s.locator.slide_id, s.locator.shape_id) != at]
+            continue
+        if kind == "make_contents":
+            sh = _shape(prs, int(op["slide_id"]), int(op["shape_id"]))
+            rows = list(sh.table.rows) if getattr(sh, "has_table", False) and sh.has_table else []
+            if len(rows) < 2:
+                raise ValueError("that isn't a contents table")
+            for k, cell in enumerate(rows[1].cells):  # the first line is the example every line is made from
+                ps = cell.text_frame.paragraphs
+                splice_paragraph(ps[0], 0, len("".join(r.text for r in ps[0].runs)), "{{.title}}" if k == 0 else "{{.pages}}" if k == len(rows[1].cells) - 1 else "")
+            for row in rows[2:]:
+                row._tr.getparent().remove(row._tr)
+            sh._element.find(".//" + qn("p:cNvPr")).set("name", "slot:toc")
+            if base is not None:
+                at = (int(op["slide_id"]), int(op["shape_id"]))
+                base.slots = [s for s in base.slots if (s.locator.slide_id, s.locator.shape_id) != at]
             continue
         if kind == "own_cover":
             from .cover import place

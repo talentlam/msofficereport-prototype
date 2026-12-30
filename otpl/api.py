@@ -15,7 +15,7 @@ import re
 import zipfile
 from typing import Any, Optional
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ValidationError
@@ -26,6 +26,7 @@ from .models import Manifest
 from . import blobstore
 
 from . import hosting
+from . import workspace
 
 HOSTED = hosting.hosted()
 # Platforms with a body limit (Vercel: ~4.5 MB) take bigger files through the file store (blobstore.py).
@@ -64,7 +65,7 @@ class _VercelHeaders:
 # Endpoints that lay a deck out (and so measure text with the uploaded fonts). The others, called while typing
 # (format, journey, bindings...), never trigger a font sync, so they cost no Blob operations.
 LAYOUT_PATHS = ("/api/analyze", "/api/template/", "/api/preview/", "/api/components/", "/api/run", "/api/validate",
-                "/api/render", "/api/batch", "/api/diff", "/api/templates", "/api/shared/try", "/api/shared/page", "/api/requests/compare")
+                "/api/render", "/api/batch", "/api/diff", "/api/templates", "/api/shared/try", "/api/shared/page", "/api/requests/compare", "/api/store/apply")
 
 
 class _UserFonts:
@@ -90,6 +91,7 @@ class _UserFonts:
 
 app.add_middleware(_UserFonts)
 app.add_middleware(_VercelHeaders)
+app.add_middleware(workspace.Middleware)  # whose reports, clients and shared pages a request is about
 
 
 
@@ -301,6 +303,11 @@ async def template_edit_ep(template: UploadFile | None = File(None), ops: str = 
         out = edit_and_analyze(data, m, op_list, fname, await _read(cover, "cover", required=False, blob_ref=cover_blob))
     except (ValueError, KeyError) as exc:
         raise HTTPException(400, str(exc)) from exc
+    return await with_file(out, fname)
+
+
+async def with_file(out: dict, fname: str) -> dict:
+    """An edited template as the caller gets it: inline, or a link when it is too big for that."""
     new = out.pop("template")
     if LIMITED and len(new) > MAX_INLINE_OUTPUT:
         if not blobstore.enabled():
@@ -507,7 +514,7 @@ async def catalog_ep(body: CatalogBody, format: str = Query("json", pattern="^(j
     (`manifest`, `analysis`, `bindings`). `?format=csv` returns one line per use."""
     from .catalog import build, rows_csv
 
-    entries, note = await _library_entries()
+    entries, note = ([], "") if workspace.said() == "demo" else await _library_entries()  # what is saved belongs to a firm's own workspace
     if body.manifest:
         m = _manifest(body.manifest)
         entries.insert(0, {"template": m.template, "name": body.name or m.template, "version": m.version,
@@ -1067,6 +1074,9 @@ app.include_router(_shared_router)
 from .api_requests import router as _requests_router  # noqa: E402
 
 app.include_router(_requests_router)
+from .api_store import router as _store_router  # noqa: E402
+
+app.include_router(_store_router)
 
 
 @app.exception_handler(ValueError)
@@ -1080,11 +1090,12 @@ async def bad_zip(_, exc: Exception):
 
 
 @app.get("/", include_in_schema=False)
-def root():
+def root(request: Request):
     # On Vercel the CDN serves public/index.html; this only runs if a request for "/" reaches the function.
     from fastapi.responses import RedirectResponse
 
-    return RedirectResponse("/index.html", status_code=307)
+    q = request.url.query  # which workspace a link is into
+    return RedirectResponse("/index.html" + (f"?{q}" if q else ""), status_code=307)
 
 
 # Serve the built web UI (local, Azure, containers). On Vercel, public/ is served by the CDN instead.

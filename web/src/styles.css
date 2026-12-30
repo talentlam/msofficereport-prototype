@@ -942,3 +942,19 @@ button.good { color: #fff; }
 .mp-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 4px 12px; } .mp-checks input { width: auto; margin: 0; }
 .mp-wide { overflow-x: auto; } table.mp-grid th { text-transform: none; letter-spacing: 0; color: var(--ink); font-size: 13px; min-width: 150px; } table.mp-grid th small { font-size: 12px; } .mp-grid th .link { padding: 0; }
 .sp-bar .row select { width: auto; }
+/* the two workspaces, and one's own when it is empty */
+.ws { display: flex; margin-left: 28px; margin-right: auto; border: 1px solid rgba(255,255,255,.45); border-radius: 6px; overflow: hidden; } .ws button { background: none; color: #fff; border: none; border-radius: 0; padding: 5px 12px; font-size: 13px; font-weight: 500; }
+.ws button.on { background: #fff; color: var(--ink); font-weight: 600; } .ws button:not(.on):hover { background: rgba(255,255,255,.14); }
+.home-firm { margin: 0 0 6px; } .my-doors { grid-template-columns: 1fr 1fr !important; } .my-upload { margin: 14px 0; } .my-upload .button { background: var(--ink); color: #fff; border-color: var(--ink); padding: 10px 18px; font-size: 15px; }
+.my-steps { margin: 0; padding-left: 18px; color: var(--muted); } .my-decks, .my-list { list-style: none; margin: 0; padding: 0; } .my-decks li, .my-list li { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 9px 0; border-top: 1px solid var(--line); }
+.my-decks li:first-child, .my-list li:first-child { border-top: none; } .my-decks small, .my-list small { display: block; color: var(--muted); } .my-decks .button { flex: none; }
+.rc-do { text-align: right; white-space: nowrap; } a.link { color: var(--accent); text-decoration: none; margin-right: 8px; } .gj-some { max-width: 900px; margin-bottom: 14px; }
+/* matching an uploaded report to the data store */
+.cn { border-color: var(--accent); } .cn-who select { width: auto; margin: 0 4px; } .cn-parts { list-style: none; margin: 10px 0; padding: 0; } .cn-parts > li { border-top: 1px solid var(--line); padding: 7px 0; }
+.cn-line { display: grid; grid-template-columns: 26px minmax(200px, 1fr) minmax(200px, 1.2fr) auto; gap: 8px; align-items: center; } .cn-parts .ok .gj-num { background: var(--good); border-color: var(--good); color: #fff; } .cn-parts .ask .gj-num { border-color: #f59e0b; color: #b45309; }
+.cn-parts .id-part { margin: 6px 0 6px 34px; } .cn-values { margin: 12px 0; } .cn-values summary { font-weight: 600; cursor: pointer; margin-bottom: 6px; } .cn-values td label { display: flex; gap: 7px; align-items: baseline; } .cn-values input { width: auto; margin: 0; }
+.ds-tables { list-style: none; margin: 12px 0 0; padding: 0; } .ds-tables > li { border-top: 1px solid var(--line); } .ds-head { width: 100%; background: none; color: var(--ink); border: none; border-radius: 0; display: grid; grid-template-columns: 190px 1fr auto; gap: 12px; text-align: left; font-weight: 400; padding: 9px 4px; }
+.ds-head:hover { filter: none; background: #f9fafb; } .ds-rows { overflow-x: auto; padding: 0 4px 10px; } .ds-rows th { text-transform: none; letter-spacing: 0; } .ds-rows td { white-space: nowrap; }
+@media (max-width: 900px) { .my-doors { grid-template-columns: 1fr !important; } .cn-line { grid-template-columns: 26px 1fr; } .ds-head { grid-template-columns: 1fr; } }
+.cn-first ~ .two-col.settings, .cn-first ~ * .two-col.settings { display: none; } /* first what fills it, then how it looks */
+.my-doors .card > p:not(.small) { flex: none; }

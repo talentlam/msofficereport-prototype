@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
-const URL = process.env.OTPL_E2E_URL ?? "http://127.0.0.1:8000/";
+const URL = (process.env.OTPL_E2E_URL ?? "http://127.0.0.1:8000/") + "?workspace=demo";
 const SHOTS = process.env.OTPL_E2E_SHOTS;
 
 const browser = await chromium.launch();
@@ -205,7 +205,7 @@ try {
     for (let n = 0; n < 9; n++) { // whatever else needs a look
       await out.or(pick("Use ours")).first().waitFor();
       if (await out.count()) break;
-      await pick("Use ours").click();
+      await pick("Use ours").click({ timeout: 3000 }).catch(() => {}); // it goes away with the last page to decide
     }
     await pick("Put their report together").click();
     const row = page.getByRole("region", { name: "Their report" }).locator(".cr-pages > li", { hasText: "Attribution" });

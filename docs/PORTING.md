@@ -37,6 +37,7 @@ change, stop and ask: it usually means a platform concern is leaking in.
 | Clean-up job | `/api/blob/cleanup` + `CRON_SECRET` | Vercel cron (`vercel.json`) | Azure Functions timer or Container Apps job calling the endpoint | not needed |
 | Static UI | `public/` | Vercel CDN | served by the app (`OTPL_SERVE_UI`, on by default off Vercel) | served by the app |
 | Build stamp | `hosting.build()` | Vercel git variables | `OTPL_BUILD_COMMIT`, `OTPL_BUILD_BRANCH`, `OTPL_BUILD_ENV` from the pipeline | local git checkout |
+| Data store both workspaces read | `otpl/datastore.py` `source()`, `file()` | made-up tables in DuckDB | the firm's own data lake: anything with `run(sql, params)`, e.g. the SQLAlchemy source in `otpl/data.py` on Snowflake; `estate._tables()` lists its tables | the same made-up tables |
 | Data warehouse (pull mode) | `otpl/data.py` | DuckDB over an uploaded workbook | Snowflake via `snowflake-sqlalchemy` (extra `[warehouse]`) | DuckDB |
 
 ### Replacing Vercel Blob with Azure Blob Storage

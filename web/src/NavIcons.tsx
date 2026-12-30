@@ -21,6 +21,8 @@ export const ICONS: Record<string, ReactNode> = {
   shared: <S><rect x="8.5" y="3" width="7" height="8" rx="1" /><path d="M12 11v3M5.5 17v-3h13v3" /><rect x="3.5" y="17" width="4" height="4" rx=".6" /><rect x="10" y="17" width="4" height="4" rx=".6" /><rect x="16.5" y="17" width="4" height="4" rx=".6" /><path d="M12 14v3" /></S>,
   // two overlapping pages: version A vs version B
   compare: <S><rect x="3" y="3.5" width="10.5" height="13.5" rx="1.5" /><rect x="10.5" y="7" width="10.5" height="13.5" rx="1.5" /><path d="M13.5 12.5h4.5M13.5 15.5h3" /></S>,
+  // stacked tables: what every report is filled from
+  store: <S><rect x="4" y="3.5" width="16" height="5" rx="1.2" /><rect x="4" y="9.8" width="16" height="5" rx="1.2" /><rect x="4" y="16" width="16" height="5" rx="1.2" /><path d="M7.2 6h.01M7.2 12.3h.01M7.2 18.5h.01" /></S>,
   // books on a shelf: saved templates and versions
   library: <S><path d="M4 4.5h4v15.5H4zM10 4.5h4v15.5h-4z" /><path d="M15.6 5.6l3.8-1 3.9 14.6-3.8 1z" /><path d="M4 8h4M10 8h4" /></S>,
   // a list with a magnifier: look up data points

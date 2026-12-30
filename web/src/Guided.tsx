@@ -23,11 +23,15 @@ import { CompareStep } from "./Compare";
 import type { OwnReport } from "./CustomReport";
 import type { Compared } from "./compareModel";
 import { postJson } from "./api";
+import { kept, mine as ownSpace } from "./workspace";
+import { OwnClient } from "./Mine";
+import type { Draft } from "./drafts";
 import { askFor, PortfolioSteps } from "./Portfolios";
 import { portfoliosOf } from "./portfolioModel";
 
 type Go = (step: string, sub?: string) => void;
 export type GuidedProps = { start: Start; cid: string; setCid: (id: string) => void; uses: string; setUses: (key: string) => void; /** whose deck the previews show, and which of our reports is open */ client: ClientFacts | null; slug?: string; newReport?: React.ReactNode;
+  drafts: Draft[]; openDraft: (d: Draft) => void; dropDraft: (key: string) => void; startNew: (f: File) => void;
   setSettings: (id: string, s: Choice) => void; manifest: Json; analysis: Json; bindings: string; dataWb: File | null; payload: Json; deckName?: string;
   openReport: (slug: string, clientName?: string, clientId?: string, to?: "journey") => Promise<void>; openOwn: (key: string) => void; compared: Compared | null; setCompared: (c: Compared | null) => void; makeOwn: (r: OwnReport) => Promise<void>; go: Go; store: SharedStore;
   addWording: (c: ClientFacts, on: string, reports: string[]) => void };
@@ -38,8 +42,8 @@ type Proto = "A" | "B" | "C";
 export type Start = "uses" | "sample" | "client" | "report";
 
 export function useStored<T extends string>(key: string, initial: T): [T, (v: T) => void] {
-  const [v, setV] = useState<T>(() => { try { return (localStorage.getItem(key) as T) || initial; } catch { return initial; } });
-  return [v, (x: T) => { setV(x); try { localStorage.setItem(key, x); } catch { /* private mode */ } }];
+  const [v, setV] = useState<T>(() => { try { return (localStorage.getItem(kept(key)) as T) || initial; } catch { return initial; } });
+  return [v, (x: T) => { setV(x); try { localStorage.setItem(kept(key), x); } catch { /* private mode */ } }];
 }
 
 function useInventory() {
@@ -103,7 +107,7 @@ export function GuidedStep(p: GuidedProps) {
   const [proto, setProto] = useStored<Proto>("otpl.gj.proto", "A");
   const { start, cid, setCid } = p;
   const { inv, err } = useInventory();
-  const { rec, busy, facts: base } = useRecommend(start === "client" && cid ? cid : null, p.store.details[cid]?.settings);
+  const { rec, busy, facts: base } = useRecommend(start === "client" && cid && !ownSpace ? cid : null, p.store.details[cid]?.settings);
   const deck = useDeckNeeds(p);
   const [jump, setJump] = useState<{ key: string; n: number } | null>(null);
   const open = (slug: string, id: string) => void p.openReport(slug, rec?.client.id === id ? rec.client.client : clientName(inv, id), id);
@@ -113,9 +117,9 @@ export function GuidedStep(p: GuidedProps) {
     const rec = await getJson(`/api/clients/${encodeURIComponent(id)}`).catch(() => null);
     if (portfoliosOf(rec).length) askFor(id, slug); // which of their portfolios get it is ticked there
     else try {
-      const k = `otpl.gj.chosen.${id}`, was = localStorage.getItem(k);
+      const k = kept(`otpl.gj.chosen.${id}`), was = localStorage.getItem(k);
       const had = was !== null ? was.split(",").filter(Boolean) : p.store.details[id]?.reports ?? rec?.reports ?? [];
-      localStorage.setItem(k, [...new Set([...had, slug])].join(",")); localStorage.setItem("otpl.gj.confirmed", "");
+      localStorage.setItem(k, [...new Set([...had, slug])].join(",")); localStorage.setItem(kept("otpl.gj.confirmed"), "");
     } catch { /* private mode: they tick it themselves */ }
     setProto("A"); setJump({ key: "reports", n: Date.now() }); setCid(id); p.go("clients");
   };
@@ -135,15 +139,16 @@ export function GuidedStep(p: GuidedProps) {
   return (
     <section className="card gj">
       {err && <p className="bad small">The reports are not available: {err}</p>}
-      {start === "uses" && <><div className="card-head"><div><h2>Reports</h2><p className="muted small gj-lede">Open one to change it for every client who gets it, or see who they are. Clients keep today's version until you release yours, on a day you choose.</p></div>{p.newReport}</div>
-        <ReportClients store={p.store} picked={p.uses} pick={p.setUses} canSetUp={few} setUp={(s, id) => void setUp(s, id)}
+      {start === "uses" && <><div className="card-head"><div><h2>Reports</h2><p className="muted small gj-lede">{ownSpace ? "Yours: those still being made, and those that go out." : "Open one to change it for every client who gets it, or see who they are. Clients keep today's version until you release yours, on a day you choose."}</p></div>{p.newReport}</div>
+        <ReportClients drafts={p.drafts} openDraft={p.openDraft} dropDraft={p.dropDraft} store={p.store} picked={p.uses} pick={p.setUses} canSetUp={few} setUp={(s, id) => void setUp(s, id)}
           pages={(slug) => inv?.reports.find((r) => r.slug === slug)?.pages ?? []} open={(slug, c) => void p.openReport(slug, c?.name, c?.id)} openOwn={p.openOwn} toClient={(id) => { setCid(id); p.go("clients"); }} /></>}
       {start === "sample" && <><button className="link rc-back" onClick={() => { setCid(""); p.go("clients"); }}>‹ All clients</button><div className="card-head"><div><h2>What a client sent</h2>
         <p className="muted small gj-lede">Compare it <b>page by page</b> with our reports, and build only what we don't have.</p></div></div>
         <CompareStep value={p.compared} set={p.setCompared} clients={known} cid={cid} setCid={setCid} setUp={(s, id, m) => void setUp(s, id, m)}
           reportName={(slug) => inv?.reports.find((r) => r.slug === slug)?.name ?? slug} makeOwn={p.makeOwn} /></>}
       {start === "client" && !cid && <PickClient inv={inv} pick={(id) => { setJump(null); setCid(id); }} sample={() => p.go("sample")} />}
-      {start === "client" && cid && <>
+      {start === "client" && cid && ownSpace && <OwnClient key={cid} id={cid} store={p.store} openOwn={p.openOwn} newReport={p.startNew} back={() => setCid("")} />}
+      {start === "client" && cid && !ownSpace && <>
         <button className="link rc-back" onClick={() => setCid("")}>‹ All clients</button>
         <div className="card-head"><div><h2>{rec?.client.client ?? base?.name ?? "…"} {rec?.client.new && !base?.reports?.length && <Badge tone="info">new client</Badge>}</h2>
           {!rec && many && <p className="muted small gj-lede">{[base?.type, p.store.details[cid]?.region ?? base?.region ?? "region not filled in", plural(base?.portfolios?.length ?? 0, "portfolio")].join(" · ")}</p>}
@@ -155,13 +160,22 @@ export function GuidedStep(p: GuidedProps) {
   );
 }
 
+type Example = { id: string; name: string; type: string; standard: number; custom: number; portfolios: number; why: string };
 /** Where work on a client begins: find them. New ones, who don't receive anything yet, are listed. */
 function PickClient({ inv, pick, sample }: { inv: Inventory | null; pick: (id: string) => void; sample: () => void }) {
   const fresh = (inv?.clients ?? []).filter((c) => c.new);
+  const [some, setSome] = useState<Example[]>([]);
+  useEffect(() => { if (!ownSpace) getJson("/api/clients/examples").then((r) => setSome(r.items)).catch(() => {}); }, []);
+  const others = inv ? some.filter((c) => !fresh.some((x) => x.id === c.id)) : [];
+  if (ownSpace) return (<><div className="card-head"><div><h2>Clients</h2><p className="muted small gj-lede">These are the clients in your data store. They get nothing until you send them a report.</p></div></div>
+    {!inv && <p className="muted small">Reading the clients…</p>}
+    <ul className="gj-new">{fresh.map((c) => <li key={c.id}><button className="secondary" onClick={() => pick(c.id)}><b>{c.client}</b><small>{c.segment}{/^\d+ portfolios$/.test(c.name) ? ` · ${c.name}` : ""}</small></button></li>)}</ul></>);
   return (<><div className="card-head"><div><h2>Clients</h2><p className="muted small gj-lede">Set up a new client, or change what one gets: their reports, their benchmark and other settings, the pages they see.</p></div></div>
     <div className="row"><ClientSearch main label="Client" value={null} placeholder="Find a client" onPick={(c) => pick(c.id)} /></div>
     {fresh.length > 0 && <><h3>New, not receiving anything yet</h3>
       <ul className="gj-new">{fresh.map((c) => <li key={c.id}><button className="secondary" onClick={() => pick(c.id)}><b>{c.client}</b><small>{c.segment}{/^\d+ portfolios$/.test(c.name) ? ` · ${c.name}` : ""}</small></button></li>)}</ul></>}
+    {others.length > 0 && <><h3>A few to look at</h3>
+      <table className="grid gj-some"><thead><tr><th>Client</th><th>Standard reports</th><th>Custom reports</th><th /></tr></thead><tbody>{others.map((c) => <tr key={c.id}><td><button className="link" onClick={() => pick(c.id)}><b>{c.name}</b></button><div className="muted small">{c.type}</div></td><td>{c.standard || "–"}</td><td>{c.custom || "–"}</td><td className="small muted">{c.why}</td></tr>)}</tbody></table></>}
     <h3>They sent the report they want?</h3>
     <p className="small">We compare it page by page with our reports first, so you only build what we don't have. <button className="link" onClick={sample}>Compare a client's sample</button></p>
     <p className="muted small">Made-up clients.</p></>);
@@ -370,10 +384,10 @@ function useChosen(rec: { client: Client; items: RecItem[] } | null, now: string
   useEffect(() => {
     if (!key) return;
     let saved: string | null = null;
-    try { saved = localStorage.getItem(`otpl.gj.chosen.${key}`); } catch { /* private mode */ }
+    try { saved = localStorage.getItem(kept(`otpl.gj.chosen.${key}`)); } catch { /* private mode */ }
     setChosenState(new Set(saved !== null ? saved.split(",").filter(Boolean) : now.length ? now : defaultChoice(rec?.items ?? [])));
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const setChosen = (x: Set<string>) => { setChosenState(x); try { localStorage.setItem(`otpl.gj.chosen.${key}`, [...x].join(",")); } catch { /* private mode */ } };
+  const setChosen = (x: Set<string>) => { setChosenState(x); try { localStorage.setItem(kept(`otpl.gj.chosen.${key}`), [...x].join(",")); } catch { /* private mode */ } };
   return [chosen, setChosen];
 }
 

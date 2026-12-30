@@ -427,6 +427,23 @@ Product owner: "Some reports might have disclaimers in the back and some in the 
 - `/api/template/edit` has `move_slide` and `remove_slide`; the cover stays first.
 - **Not built:** the shared disclosures in two places at once (short wording at the front, the full set at the back); headings in other languages.
 
+## Two workspaces, one data store (`otpl/workspace.py`, `otpl/datastore.py`, `otpl/report_match.py`, `otpl/practice.py`)
+Product owner: a made-up firm to look at, and the app itself empty so people can test uploading without that distraction; both on the general data store.
+- **My workspace** opens first and starts empty: no reports, no shared pages; its clients are those in the data store. **Demo firm** is what the app showed before,
+  plus two custom reports put together from our pages (`"assembled"` in `inventory.REPORTS`: never offered to other clients, left out of comparisons) and packs that some clients get.
+- A request says which it is for: `X-Workspace: mine | demo` (`?workspace=` for links). Without it: the demo, so scripts and tests against the API didn't change. Server code asks
+  `workspace.mine()`; **use `inventory.listed()` / `offered()`, not `REPORTS`,** for anything a person sees, and don't cache something that depends on the workspace without saying so in its key.
+- The browser keeps the two apart: `kept("otpl.x")` names (`otpl.mine.x`), a database each. Moving over reloads the page. The database (shared pages) holds the demo's;
+  one's own are kept in the browser ("not yet" on the server). The template library belongs to one's own workspace.
+- **Matching by figures** (`report_match.match`): a finished report still shows its client's name and figures, so a table is recognised because the store has those very figures for
+  that client, in the same rows; headings only make a guess that waits for a person. Typed values become placeholders only when the value, written in the same format, is what was typed;
+  short numbers also need a word nearby or to be the only candidate. `first` on a link keeps "ten largest" at ten. `apply` does what was accepted, as template edits plus data connections.
+- A total row says so in the first cell with anything in it, not always the first column ("", "Top 10 total", ...): `connect.total_in`.
+- A report of one's own is saved as a draft in the browser while it is worked on (`drafts.ts`), until it goes out.
+- Practice decks are rendered from the store's figures and stripped of our names for things (`practice.typed`), so recognising them is a fair test. The third is in other words, with a page we have no data for.
+- **The data store seam:** `datastore.source()` is what to swap for a firm's own (anything with `run(sql, params)`); see `docs/PORTING.md`. **Not built:** a live connection from the app, choosing between stores,
+  matching grouped tables (sections with subtotals) or figures written short ("$24.4m") in running text, contents pages typed as a list instead of a table.
+
 ## One client, many portfolios (`otpl/portfolios.py`, `otpl/client_decks.py`, UI `web/src/Portfolios.tsx`, `portfolioModel.ts`)
 Product owner: a client's ten portfolios can each get different standard reports (fixed income for some, cash management and regulatory for others).
 - **The rule:** a deck is made for *the client as seen for one portfolio*. `for_portfolio(client, id)` gives a plain client whose data, settings, disclosures and

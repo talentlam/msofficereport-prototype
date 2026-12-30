@@ -166,7 +166,7 @@ def our_pages() -> dict[str, dict[str, Any]]:
     from .shared import _tokens
 
     out: dict[str, dict[str, Any]] = {}
-    for spec in I.REPORTS:
+    for spec in (r for r in I.REPORTS if not r.get("assembled")):  # one client's own report isn't one to start from
         slug, r = spec["slug"], I.report(spec["slug"])
         slots: dict[int, list[dict]] = {}
         for s in r["manifest"]["slots"]:

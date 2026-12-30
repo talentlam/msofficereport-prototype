@@ -2,8 +2,8 @@
 
 Each thing on the page that can change is a *part*: a table, a chart, a text box or a picture. Someone decides each one:
 
-- ``use: "data"``   filled from `link`: ``{source, columns: {their column: our column | None}, where?, total?}``, `total` being the
-  columns their total row shows
+- ``use: "data"``   filled from `link`: ``{source, columns: {their column: our column | None}, where?, total?, first?}``, `total` being the
+  columns their total row shows, `first` how many rows they show ("ten largest")
 - ``use: "stays"``  it never changes, so what is typed stays
 - ``use: "off"``    it comes off the page (a "Quarter ended …" line our footer already has, say)
 
@@ -75,18 +75,25 @@ def _is(s: str, fmt: str) -> bool:
         return False
 
 
+def total_in(cells: dict, columns: list[str]) -> str | None:
+    """The column where a row says it is the total: the first one with anything in it ("", "Top 10 total", ...)."""
+    c = next((c for c in columns if str(cells.get(c) or "").strip()), None)
+    return c if c and "total" in str(cells[c]).lower() else None
+
+
 def _total(rows: list[dict], columns: list[str]) -> dict | None:
-    """Their own total row: its words, and the columns that really add up to it. {label, adds, row_type}"""
-    k = next((i for i in range(len(rows) - 1, 0, -1) if "total" in str(rows[i]["cells"].get(columns[0], "")).lower()), None)
+    """Their own total row: its words and the column they are in, and the columns that really add up to it. {label, column (when not the first), adds, row_type}"""
+    k = next((i for i in range(len(rows) - 1, 0, -1) if total_in(rows[i]["cells"], columns)), None)
     if k is None:
         return None
+    says = total_in(rows[k]["cells"], columns)
     adds = []
-    for c in columns[1:]:
+    for c in (c for c in columns if c != says):
         want = number(rows[k]["cells"].get(c, ""))
         got = [number(r["cells"].get(c, "")) for r in rows[:k]]
         if want is not None and got and None not in got and abs(sum(got) - want) <= max(abs(want) * .02, 1e-9):  # type: ignore[arg-type]
             adds.append(c)
-    return {"label": rows[k]["cells"][columns[0]], "adds": adds, "row_type": rows[k]["row_type"]}
+    return {"label": rows[k]["cells"][says], **({"column": says} if says != columns[0] else {}), "adds": adds, "row_type": rows[k]["row_type"]}
 
 
 def parts_of(deck: bytes, title: str, key: str) -> list[dict[str, Any]]:
@@ -111,19 +118,8 @@ def parts_of(deck: bytes, title: str, key: str) -> list[dict[str, Any]]:
         seen[kind] = seen.get(kind, 0) + 1
         part: dict[str, Any] = {"id": f"{key}_{kind}{seen[kind]}", "shape_id": sh.shape_id, "kind": kind, "columns": [], "total": None, "slot": None, "use": None, "link": None}
         name = {"table": "Table", "chart": "Chart", "picture": "Picture", "text": "Text", "group": "Grouped shapes"}[kind]
-        if kind == "table" and slot and slot.get("sample") and not slot.get("repeat_columns"):
-            rows = slot["sample"]["rows"]
-            part["total"] = _total(rows, slot["columns"])
-            body = [r for r in rows if r["row_type"] == "detail" and "total" not in str(r["cells"].get(slot["columns"][0], "")).lower()] or rows
-            labels = [" ".join(c.text.split()) for c in sh.table.rows[slot["header_rows"] - 1].cells] if slot["header_rows"] else []
-            part["columns"] = [{"name": c, "label": (labels[i] if i < len(labels) else "") or c, "typed": body[0]["cells"].get(c, "")} for i, c in enumerate(slot["columns"])]
-            formats = {c: f for c in slot["columns"] if (f := format_of([r["cells"].get(c, "") for r in body]))}
-            part["slot"] = {**slot, "column_formats": formats}
-        elif kind == "chart" and slot and slot.get("chart_kind") == "category" and (slot.get("sample") or {}).get("series"):
-            s = slot["sample"]
-            part["columns"] = [{"name": "category", "label": "Labels", "typed": str((s["categories"] or [""])[0])},
-                               *({"name": x["name"], "label": x["name"], "typed": str((x["values"] or [""])[0])} for x in s["series"])]
-            part["slot"] = slot
+        if d := described(sh, slot):
+            part.update(d)
         elif kind == "text":
             typed = " ".join(sh.text_frame.text.split())
             name = f"Text “{typed[:60]}{'…' if len(typed) > 60 else ''}”"
@@ -136,6 +132,29 @@ def parts_of(deck: bytes, title: str, key: str) -> list[dict[str, Any]]:
         if seen[p["kind"]] > 1 and p["kind"] != "text":
             p["name"] += f" {p['id'].rsplit(p['kind'], 1)[1]}"
     return out
+
+
+def described(sh, slot: dict | None) -> dict[str, Any] | None:
+    """A table or chart as a part: {columns, total, slot}, the slot with the formats its cells were typed in. None when
+    there is nothing typed to go by."""
+    if slot and slot["type"] == "table" and slot.get("sample") and not slot.get("repeat_columns"):
+        rows = slot["sample"]["rows"]
+        body = body_rows(slot)
+        labels = [" ".join(c.text.split()) for c in sh.table.rows[slot["header_rows"] - 1].cells] if slot["header_rows"] else []
+        return {"total": _total(rows, slot["columns"]),
+                "columns": [{"name": c, "label": (labels[i] if i < len(labels) else "") or c, "typed": body[0]["cells"].get(c, "")} for i, c in enumerate(slot["columns"])],
+                "slot": {**slot, "column_formats": {c: f for c in slot["columns"] if (f := format_of([r["cells"].get(c, "") for r in body]))}}}
+    if slot and slot["type"] == "chart" and slot.get("chart_kind") == "category" and (slot.get("sample") or {}).get("series"):
+        s = slot["sample"]
+        return {"total": None, "slot": slot, "columns": [{"name": "category", "label": "Labels", "typed": str((s["categories"] or [""])[0])},
+                                                          *({"name": x["name"], "label": x["name"], "typed": str((x["values"] or [""])[0])} for x in s["series"])]}
+    return None
+
+
+def body_rows(slot: dict) -> list[dict]:
+    """The typed rows of a table without its total."""
+    rows = slot["sample"]["rows"]
+    return [r for r in rows if r["row_type"] == "detail" and not total_in(r["cells"], slot["columns"])] or rows
 
 
 def _kind(sh, title: str) -> str | None:
@@ -189,15 +208,16 @@ def _filled(part: dict, link: dict, base: str, col, order: str, is_total: str | 
     where, cols = link.get("where") or {}, {c["name"]: (link.get("columns") or {}).get(c["name"]) for c in part["columns"]}
     only = [f"CAST({_q(col(where['column']))} AS VARCHAR) = {_s(where['value'])}"] if where else []
     total = part.get("total") if link.get("total") and part["kind"] == "table" else None
-    first = part["columns"][0]["name"]
+    first = (total or {}).get("column") or part["columns"][0]["name"]  # where the total row says so
     if is_total and (where or not total):  # their page has no total row, or ours is over other rows
         only.append(f"NOT ({is_total})")
         is_total = None
+    limit = f" LIMIT {int(link['first'])}" if link.get("first") else ""
     cond = f" WHERE {' AND '.join(only)}" if only else ""
     val = {k: _q(col(v)) if v else "NULL" for k, v in cols.items()}
     if not total:
         kind = "'detail' AS row_type, " if part["kind"] == "table" else ""
-        return {"query": f"{base} SELECT {kind}{', '.join(f'{v} AS {_q(k)}' for k, v in val.items())} FROM d{cond} ORDER BY {order}", "shape": "rows"}
+        return {"query": f"{base} SELECT {kind}{', '.join(f'{v} AS {_q(k)}' for k, v in val.items())} FROM d{cond} ORDER BY {order}{limit}", "shape": "rows"}
     val[first] = f"CAST({val[first]} AS VARCHAR)"  # the total's label goes in this column
     if is_total:
         cells = [f"CASE WHEN {is_total} THEN {_s(total['label']) if k == first else v if k in link['total'] else 'NULL'} ELSE {v} END AS {_q(k)}" for k, v in val.items()]
@@ -288,7 +308,7 @@ def totals(part: dict, source: dict) -> list[str]:
     if not part.get("total"):
         return []
     has = source.get("total")
-    first = part["columns"][0]["name"]
+    first = part["total"].get("column") or part["columns"][0]["name"]
     return [k for k, v in match(part, "", source).items() if k != first and (v in has if has else k in part["total"]["adds"])]
 
 
@@ -330,7 +350,7 @@ def check(part: dict, value: Any) -> tuple[dict[str, str], list[str]]:
                 wrong.append(f"{c['label']} needs numbers, and this column has “{next(v for v in vals if not isinstance(v, (int, float)))}”")
             continue
         fl = T.parse_filters("|" + formats[k]) if formats.get(k) else []
-        own = [v for r in rows if (v := r.get(k)) is not None and not ("total" in str(v).lower() and k == part["columns"][0]["name"])]
+        own = [v for r in rows if (v := r.get(k)) is not None and not ("total" in str(v).lower() and k == ((part.get("total") or {}).get("column") or part["columns"][0]["name"]))]
         for v in own:
             try:
                 shown = T.apply_filters(v, fl)

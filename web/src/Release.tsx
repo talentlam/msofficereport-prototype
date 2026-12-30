@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { getJson, Json, postForm, postJson } from "./api";
 import { ClientSearch, Path, Reach, TryIt } from "./SharedParts";
+import { unfilled } from "./connectModel";
+import { useBindingIndex } from "./lookups";
 import { AudiencePick, clientArg } from "./SharedArea";
 import { Audience, audienceChosen, type Client, day, daysBetween, Impact, Origin, plural, Release, suggestStart } from "./sharedModel";
 import { keepVersion, SharedStore } from "./useShared";
@@ -49,7 +51,8 @@ export function ReleaseStep({ origin, edited, template, manifest, payload, bindi
     return () => { live = false; };
   }, [template, manifest.shared?.cover]); // eslint-disable-line react-hooks/exhaustive-deps
   // nothing connected: the numbers on the slides are the ones typed in the deck, fine for one client but never for many
-  const examples = isNew && !bindings.trim() && !dataWb ? manifest.slots.filter((x: Json) => x.type !== "toc" && x.id !== manifest.shared?.disclosures?.slot).length : 0;
+  const index = useBindingIndex(bindings);
+  const examples = isNew ? unfilled(manifest, index).length : 0;
   const sameForAll = examples > 0 && !!impact && impact.clients > 1;
   const passed = !!tested && tested.key === key && tested.ok;
   const vno = fork ? 1 : Math.max(1, ...versions.map((v) => v.v)) + (isNew && !versions.length ? 0 : 1);
@@ -102,7 +105,7 @@ export function ReleaseStep({ origin, edited, template, manifest, payload, bindi
           {!!impact?.off?.clients && <div className="sp-off"><b>{impact.clients === 1 ? "They have" : `${impact.off.clients.toLocaleString("en-US")} of these clients ${impact.off.clients === 1 ? "has" : "have"}`} pages switched off:</b> {listed(pages.filter((p) => impact.off!.pages[p.id]).map((p) => (impact.clients === 1 ? p.title : `${p.title} (${impact.off!.pages[p.id]})`)))}. Those pages stay off, so changes to them won't reach {impact.off.clients === 1 ? "that client" : "those clients"}; everything else will{added.length ? <>, including the new {added.length === 1 ? "page" : "pages"} <b>{listed(added.map((p) => p.title))}</b></> : ""}.</div>}
           {!!impact?.inserts?.length && <div className="sp-off"><b>{plural(impact.inserts.length, "client")} {impact.inserts.length === 1 ? "has" : "have"} pages of their own in this report.</b> They get your changes, and their pages stay as they are.
             <ul>{impact.inserts.slice(0, 20).map((x) => <li key={x.id}><b>{x.name}</b>: {listed(x.pages)}{x.lost.length > 0 && <>. <b>Look at {listed(x.lost)}</b>: the page {x.lost.length === 1 ? "it" : "they"} came after is gone, so {x.lost.length === 1 ? "it comes" : "they come"} last</>}{x.waiting.length > 0 && <>. Held back: {listed(x.waiting)} still {x.waiting.length === 1 ? "shows" : "show"} typed values</>}</li>)}</ul>{impact.inserts.length > 20 && <p className="small">and {impact.inserts.length - 20} more</p>}</div>}
-          {sameForAll && <div className="sp-warn"><b>Every client would get the same numbers.</b> {plural(examples, "part")} of this report still {examples === 1 ? "shows" : "show"} the values typed in the deck. <button className="link" onClick={() => go("data")}>Connect the data first</button></div>}
+          {sameForAll && <div className="sp-warn"><b>Every client would get the same numbers.</b> {plural(examples, "part")} of this report still {examples === 1 ? "shows" : "show"} the values typed in the deck. <button className="link" onClick={() => go("template")}>Connect the data first</button></div>}
           {typedCover && impact && impact.clients > 1 && <div className="sp-warn"><b>Every one of these clients would see “{typedCover}” on the cover.</b> It's typed on this deck's own cover. <button className="link" onClick={() => go("template")}>Use a shared cover instead</button></div>}
           <div className="sp-field"><label>{isNew ? "First deck goes out on" : "The new version starts on"} <input type="date" min={today} value={start} onChange={(e) => setStart(e.target.value)} /></label>
             <small className="muted">{start && daysBetween(today, start) >= 0 ? isNew ? "The shared pages in force on that day are used." : `Until ${day(start)} everyone keeps today's version.` : "Choose today or a later day."}</small></div>

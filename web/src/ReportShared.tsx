@@ -121,7 +121,7 @@ export function SharedCard({ manifest, setManifest, file, store, viewer, resolve
   const discSlide = sp.disclosures && manifest.slots.find((s: Json) => s.id === sp.disclosures.slot)?.locator.slide_id;
   const pageCount = (manifest.slides ?? []).length, discAt = discSlide ? slideNo(discSlide) : 0;
   const move = (id: number, to: number) => editTemplate(`The disclosures are now ${to === 1 ? "at the front, after the cover" : "at the back"}`, [{ op: "move_slide", slide_id: id, to }]);
-  if (!found && !manifest.shared) return null;
+  if (!manifest.shared && (!found || !store.doc.pages.length)) return null; // no shared pages here yet: nothing to choose between
   return (
     <section className="card sp-card">
       <div className="card-head"><h2>Shared pages</h2><span className="muted small"><Badge tone="info">Shared</Badge> pages are kept once for every report. Everything else is only in this report.</span></div>

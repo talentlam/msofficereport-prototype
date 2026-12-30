@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
-const URL = process.env.OTPL_E2E_URL ?? "http://127.0.0.1:8000/";
+const URL = (process.env.OTPL_E2E_URL ?? "http://127.0.0.1:8000/") + "?workspace=demo";
 const SHOTS = process.env.OTPL_E2E_SHOTS;
 
 const browser = await chromium.launch();
@@ -71,6 +71,7 @@ try {
       // the report's side of it: one client, with how many of its portfolios
       await page.getByRole("button", { name: /^Reports/ }).click();
       await page.getByRole("button", { name: `See who gets ${reg}` }).click();
+      await page.getByLabel("Find a client").fill("Litware Insurance Group");
       await page.getByText("for 5 portfolios").waitFor();
     }),
 
