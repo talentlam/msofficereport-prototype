@@ -16,6 +16,7 @@ import { DagPull } from "./DagPull";
 import { DagRecipe } from "./DagRecipe";
 import { GuidedStep, type Start, useStored } from "./Guided";
 import { type Choice, runSettings } from "./clientModel";
+import { firstPortfolio, forPortfolio, splitSettings } from "./portfolioModel";
 import { ClientSearch } from "./SharedParts";
 import type { OwnReport } from "./CustomReport";
 import type { Compared } from "./compareModel";
@@ -154,31 +155,37 @@ export default function App() {
   const reportKey = origin ? origin.key ?? origin.slug ?? manifest?.template ?? "" : "";
   /** Everything that says which report is open, in one place. */
   function opened(o: Origin, t: File, m: Json, b: string, c: Client | null) {
-    openSlug.current = o.slug; setOrigin(o); setReleased(null); setBaseline({ template: t, manifest: JSON.stringify(m), bindings: b }); setViewer((v) => ({ ...v, client: c }));
+    openSlug.current = o.slug; setOrigin(o); setReleased(null); setBaseline({ template: t, manifest: JSON.stringify(m), bindings: b }); setViewer((v) => ({ ...v, whole: c, client: c && seen(c, o.slug) }));
   }
   async function findClient(id: string): Promise<Client | null> {
     const c = await getJson(`/api/clients/${encodeURIComponent(id)}`).catch(() => null);
-    return c ? { ...c, ...store.details[id] } : null;
+    return c ? { ...c, ...store.details[c.id] } : null; // the id may be one of their portfolios': then `portfolio` says which
   }
+  /** Their deck is made for one portfolio at a time: the one asked for, or the first that gets the open report. */
+  const seen = (c: Client, slug = openSlug.current) => forPortfolio(c, c.portfolio?.id ?? firstPortfolio(c, slug));
   const openSlug = useRef<string | null>(null); // which of our reports is open, also while it is being opened
   /** What was chosen for a client is used in all their reports from now on; a deck of theirs that is open shows it. */
-  function setSettings(id: string, settings: Choice) {
-    store.setDetails(id, { settings });
-    if (manifest && viewer.client?.id === id) void run("Getting their data", () => previewFor(viewer.client!, { settings }));
+  function setSettings(id: string, settings: Choice, of?: Client | null) {
+    const pid = of?.portfolio?.id, s = splitSettings(settings), each = { ...viewer.whole?.each, ...store.details[id]?.each };
+    const d: Partial<Client> = pid ? { settings: s.client, each: { ...each, [pid]: { ...each[pid], settings: s.own } } } : { settings };
+    store.setDetails(id, d);
+    if (manifest && viewer.whole?.id === id) void run("Getting their data", () => previewFor(viewer.whole!, d));
   }
   /** Preview for another client: the rules look at their details, and the report shows their data where we have it. */
   async function previewFor(c: Client, d?: Partial<Client>) {
-    const mine = { ...c, ...store.details[c.id], ...d };
-    setViewer((v) => ({ ...v, client: mine }));
-    const r = await getJson(`/api/clients/${encodeURIComponent(c.id)}/data?report=${encodeURIComponent(openSlug.current ?? "quarterly-investment-report")}&settings=${encodeURIComponent(JSON.stringify(mine.settings ?? {}))}`).catch(() => null);
+    const whole = { ...c, ...store.details[c.id], ...d }, mine = seen(whole);
+    setViewer((v) => ({ ...v, whole, client: mine }));
+    const r = await getJson(`/api/clients/${encodeURIComponent(mine.portfolio?.id ?? c.id)}/data?report=${encodeURIComponent(openSlug.current ?? "quarterly-investment-report")}&settings=${encodeURIComponent(JSON.stringify(mine.settings ?? {}))}`).catch(() => null);
     const gone: string[] = r?.missing ?? [];
     if (r) setPayload((p0: Json) => { const p = gone.reduce((q: Json, f) => (q && getPath(r.data, f) === undefined && getPath(q, f) !== undefined ? deletePath(q, f) : q), p0); return p ? Object.fromEntries(Object.entries(p).map(([k, v]) => [k, k in r.data ? (v && typeof v === "object" && !Array.isArray(v) ? { ...v as object, ...r.data[k] } : r.data[k]) : v])) : p; });
     return gone;
   }
   function setDetail(d: Partial<Client>) {
-    if (!viewer.client) return;
-    store.setDetails(viewer.client.id, d);
-    setViewer((v) => (v.client ? { ...v, client: { ...v.client, ...d } } : v));
+    const w = viewer.whole, pid = viewer.client?.portfolio?.id;
+    if (!w) return;
+    if (pid && d.holds) d = { each: { ...w.each, [pid]: { ...w.each?.[pid], holds: d.holds } } }; // what it invests in is the portfolio's
+    store.setDetails(w.id, d);
+    setViewer((v) => (v.whole ? { ...v, whole: { ...v.whole, ...d }, client: seen({ ...v.whole, ...d }) } : v));
   }
   // undo/redo for template edits: whole snapshots (files are in memory anyway)
   type Snap = { label: string; template: File | null; analysis: Json; manifest: Json; payload: Json; bindings: string };
@@ -224,7 +231,7 @@ export default function App() {
       setDataWb(b64ToFile(r.files.data, "inventory-data.xlsx", XLSX)); setSampleV2(null); show();
       const info = (await getJson("/api/estate")).reports.find((x: Json) => x.slug === slug);
       const few = info.clients <= 5 ? (await getJson(`/api/clients?report=${slug}&limit=5`)).items : [];
-      const who = few.length && !clientId ? { ...few[0], ...store.details[few[0].id] } : await findClient(clientId ?? "GBP");
+      const who = few.length && !clientId ? { ...few[0], ...store.details[few[0].id] } as Client : await findClient(clientId ?? "GBP");
       opened({ slug, name: info.name, kind: info.kind, clients: info.clients, who: few.map((x: Json) => x.name) }, t, r.manifest, r.bindings, who);
       const gone = who ? (await previewFor(who)).filter((f) => r.manifest.tokens.includes(f) || r.manifest.slots.some((s: Json) => s.id === f)) : [];
       if (clientName) setNotice(gone.length ? `Opened with the data ${clientName} has so far (made up). Still missing: ${gone.map((f) => fieldLabel(f).toLowerCase()).join(", ")}.` : `Opened with ${clientName}'s data (made up).`);
@@ -524,7 +531,7 @@ export default function App() {
           {manifest && step === "data" && (
             <DataStep shared={shared} focusField={focusField} manifest={manifest} setManifest={setManifest} template={template} payload={payload} setPayload={setPayload} bindings={bindings} setBindings={setBindings}
               dataWb={dataWb} setDataWb={setDataWb} run={run} analysis={analysis} dev={dev} contractTick={contractTick} dataJump={dataJump}
-              client={viewer.client} slug={standardOf(origin)} keep={(x: Choice) => { if (viewer.client) setSettings(viewer.client.id, x); }} toClient={health?.ok && viewer.client ? () => toClient(viewer.client!.id) : undefined} />
+              client={viewer.client} slug={standardOf(origin)} keep={(x: Choice) => { if (viewer.client) setSettings(viewer.client.id, x, viewer.client); }} toClient={health?.ok && viewer.client ? () => toClient(viewer.client!.id) : undefined} />
           )}
           {manifest && payload && step === "render" && template && (
             <RenderStep shared={shared} template={template} manifest={manifest} payload={payload} health={health} run={run}

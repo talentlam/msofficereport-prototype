@@ -91,7 +91,9 @@ def batch_render(template: bytes, manifest: Manifest, bindings: str | dict, work
 
     A run that fails (bad query, invalid data) is reported and the others still render.
     """
-    from .shared import render_with
+    from .params import define
+    from .portfolios import empty_pages
+    from .shared import pages_off, render_with, without
 
     if not values:
         raise ValueError("choose at least one value to render")
@@ -106,17 +108,25 @@ def batch_render(template: bytes, manifest: Manifest, bindings: str | dict, work
             filename = f"{_safe(manifest.template)}-{_safe(v)}.pptx"
             run: dict[str, Any] = {"value": v, "filename": filename}
             try:
-                payload, log = resolve_bindings(spec, None, {param: v}, sources={"workbook": src})
+                mine = pages.for_client(v) if pages else None
+                asked = {}
+                if mine and param == "portfolio_id" and mine.params and mine.client.get("reports") is not None:  # one we know: with what was chosen for them
+                    known = set(define(spec)) | {param}
+                    asked = {k: x for k, x in mine.params(mine.client, mine.report or "").items() if k in known}
+                payload, log = resolve_bindings(spec, None, {**asked, param: v}, sources={"workbook": src})
                 run["queries"] = len(log)
                 run["rows"] = {e["field"]: e["rows"] for e in log}
-                data, rep = render_with(pages.for_client(v) if pages else None, template, manifest, payload, validate_ooxml=validate_ooxml)  # validates the contract too
+                data, rep = render_with(mine, template, manifest, payload, validate_ooxml=validate_ooxml)  # validates the contract too
                 errors = list(dict.fromkeys(f.message for f in rep.findings if f.level == "error"))
-                run.update(ok=rep.ok, slides=rep.slides_out, errors=_cap(errors),
+                off = pages_off(mine.client, mine.report, manifest) if mine else ()
+                bare = empty_pages(without(manifest, off), payload)
+                errors += [f"there is no data for the page '{t}'" for t in bare]
+                run.update(ok=rep.ok and not bare, slides=rep.slides_out, errors=_cap(errors),
                            warnings=_cap(list(dict.fromkeys(f.message for f in rep.findings if f.level == "warning"))),
                            notes=[f.message for f in rep.findings if f.level == "info"],
                            ooxml_valid=(rep.ooxml_validation or {}).get("valid"))
                 # a deck with errors must not go out with the good ones: keep it apart for inspection
-                z.writestr(filename if rep.ok else f"failed/{filename}", data)
+                z.writestr(filename if run["ok"] else f"failed/{filename}", data)
             except Exception as exc:  # noqa: BLE001 - one client's bad data must not stop the batch
                 run.update(ok=False, slides=0, errors=[f"{type(exc).__name__}: {exc}"], warnings=[], notes=[])
             runs.append(run)

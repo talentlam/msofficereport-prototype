@@ -7,8 +7,9 @@ import { Client, Doc, FieldDef, Release, todayIso } from "./sharedModel";
 function read<T>(key: string, fallback: T): T { try { return JSON.parse(localStorage.getItem(key) ?? "null") ?? fallback; } catch { return fallback; } }
 function write(key: string, v: unknown) { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* private mode */ } }
 
-export type Details = Record<string, Partial<Pick<Client, "region" | "type" | "holds" | "reports" | "off" | "inserts" | "settings">>>;
-export type Viewer = { client: Client | null; on: string };
+export type Details = Record<string, Partial<Pick<Client, "region" | "type" | "holds" | "reports" | "off" | "inserts" | "settings" | "each">>>;
+/** Whose deck the previews show. `client` is as seen for one portfolio when they have several; `whole` is their own record. */
+export type Viewer = { client: Client | null; whole?: Client | null; on: string };
 export type SharedStore = {
   ready: boolean; error: string | null; doc: Doc; saved: boolean; today: string; fields: Record<string, FieldDef>; designs: Record<string, string>;
   /** One change; throws with a plain message when it isn't allowed yet. Returns the new set. */

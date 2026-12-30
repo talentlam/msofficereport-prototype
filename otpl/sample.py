@@ -429,6 +429,15 @@ BENCHMARK = {"GBP": "BM-BAL-7030", "GGP": "BM-GROWTH"}  # in force on the sample
 BENCHMARK_NAMES = {"BM-BAL-6040": "Balanced 60/40 Index", "BM-BAL-7030": "Balanced 70/30 Index", "BM-GROWTH": "Global Growth Index"}
 
 
+def resized(d: dict[str, Any], size: float) -> dict[str, Any]:
+    """The same portfolio with `size` times the money in it."""
+    if size == 1.0:
+        return d
+    money = lambda rows, *keys: [{**r, **{k: round(r[k] * size, -2) for k in keys if r[k] is not None}} for r in rows]  # noqa: E731
+    return {**d, "market_value": round(d["market_value"] * size), "income": round(d["income"] * size), "transactions": money(d["transactions"], "amount", "quantity"),
+            **{k: money(d[k], "market_value") for k in ("allocation", "holdings", "funds")}}
+
+
 def payload_from_data(d: dict[str, Any]) -> dict[str, Any]:
     """Shape the records into the template's payload (the same shapes the SQL bindings produce)."""
     alloc_rows = [{"row_type": "detail", "cells": {k: a[k] for k in ("asset_class", "market_value", "weight", "target", "difference")}}
@@ -575,9 +584,9 @@ def benchmark_data(bid: str) -> dict:
     return {"growth": [round(100 + (v - 100) * calm, 1) for v in d["benchmark_growth"]], "returns": [round(r["benchmark"] * calm, 4) for r in d["returns"]]}
 
 
-def sample_data_workbook(extra_clients: list[dict] | None = None) -> bytes:
+def sample_data_workbook(extra_clients: list[dict] | None = None, more_benchmarks: dict[str, str] | None = None) -> bytes:
     """The sample's data as a workbook (one sheet per table). `extra_clients` adds demo clients whose data is only
-    partly there: [{id, name, client, like ("GBP"/"GGP"), tables: [...], benchmark: id | None}] (used by the demo
+    partly there: [{id, name, client, like ("GBP"/"GGP"), tables: [...], benchmark: id | None, size?}] (used by the demo
     report inventory, so recommendations differ by client)."""
     from openpyxl import Workbook
 
@@ -600,7 +609,8 @@ def sample_data_workbook(extra_clients: list[dict] | None = None) -> bytes:
         sheets["portfolio_benchmarks"].append(list(row))
     # what each benchmark is called: a second lookup, from the benchmark the first one found
     sheets["benchmarks"].append(["benchmark_id", "name"])
-    for bid, name in BENCHMARK_NAMES.items():
+    names = {**BENCHMARK_NAMES, **(more_benchmarks or {})}
+    for bid, name in names.items():
         sheets["benchmarks"].append([bid, name])
     sheets["funds"].append(["portfolio_id", "fund", "asset_class", "class_sort", "market_value", "weight", "duration", "yield",
                             "one_year_return", "holdings"])
@@ -610,7 +620,7 @@ def sample_data_workbook(extra_clients: list[dict] | None = None) -> bytes:
         pid, has = c["id"], set(c.get("tables") or ALL_TABLES)
         d = portfolio_data(c.get("like", pid)) if pid not in ("GBP", "GGP") else portfolio_data(pid)
         if pid not in ("GBP", "GGP"):
-            d = {**d, "name": c.get("name", d["name"]), "client": c.get("client", d["client"])}
+            d = {**resized(d, c.get("size", 1.0)), "name": c.get("name", d["name"]), "client": c.get("client", d["client"])}
             if c.get("benchmark"):
                 sheets["portfolio_benchmarks"].append([pid, c["benchmark"], dt.date(2020, 1, 1), None])
         sheets["portfolios"].append([pid, d["name"], d["client"], dt.date.fromisoformat(d["period_end"]), d["market_value"],
@@ -623,9 +633,9 @@ def sample_data_workbook(extra_clients: list[dict] | None = None) -> bytes:
             sheets["holdings"].append([pid, h["rank"], h["security"], h["sector"], h["market_value"], h["weight"], h["qtd_return"]])
         for k, m in enumerate(d["months"] if "performance" in has else []):
             sheets["performance"].append([pid, k, m, "Portfolio", d["portfolio_growth"][k], None])
-            for bid in BENCHMARK_NAMES:
+            for bid in names:
                 sheets["performance"].append([pid, k, m, "Benchmark", benchmark_data(bid)["growth"][k], bid])
-        for bid in sorted(BENCHMARK_NAMES, key=lambda b: b != BENCHMARK.get(pid, c.get("benchmark"))):
+        for bid in sorted(names, key=lambda b: b != BENCHMARK.get(pid, c.get("benchmark"))):
             for k, r in enumerate(d["returns"] if "returns" in has else []):
                 sheets["returns"].append([pid, bid, k, r["period"], r["portfolio"], benchmark_data(bid)["returns"][k]])
         for f in d["funds"] if "funds" in has else []:

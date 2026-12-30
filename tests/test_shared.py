@@ -209,7 +209,7 @@ def test_the_data_no_longer_has_to_send_what_the_shared_pages_fill():
 # ---------------------------------------------------------------- how far a change reaches
 def test_starting_from_a_report_shows_who_gets_it():
     use = {r["slug"]: r["clients"] for r in http.post("/api/reports/usage", json={}).json()["reports"]}
-    assert len(use) == 10 and use["quarterly-investment-report"] == 5000 and use["fund-review"] == 1 and use["equity-pack"] == 0
+    assert len(use) == 12 and use["quarterly-investment-report"] == 5000 and use["fund-review"] == 1 and use["equity-pack"] == 0
     ask = lambda **k: http.post("/api/reports/clients", json={"report": "quarterly-investment-report", **k})  # noqa: E731
     r = ask(check=["GBP", "CPF"]).json()
     assert r["total"] == r["matching"] == 5000 and len(r["items"]) == 25 and r["among"] == ["GBP"]

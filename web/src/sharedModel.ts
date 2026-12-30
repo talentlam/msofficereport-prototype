@@ -1,7 +1,8 @@
 /** Shared pages (covers and disclosures kept once and inserted into every report): the pure part.
  *  The rules are applied on the server (otpl/shared.py); this file only decides what to show. */
 import type { Insert } from "./pagesModel";
-export type Audience = { rules?: { field: string; in: string[] }[]; clients?: string[] };
+import type { Each, Portfolio } from "./portfolioModel";
+export type Audience = { rules?: { field: string; in: string[] }[]; clients?: string[]; portfolios?: Record<string, string[]> }; // which of a client's portfolios, when not all
 export type Version = { v: number; effective: string; status: "draft" | "approved"; note?: string; text?: string; audience?: Audience;
   design?: string; color?: string; footer?: string; withdrawn?: boolean; tested?: { sha: string; on: string; decks: number; clients: number; ok: boolean };
   approved_by?: string; approved_on?: string };
@@ -11,8 +12,11 @@ export type FieldDef = { label: string; about: "client" | "report"; words: strin
 export type Client = { id: string; name: string; region: string | null; type: string | null; holds: string[]; reports: string[]; like: string; new: boolean;
   off?: Record<string, number[]>; // pages switched off for them, by report
   inserts?: Record<string, Insert[]>; // pages of their own put into a standard report, by report
+  portfolios?: Portfolio[]; each?: Record<string, Each>; // several portfolios, and what was decided for each (portfolioModel.ts)
+  portfolio?: { id: string; name: string }; // the client as seen for one of them
   settings?: Record<string, string> }; // chosen for them instead of what is on record: {parameter: value} or {"report:parameter": value}
-export type Group = { key: string; report: string; report_name: string; clients: number; sample: { id: string; name: string }[]; like?: string;
+export type Group = { key: string; report: string; report_name: string; clients: number; decks?: number; sample: { id: string; name: string; client?: string }[]; // `id` and `name` say which portfolio, where a client has several
+  like?: string;
   changes: { what: string; how: string; name: string }[]; pages: string[]; off?: number[]; inserts?: string[] };
 export type Impact = { on: string; clients: number; decks: number; all_clients: number; reports: { slug: string; name: string; kind: string; clients: number }[];
   off?: { clients: number; pages: Record<string, number> } | null; // clients of a standard report with pages switched off

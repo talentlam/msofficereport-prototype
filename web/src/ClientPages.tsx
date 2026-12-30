@@ -15,9 +15,9 @@ export async function makeInsert(into: string, after: number | null, from: { rep
   return { ...r, after };
 }
 
-type Props = { client: string; report: string; pages: ReportPage[]; who: string; noData?: Set<number>; off: number[]; inserts: Insert[]; set: (d: { off?: number[]; inserts?: Insert[] }) => void };
+type Props = { /** how many portfolios get it, when more than one */ many?: number; client: string; report: string; pages: ReportPage[]; who: string; noData?: Set<number>; off: number[]; inserts: Insert[]; set: (d: { off?: number[]; inserts?: Insert[] }) => void };
 
-export function ClientPages({ client, report, pages, off, inserts, set, who, noData }: Props) {
+export function ClientPages({ client, report, pages, off, inserts, set, who, noData, many }: Props) {
   const [inv, setInv] = useState<Inv | null>(null);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -48,7 +48,7 @@ export function ClientPages({ client, report, pages, off, inserts, set, who, noD
           <label className="small">after <select aria-label={`Where ${i.title} goes`} value={x.lost ? "" : String(i.after)} onChange={(e) => change(i.id, { after: Number(e.target.value) })}>{x.lost && <option value="">Choose a page</option>}{places.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}</select></label>
           <button className="link small" aria-label={`Remove the insert ${i.title}`} onClick={() => set({ inserts: inserts.filter((y) => y.id !== i.id) })}>Remove</button></div>
           {x.lost && <p className="small">The page it came after is no longer in the report, so it comes last.</p>}
-          {i.parts?.length ? <InsertData insert={i} client={client} who={who} set={(x) => change(i.id, x)} />
+          {i.parts?.length ? <InsertData insert={i} client={client} who={who} many={many} set={(x) => change(i.id, x)} />
             : !i.ready && <label className="small"><input type="checkbox" checked={false} onChange={() => change(i.id, { ready: true })} /> Nothing on this page changes from period to period</label>}</div>);
       }
       const p = x.page;

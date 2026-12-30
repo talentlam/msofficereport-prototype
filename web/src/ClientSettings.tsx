@@ -12,9 +12,9 @@ type Props = { c: Client; store: SharedStore; reports: string[]; keep: (s: Choic
   /** the facts that decide which disclosures they get, and which those are */ facts: React.ReactNode; on?: string };
 
 export function ClientSettings({ c, store, reports, keep, seeJourney, facts, on }: Props) {
-  const kept = c.settings ?? {};
+  const kept = c.settings ?? {}, who = c.portfolio?.name ?? c.name, id = c.portfolio?.id ?? c.id;
   const [draft, setDraft] = useState<Choice>(kept);
-  useEffect(() => { setDraft(c.settings ?? {}); }, [c.id, JSON.stringify(c.settings)]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setDraft(c.settings ?? {}); }, [id, JSON.stringify(c.settings)]); // eslint-disable-line react-hooks/exhaustive-deps
   const [board, setBoard] = useState<{ key: string; b: Board } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
@@ -27,13 +27,13 @@ export function ClientSettings({ c, store, reports, keep, seeJourney, facts, on 
   useEffect(() => {
     if (!reports.length) { setBoard(null); return; }
     let live = true;
-    postJson(`/api/clients/${encodeURIComponent(c.id)}/settings`, JSON.parse(body)).then((b) => { if (live) { setBoard({ key: body, b }); setErr(null); } }).catch((e) => { if (live) setErr(String(e.message ?? e)); });
+    postJson(`/api/clients/${encodeURIComponent(id)}/settings`, JSON.parse(body)).then((b) => { if (live) { setBoard({ key: body, b }); setErr(null); } }).catch((e) => { if (live) setErr(String(e.message ?? e)); });
     return () => { live = false; };
-  }, [c.id, body]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => setSlides(null), [c.id, body]);
+  }, [id, body]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setSlides(null), [id, body]);
   const b = board?.b, busy = board?.key !== body;
   const names = useMemo(() => new Map((b ? [...b.settings, ...b.reports.flatMap((r) => r.settings)] : []).map((s) => [s.key, s])), [b]);
-  if (!reports.length) return <p className="muted small">Choose at least one report first: its pages say which settings matter.</p>;
+  if (!reports.length) return <p className="muted small">{c.portfolio ? `${who} gets no report yet` : "Choose at least one report first"}: its pages say which settings matter.</p>;
   if (err) return <p className="error-text small">Their settings can't be read right now: {err}</p>;
   if (!b) return <p className="muted small">Reading their settings…</p>;
 
@@ -70,7 +70,7 @@ export function ClientSettings({ c, store, reports, keep, seeJourney, facts, on 
   return (
     <div className={`cs ${busy ? "busy" : ""}`}>
       <div className="cs-cols">
-        <section aria-label="Their settings"><h4>Their settings <small className="muted">the same in all their reports</small></h4>
+        <section aria-label="Their settings"><h4>Their settings <small className="muted">{c.portfolio ? `${who}, in all its reports` : "the same in all their reports"}</small></h4>
           {b.settings.map(card)}
           <div className={`cs-set ${onFacts ? "on" : ""}`} {...point("facts")}><div className="cs-set-h"><b>Who they are</b></div>{facts}</div>
         </section>
@@ -91,10 +91,10 @@ export function ClientSettings({ c, store, reports, keep, seeJourney, facts, on 
       {trying && <div className="cs-try" role="status"><div><b>Trying {what()}.</b> {busy ? "Working out what changes…" : reachText(b)} <span className="muted">Nothing is kept yet.</span></div>
         <div className="row">{[...new Set(changed.map((x) => x.report))].map((r) => <button key={r.slug} className="secondary" disabled={busy} onClick={() => void look(r.slug)}>See {b.reports.length > 1 ? `${r.name}` : "the slides"} before and after</button>)}
           <button className="secondary" onClick={() => { setDraft(kept); setPinned(null); }}>Put it back</button>
-          <button disabled={busy} onClick={() => { keep(draft); setPinned(null); }}>Keep for {c.name}</button></div></div>}
+          <button disabled={busy} onClick={() => { keep(draft); setPinned(null); }}>Keep for {who}</button></div></div>}
       {slides && <div className="sp-open" ref={shown}>{slides.err ? <p className="error-text">{slides.err}</p> : !slides.r ? <p className="muted">Making the two decks…</p>
-        : <><p><b>{b.reports.find((r) => r.slug === slides.slug)?.name}</b> for {c.name} {!slides.r.ok && <Badge tone="bad">has problems</Badge>}</p>{slides.r.problems.map((x) => <p key={x} className="error-text small">{x}</p>)}<BeforeAfter r={slides.r} left="As it is today" right={`With ${what()}`} /></>}</div>}
-      {!trying && Object.keys(kept).length > 0 && <p className="small muted">Kept for {c.name}, and used the next time their reports run.</p>}
+        : <><p><b>{b.reports.find((r) => r.slug === slides.slug)?.name}</b> for {who} {!slides.r.ok && <Badge tone="bad">has problems</Badge>}</p>{slides.r.problems.map((x) => <p key={x} className="error-text small">{x}</p>)}<BeforeAfter r={slides.r} left="As it is today" right={`With ${what()}`} /></>}</div>}
+      {!trying && Object.keys(kept).length > 0 && <p className="small muted">Kept for {who}, and used the next time {c.portfolio ? "its" : "their"} reports run.</p>}
     </div>
   );
 }

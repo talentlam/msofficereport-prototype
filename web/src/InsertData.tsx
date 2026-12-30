@@ -9,7 +9,7 @@ type Source = { id: string; name: string; rows: number; fit: number };
 type Found = { sources: Source[]; link: Link | null; columns: string[]; picks: { column: string; values: string[] }[]; rows: number; shows: Record<string, string>; wrong: string[] };
 const human = (s: string) => s.replace(/_/g, " ").replace(/^./, (x) => x.toUpperCase());
 
-export function InsertData({ insert, client, who, set }: { insert: Insert; client: string; who: string; set: (i: Insert) => void }) {
+export function InsertData({ insert, client, who, set, many }: { many?: number; insert: Insert; client: string; who: string; set: (i: Insert) => void }) {
   const parts = insert.parts ?? [], left = parts.filter((p) => !settled(p));
   const [open, setOpen] = useState(left.length > 0);
   const now = useRef(insert); now.current = insert; // two parts can be guessed before the first is drawn: neither may undo the other
@@ -18,6 +18,7 @@ export function InsertData({ insert, client, who, set }: { insert: Insert; clien
     <div className="row">{left.length ? <Badge tone="warn">{`${left.length} to decide`}</Badge> : <Badge tone="good">Ready</Badge>}
       <span className="small">{left.length ? <>Still as typed in their file, so {who}'s deck is held back.</> : names(parts.map((p) => `${p.name.replace(/^Text “.*/, "Text")} ${p.use === "data" ? "filled from our data" : p.use === "off" ? "taken off" : "stays as typed"}`))}</span>
       <button className="link small" aria-expanded={open} aria-label={`What fills ${insert.title}`} onClick={() => setOpen(!open)}>{open ? "Hide" : "Change"}</button></div>
+    {(many ?? 0) > 1 && parts.some((p) => p.use === "stays" && (p.kind !== "text" || /\d/.test(p.name))) && <p className="sp-warn">What stays as typed is <b>the same in all {many} portfolios' decks</b>. Figures of one portfolio would show for the others too.</p>}
     {open && parts.map((p) => <PartRow key={p.id} part={p} title={insert.title} client={client} who={who} set={(d) => put(p.id, d)} />)}
   </div>);
 }

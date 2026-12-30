@@ -268,6 +268,8 @@ def suggest(choices: list[dict], client: str | None = None) -> dict:
 
     Every page they want in one report: send that report, with the pages they didn't ask for (`extra`) switched off. Half or more: the same, with the pages it doesn't have as `inserts` for this client. Less: a custom report. `pages` are what that is put together from (otpl/custom.py)."""
     from . import inventory as I
+    from .estate import client as estate_client
+    from .portfolios import portfolios
 
     ours = our_pages()
     want = [c for c in choices if c["use"] != "out"]
@@ -288,7 +290,10 @@ def suggest(choices: list[dict], client: str | None = None) -> dict:
     out = {"start": start, "report": best if n else None, "wanted": of,
            "lend": [k for k in keys if best["slug"] not in ours[k]["reports"]], "build": [c["slide"] for c in want if c["use"] == "theirs"],
            "missing_data": None, "pages": _custom(want, ours), "inserts": _inserts(want, best["slug"], ours) if start == "ours" else []}
-    if client and keys:
+    known = estate_client(client) if client else None
+    if portfolios(known):  # what there is data for differs by portfolio: asked for each once it is chosen who gets it
+        out["portfolios"] = len(portfolios(known))
+    elif client and keys:
         I.client(client)
         gaps = []
         for k in keys:

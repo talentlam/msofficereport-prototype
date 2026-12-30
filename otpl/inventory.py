@@ -1,6 +1,6 @@
 """A demo report inventory and data-readiness recommendations, for the guided-journey prototypes.
 
-The inventory is generated in code: four standard packs (otpl/packs.py) and six reports that are subsets of the
+The inventory is generated in code: six standard packs (otpl/packs.py) and six reports that are subsets of the
 sample's slides, so the repository holds no client deck or data. Recommending reports to a client is deterministic and explainable:
 
 - **Data readiness:** run the report's data journey (``pipeline.journey``) for that client and count the contract
@@ -17,11 +17,11 @@ import re
 from typing import Any
 
 from .models import Manifest
-from .packs import PACKS, TABLES as PACK_TABLES
+from .packs import PACKS, SUITS, TABLES as PACK_TABLES
 
 # Reports in the demo inventory: which template slides (by position in the sample) each one keeps.
 REPORTS: list[dict[str, Any]] = [
-    # the four standard packs (otpl/packs.py): decks of their own, new, so nobody receives them yet
+    # the standard packs (otpl/packs.py): decks of their own, new, so nobody receives them yet
     *({"slug": slug, "pack": True, "used_by": [], **{k: p[k] for k in ("cover", "name", "cadence", "purpose")}} for slug, p in PACKS.items()),
     {"slug": "quarterly-investment-report", "cover": "house-cover", "name": "Quarterly investment report", "keep": None, "cadence": "Quarterly",
      "purpose": "The full pack: summary, activity, holdings, performance, funds and commentary.", "used_by": ["GBP", "GGP"]},
@@ -44,7 +44,24 @@ CLIENTS: list[dict[str, Any]] = [
     {"id": "CPF", "client": "Contoso Pension Fund", "name": "Contoso Liability-Driven Portfolio", "segment": "Pension", "new": True,
      "like": "GGP", "benchmark": "BM-GROWTH", "tables": ["portfolios", "allocation", "holdings", "performance", "returns", "bonds"]},
     {"id": "FCT", "client": "Fabrikam Charitable Trust", "name": "Fabrikam Endowment Portfolio", "segment": "Foundation", "new": True,
-     "like": "GBP", "benchmark": None, "tables": ["portfolios", "allocation", "performance", "returns", "transactions", "commentary", "ledger", "lots", "tax_lots", "fees", *(t for t in PACK_TABLES if t.startswith("e") and t != "equity_facts")]},
+     "like": "GBP", "benchmark": None, "tables": ["portfolios", "allocation", "performance", "returns", "transactions", "commentary", "ledger", "lots", "tax_lots", "fees", *(t for t in PACK_TABLES if t.startswith("e") and t not in ("equity_facts", "exposures"))]},
+    # one client with many portfolios (otpl/portfolios.py): each gets its own set of reports
+    {"id": "LIT", "client": "Litware Insurance Group", "name": "10 portfolios", "segment": "Institution", "new": True, "like": "LIT-01"},
+]
+_ALL = ["portfolios", "allocation", "holdings", "performance", "returns", "transactions", "commentary", "limits", "exposures", "liquidity", "stress"]
+_BONDS, _CASH = [*_ALL, "bonds"], ["portfolios", "commentary", "cash", "cash_flows", "limits", "exposures", "liquidity", "stress"]
+PORTFOLIOS: list[dict[str, Any]] = [
+    {"id": "LIT-01", "of": "LIT", "name": "Life Fund Bonds", "kind": "Bonds", "holds": ["Bonds"], "benchmark": "BM-BOND", "size": 3.1, "tables": _BONDS},
+    {"id": "LIT-02", "of": "LIT", "name": "Annuity Matching", "kind": "Bonds", "holds": ["Bonds", "Derivatives"], "benchmark": "BM-BOND", "size": 5.4, "tables": _BONDS},
+    {"id": "LIT-03", "of": "LIT", "name": "Corporate Credit", "kind": "Bonds", "holds": ["Bonds"], "benchmark": "BM-BOND", "size": 1.2, "tables": _BONDS},
+    {"id": "LIT-04", "of": "LIT", "name": "Short Duration", "kind": "Bonds", "holds": ["Bonds"], "benchmark": None, "size": .8, "tables": _BONDS},  # nobody chose a benchmark
+    {"id": "LIT-05", "of": "LIT", "name": "Inflation-Linked", "kind": "Bonds", "holds": ["Bonds"], "benchmark": "BM-BOND", "size": .5,
+     "tables": [t for t in _BONDS if t not in ("performance", "returns")]},  # opened this quarter: no track record yet
+    {"id": "LIT-06", "of": "LIT", "name": "Operating Cash", "kind": "Cash", "holds": ["Funds"], "benchmark": None, "size": .4, "tables": _CASH},
+    {"id": "LIT-07", "of": "LIT", "name": "Claims Reserve", "kind": "Cash", "holds": ["Funds"], "benchmark": None, "size": 1.6, "tables": _CASH},
+    {"id": "LIT-08", "of": "LIT", "name": "Collateral", "kind": "Cash", "holds": ["Funds", "Derivatives"], "benchmark": None, "size": .7, "tables": _CASH},
+    {"id": "LIT-09", "of": "LIT", "name": "With-Profits Growth", "kind": "Multi-asset", "holds": ["Equities", "Bonds", "Funds"], "benchmark": "BM-BAL-6040", "size": 2.2},
+    {"id": "LIT-10", "of": "LIT", "name": "Derivatives Overlay", "kind": "Derivatives", "holds": ["Derivatives"], "benchmark": None, "size": .3, "tables": ["portfolios", "limits", "exposures", "liquidity", "stress"]},
 ]
 
 
@@ -64,10 +81,14 @@ def client(cid: str) -> dict:
 @functools.lru_cache(maxsize=1)
 def workbook() -> bytes:
     from .packs import add_to_workbook
-    from .sample import sample_data_workbook
+    from .sample import ALL_TABLES, sample_data_workbook
 
-    data = sample_data_workbook([c for c in CLIENTS if c["new"]])
-    return add_to_workbook(data, [{"id": c["id"], "like": c.get("like", c["id"]), "tables": c.get("tables")} for c in CLIENTS])
+    many = {p["of"] for p in PORTFOLIOS}
+    named = {c["id"]: c["client"] for c in CLIENTS}
+    single = [c for c in CLIENTS if c["id"] not in many]
+    each = [{**p, "client": named[p["of"]], "like": p["id"]} for p in PORTFOLIOS]
+    data = sample_data_workbook([c for c in single if c["new"]] + [{**p, "tables": p.get("tables") or ALL_TABLES} for p in each], {"BM-BOND": "Global Bond Index"})
+    return add_to_workbook(data, [{"id": c["id"], "like": c.get("like", c["id"]), "tables": c.get("tables"), "size": c.get("size", 1.0)} for c in [*single, *each]])
 
 
 @functools.lru_cache(maxsize=None)
@@ -230,7 +251,7 @@ def inventory() -> dict:
         r = report(spec["slug"])
         m = Manifest.model_validate(r["manifest"])
         reports.append({k: spec[k] for k in ("slug", "name", "purpose", "cadence", "used_by")}
-                       | {"pack": bool(spec.get("pack")), "slides": r["slides"], "pages": pages(spec["slug"]), "fields": len(contract_summary(m))})
+                       | {"pack": bool(spec.get("pack")), "suits": SUITS.get(spec["slug"], []), "slides": r["slides"], "pages": pages(spec["slug"]), "fields": len(contract_summary(m))})
     return {"reports": reports, "clients": [{k: c[k] for k in ("id", "client", "name", "segment", "new")} for c in CLIENTS]}
 
 

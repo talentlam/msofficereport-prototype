@@ -21,6 +21,7 @@ from . import estate as E
 from . import shared as S
 from .inserts import inserts_of, manifest_with
 from .models import Manifest
+from .portfolios import as_report, shown_name
 
 router = APIRouter(prefix="/api", tags=["shared pages"])
 
@@ -69,15 +70,14 @@ def pages_for(m: Manifest, spec: dict | None) -> S.Pages | None:
     details = spec.get("details") or {}
 
     def find(cid: str) -> dict | None:
-        c = E.client(cid)
-        return {**c, **(details.get(cid) or {})} if c else None
+        return E.find(cid, details)
 
     c = spec.get("client")
     if isinstance(c, str) and c:
         c = find(c) or {"id": c, "name": c}
     if m.shared is None and not spec.get("report"):
         return None
-    return S.Pages(doc=spec.get("doc") or current(), on=_day(spec.get("on")), client=c or None, trial=spec.get("trial"), find=find, report=spec.get("report"), data=E.insert_data)
+    return S.Pages(doc=spec.get("doc") or current(), on=_day(spec.get("on")), client=c or None, trial=spec.get("trial"), find=find, report=spec.get("report"), params=E.run_params, data=E.insert_data)
 
 
 @router.get("/shared")
@@ -137,9 +137,14 @@ def clients(q: str = "", report: str = "", limit: int = Query(20, ge=1, le=200))
 
 @router.get("/clients/{client_id}")
 def client_ep(client_id: str):
-    c = E.client(client_id)
+    """One client. By the id of one of their portfolios: the same client, with `portfolio` saying which one."""
+    return _find(client_id, whole=True)
+
+
+def _find(cid: str, whole: bool = False) -> dict:
+    c = E.find(cid, whole=whole)
     if c is None:
-        raise HTTPException(404, f"no client '{client_id}'")
+        raise HTTPException(404, f"no client '{cid}'")
     return c
 
 
@@ -147,7 +152,7 @@ def client_ep(client_id: str):
 def client_data(client_id: str, report: str = "quarterly-investment-report", settings: str = Query("", description="What was chosen for them, as JSON: {parameter: value}")):
     """The sample report's data for one client (made-up clients without numbers of their own use a sample
     portfolio's). `missing` lists the fields nothing fills yet, for a client still being set up."""
-    c = {**client_ep(client_id), "settings": _settings(settings)}
+    c = {**_find(client_id), "settings": _settings(settings)}
     if report not in {r["slug"] for r in E.REPORTS}:
         report = "quarterly-investment-report"  # a report of the reader's own: compare with the sample's data
     try:
@@ -181,7 +186,51 @@ def client_settings_ep(client_id: str, body: SettingsBody):
 
     for slug in body.reports:
         _report(slug)
-    return board({**client_ep(client_id), "settings": body.settings}, body.reports, body.before)
+    return board({**_find(client_id), "settings": body.settings}, body.reports, body.before)
+
+
+class PortfoliosBody(BaseModel):
+    client: dict[str, Any] = Field({}, description="What was filled in for the client here: {region, type, settings, off, inserts, each: {portfolio id: {reports, settings, holds, off, without, fine}}}")
+    reports: list[str] = Field(description="The reports to look at")
+    on: Optional[str] = None
+    doc: Optional[dict[str, Any]] = None
+
+
+def _with_portfolios(client_id: str, filled: dict) -> dict:
+    from .portfolios import portfolios
+
+    c = E.client(client_id)
+    if c is None:
+        raise HTTPException(404, f"no client '{client_id}'")
+    if not portfolios(c):
+        raise HTTPException(400, f"{c['name']} has one portfolio")
+    return {**c, **{k: v for k, v in filled.items() if k in ("region", "type", "settings", "off", "inserts", "each")}}
+
+
+@router.post("/clients/{client_id}/portfolios", dependencies=[_key()])
+def portfolios_ep(client_id: str, body: PortfoliosBody):
+    """Each of a client's portfolios beside these reports: which are usual for it, and for every pair whether its deck is
+    ready, what is missing on which page, and which disclosures it carries. Nothing is saved."""
+    from .client_decks import grid
+
+    for slug in body.reports:
+        _report(slug)
+    return grid(_with_portfolios(client_id, body.client), body.reports, body.doc or current(), _day(body.on))
+
+
+@router.post("/clients/{client_id}/decks", dependencies=[_key()])
+def decks_ep(client_id: str, body: PortfoliosBody):
+    """Make the decks of a client's portfolios (`each[id].reports` says who gets what): a zip, and per deck whether it is right or why it is held back."""
+    from .client_decks import MAX_DECKS, make
+
+    for slug in body.reports:
+        _report(slug)
+    c = _with_portfolios(client_id, body.client)
+    try:
+        zipped, decks = make(c, body.reports, body.doc or current(), _day(body.on))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"decks": decks, "most": MAX_DECKS, "filename": f"{c['name']} {_day(body.on)}.zip", "zip_b64": base64.b64encode(zipped).decode()}
 
 
 @router.get("/estate")
@@ -245,7 +294,7 @@ def _report(slug: str | None) -> dict:
 def resolve_ep(body: ResolveBody):
     """The cover and disclosures one deck gets on a day, with the reason for each (and what was left out, and why)."""
     m = Manifest.model_validate(body.manifest) if body.manifest else _report(body.report)["manifest"]
-    c = E.client(body.client) if isinstance(body.client, str) else body.client
+    c = E.find(body.client) if isinstance(body.client, str) else body.client
     m = manifest_with(S.without(m, S.pages_off(c or None, body.report, m)), inserts_of(c or None, body.report))
     return S.resolve(body.doc or current(), m, c or None, _day(body.on), body.trial)
 
@@ -279,7 +328,8 @@ def impact_ep(body: ImpactBody):
             clients = [c for c in clients if S.applies(body.audience, c, [])[0] == "yes"]
     elif edited is not None:  # a new report: whoever was chosen
         reports = [{"slug": "new", "name": edited.template, "kind": "new", "manifest": edited}]
-        clients = [{**c, "reports": ["new"], "off": {"new": (c.get("off") or {}).get(body.base or "") or []}, "inserts": {"new": (c.get("inserts") or {}).get(body.base or "") or []}} for c in clients if body.audience is not None and S.applies(body.audience, c, [])[0] == "yes"]
+        chosen = (body.audience or {}).get("portfolios") or {}
+        clients = [as_report(c, "new", body.base, chosen.get(c["id"])) for c in clients if body.audience is not None and S.applies(body.audience, c, [])[0] == "yes"]
     before = _without(doc, body.trial) if body.trial else None
     return S.impact(doc, reports, clients, on or today(), body.trial, base=before, same_words=bool(body.report or edited))
 
@@ -338,7 +388,7 @@ async def try_ep(client: str = Form(..., description="A client id, or their deta
 
     base_doc = _json(doc, "doc", None) or current()
     tr = _json(trial, "trial", None)
-    c = E.client(client) if not client.startswith("{") else json.loads(client)
+    c = E.find(client) if not client.startswith("{") else json.loads(client)
     if c is None:
         raise HTTPException(404, f"no client '{client}'")
     day = _day(on)
@@ -368,11 +418,11 @@ async def try_ep(client: str = Form(..., description="A client id, or their deta
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001 - bad data for this client is the answer, not a crash
-        return {"client": {k: c.get(k) for k in ("id", "name")}, "on": day, "ok": False, "problems": [f"{exc}"], "slides": 0, "changed": []}
+        return {"client": {"id": c.get("id"), "name": shown_name(c)}, "on": day, "ok": False, "problems": [f"{exc}"], "slides": 0, "changed": []}
     a_after = analyze(after_deck, "after")
     a_before = analyze(before[0], "before") if before else None
     out: dict[str, Any] = {
-        "client": {k: c.get(k) for k in ("id", "name")}, "on": day, "ok": after_rep.ok, "slides": after_rep.slides_out,
+        "client": {"id": c.get("id"), "name": shown_name(c)}, "on": day, "ok": after_rep.ok, "slides": after_rep.slides_out,
         "slides_before": before[1].slides_out if before else None,
         "problems": _problems(after_rep.findings),
         "warnings": list(dict.fromkeys(f.message for f in after_rep.findings if f.level == "warning"))[:8],

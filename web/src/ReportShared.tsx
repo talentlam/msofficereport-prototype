@@ -5,6 +5,7 @@ import { Badge } from "./components";
 import { ClientSearch } from "./SharedParts";
 import { CoverThumb } from "./SharedArea";
 import { type CoverLine, OwnThumb, UploadCover } from "./OwnCover";
+import { portfoliosOf } from "./portfolioModel";
 import { Client, day, inForce, Origin, plural, Release, scheduled, suggestStart } from "./sharedModel";
 import type { SharedStore, Viewer } from "./useShared";
 import { ClientPages } from "./ClientPages";
@@ -29,8 +30,9 @@ export function useResolved(manifest: Json, store: SharedStore, viewer: Viewer, 
 export function ReportBar({ origin, edited, store, viewer, setClient, setOn, release, versions, goRelease, openVersion, leave, seeClients, toClient, pages, setMine }: { toClient: (id: string) => void; origin: Origin; edited: boolean; store: SharedStore; viewer: Viewer;
   setClient: (c: Client) => void; setOn: (d: string) => void; release: boolean; versions: Release[]; goRelease: () => void; openVersion: (v: number) => void; leave: () => void; seeClients: (key: string) => void; pages: ReportPage[]; setMine: (d: Partial<Client>) => void }) {
   const [picking, setPicking] = useState(false);
-  const std = standardOf(origin), c = viewer.client;
+  const std = standardOf(origin), c = viewer.client, whole = viewer.whole ?? c, all = portfoliosOf(whole);
   const off = (std && c?.off?.[std]) || [], inserts = (std && c?.inserts?.[std]) || [], diff = difference(pages, off, inserts);
+  const here = all.filter((p) => std && (whole?.each?.[p.id]?.reports ?? whole?.reports ?? []).includes(std)); // the portfolios that get it, first
   const next = versions.filter((v) => v.effective > store.today).sort((a, b) => (a.effective < b.effective ? -1 : 1))[0];
   const own = origin.kind === "new" && origin.aud?.clients?.length === 1 ? origin.names?.[origin.aud.clients[0]] : undefined; // put together for one client
   const kind = own ? "Custom report" : origin.kind === "new" ? "New report" : origin.kind === "custom" ? "Custom report" : "Standard report";
@@ -42,11 +44,15 @@ export function ReportBar({ origin, edited, store, viewer, setClient, setOn, rel
         {next && <span className="small"> · version {next.v} starts {day(next.effective)} <button className="link" onClick={() => openVersion(next.v)}>open it</button></span>} <button className="link small" onClick={leave}>Switch report</button></div>
       {!release && <div className="row small">
         <span>Preview for</span><ClientSearch label="Preview for" value={viewer.client} onPick={setClient} report={origin.slug ?? undefined} />
+        {all.length > 0 && <select aria-label="Portfolio" value={c?.portfolio?.id} onChange={(e) => setClient({ ...whole!, portfolio: all.find((p) => p.id === e.target.value) })}>
+          {here.length > 0 && here.length < all.length ? <><optgroup label="Get this report">{here.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup><optgroup label="Their other portfolios">{all.filter((p) => !here.includes(p)).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup></>
+            : all.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
         <label className="inline">going out on <input type="date" aria-label="Going out on" value={viewer.on} onChange={(e) => e.target.value && setOn(e.target.value)} /></label>
         <button className={edited || origin.kind === "new" ? "" : "secondary"} onClick={goRelease}>{own ? "Start sending it" : origin.kind === "new" ? "Choose who receives it" : edited ? "Release the changes" : "Who gets it"}</button>
         {std && c && <span>{diff ? <b>{diff.replace(/^./, (x) => x.toUpperCase())}</b> : "All pages"} <button className="link small" aria-expanded={picking} onClick={() => setPicking(!picking)}>{picking ? "Done" : "Change pages"}</button> <button className="link small" onClick={() => toClient(c.id)}>Their settings</button></span>}
       </div>}
-      {!release && picking && std && c && <ClientPages client={c.id} report={std} pages={pages} off={off} inserts={inserts} who={c.name} set={(d) => setMine({ ...(d.off && { off: { ...c.off, [std]: d.off } }), ...(d.inserts && { inserts: { ...c.inserts, [std]: d.inserts } }) })} />}
+      {!release && picking && std && c && whole && <>{all.length > 0 && <p className="small">These pages are for all of {c.name}'s portfolios.</p>}
+        <ClientPages client={c.portfolio?.id ?? c.id} report={std} pages={pages} off={whole.off?.[std] ?? []} inserts={whole.inserts?.[std] ?? []} who={c.name} many={here.length} set={(d) => setMine({ ...(d.off && { off: { ...whole.off, [std]: d.off } }), ...(d.inserts && { inserts: { ...whole.inserts, [std]: d.inserts } }) })} /></>}
     </section>
   );
 }

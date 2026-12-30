@@ -9,7 +9,7 @@ import { difference, type ReportPage } from "./pagesModel";
 
 type Row = { key: string; name: string; kind: string; clients: number; purpose: string; cadence?: string; own?: Release };
 type Split = { value: string; clients: number }[];
-type Got = { total: number; matching: number; types: Split; regions: Split; among: string[]; with_off: number; items: { id: string; name: string; type: string | null; region: string | null; new: boolean; also: string[]; off: Record<string, number[]> }[] };
+type Got = { total: number; matching: number; types: Split; regions: Split; among: string[]; with_off: number; items: { id: string; name: string; type: string | null; region: string | null; new: boolean; also: string[]; off: Record<string, number[]>; portfolios?: { id: string; name: string }[] }[] };
 const PAGE = 25;
 const NOT_SET = "Not filled in";
 
@@ -90,7 +90,7 @@ function Receivers({ r, store, pick, canSetUp, setUp, pages, open, openOwn, toCl
       {!r.own && got.with_off > 0 && !fewer && <p className="small"><button className="link" onClick={() => narrow(() => setFewer(true))}>{plural(got.with_off, "client")}</button> {got.with_off === 1 ? "has" : "have"} pages switched off or inserted.</p>}
       {got.matching === 0 ? <p className="muted">No client matches.</p> : <div className="sp-scroll"><table className={`grid ${busy ? "rc-busy" : ""}`}><thead><tr><th>Client</th><th>Type</th><th>Region</th><th>Also gets</th>{!r.own && <th>Pages</th>}<th /></tr></thead><tbody>
         {got.items.map((c) => { const off = { ...c.off, ...store.details[c.id]?.off }, inserts = store.details[c.id]?.inserts ?? {}, diff = difference(pgs, off[r.key], inserts[r.key]); // what was just ticked, before the list is read again
-           return <Fragment key={c.id}><tr><td><button className="link" title="What they get, and their settings" onClick={() => toClient(c.id)}><b>{c.name}</b></button></td><td>{c.type ?? NOT_SET}</td>
+           return <Fragment key={c.id}><tr><td><button className="link" title="What they get, and their settings" onClick={() => toClient(c.id)}><b>{c.name}</b></button>{!!c.portfolios?.length && <div className="muted small" title={c.portfolios.map((p) => p.name).join(", ")}>for {plural(c.portfolios.length, "portfolio")}</div>}</td><td>{c.type ?? NOT_SET}</td>
           <td>{c.region ?? <select className="rc-unset" aria-label={`Region of ${c.name}`} title="It decides which disclosures they get. Their deck is held back until it's filled in." value="" onChange={(e) => store.setDetails(c.id, { region: e.target.value })}>
             <option value="">Not filled in</option>{store.fields.region?.values.map((v) => <option key={v}>{v}</option>)}</select>}</td>
           <td className="small">{c.also.join(", ") || <span className="muted">Nothing else</span>}</td>

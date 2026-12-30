@@ -110,7 +110,7 @@ def connect_ep(body: ConnectBody) -> dict[str, Any]:
     guessed (null: nothing of ours is close). Nothing is stored: the caller keeps the link in the insert's part."""
     from . import connect as K, estate as E
 
-    c, part = E.client(body.client), body.part
+    c, part = E.find(body.client), body.part
     if not c:
         raise HTTPException(404, f"no client '{body.client}'")
     if not part.get("slot"):

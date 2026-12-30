@@ -191,6 +191,7 @@ function Outcome({ c, cid, who, reportName, setUp, custom, set, makeOwn }: { c: 
       <p className="muted small">Switched off for this client. Tick a page to send it anyway. They stay on the standard report either way.</p></fieldset>}
     {!(start === "sample" && c.own) && o.todo.filter((t) => start === "sample" || ![SWITCHED_OFF, "They also get"].includes(t.label)).map((t) => <div key={t.label} className="cp-todo"><b>{t.label}</b><ul>{t.items.map((i) => <li key={i}>{i}</li>)}</ul></div>)}
     {cid && !(start === "sample" && c.own) && s.missing_data?.length === 0 && <p className="small"><Badge tone="good">Data ready</Badge> {who} has the data for every page of ours you chose.</p>}
+    {cid && start !== "sample" && !!s.portfolios && <p className="small">{who} has {s.portfolios} portfolios. Next you tick which of them get this report, and see what each one has data for.</p>}
     {!cid && <p className="small muted">Choose the client above to see whether they have the data.</p>}
     {start === "sample" && <CustomReport c={c} set={set} pages={s.pages} cid={cid} who={who} reportName={reportName} make={makeOwn} />}
     <div className="row">{start !== "sample" && setUpButton("", start === "ours")}
