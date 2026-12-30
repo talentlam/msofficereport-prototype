@@ -17,7 +17,7 @@ import { bindingFor, type BindingIndex, sourceFor } from "./fieldLookup";
 import { exampleKey, getExamples, peekExamples, prefetchForSelection, shownFormats, useBindingIndex } from "./lookups";
 
 export type EditOp = Json;
-export type EditExtra = { seed?: Record<string, unknown>; move?: { from: string; to: string; copy?: boolean }; bindings?: string; focus?: string; manifest?: Record<string, unknown> };
+export type EditExtra = { seed?: Record<string, unknown>; move?: { from: string; to: string; copy?: boolean }; bindings?: string; focus?: string; manifest?: Record<string, unknown>; cover?: File };
 export type Apply = (label: string, ops: EditOp[], extra?: EditExtra) => Promise<boolean>;
 type History = { past: string[]; future: string[]; undo: () => void; redo: () => void };
 

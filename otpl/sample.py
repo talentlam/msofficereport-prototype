@@ -568,6 +568,13 @@ def sample_manifest(template: bytes | None = None, variant: str = "v1"):
 ALL_TABLES = ("portfolios", "allocation", "transactions", "holdings", "performance", "returns", "funds", "commentary")
 
 
+def benchmark_data(bid: str) -> dict:
+    """A benchmark's own figures, whichever portfolio is measured against it: {growth by month, returns by period}."""
+    d = portfolio_data("GGP" if bid == "BM-GROWTH" else "GBP")
+    calm = 0.8 if bid == "BM-BAL-6040" else 1  # fewer shares, smaller moves
+    return {"growth": [round(100 + (v - 100) * calm, 1) for v in d["benchmark_growth"]], "returns": [round(r["benchmark"] * calm, 4) for r in d["returns"]]}
+
+
 def sample_data_workbook(extra_clients: list[dict] | None = None) -> bytes:
     """The sample's data as a workbook (one sheet per table). `extra_clients` adds demo clients whose data is only
     partly there: [{id, name, client, like ("GBP"/"GGP"), tables: [...], benchmark: id | None}] (used by the demo
@@ -583,7 +590,7 @@ def sample_data_workbook(extra_clients: list[dict] | None = None) -> bytes:
     sheets["allocation"].append(["portfolio_id", "asset_class", "market_value", "weight", "target", "sort"])
     sheets["transactions"].append(["portfolio_id", "date", "type", "security", "quantity", "price", "amount"])
     sheets["holdings"].append(["portfolio_id", "rank", "security", "sector", "market_value", "weight", "qtd_return"])
-    sheets["performance"].append(["portfolio_id", "month_idx", "month", "series", "value"])
+    sheets["performance"].append(["portfolio_id", "month_idx", "month", "series", "value", "benchmark_id"])  # the benchmark line, once per benchmark
     sheets["returns"].append(["portfolio_id", "benchmark_id", "sort", "period", "portfolio", "benchmark"])
     # which benchmark a portfolio is measured against, and from when: GBP changed benchmark on 1 July 2026, so a run
     # as of 30 June uses the old one (the parameter step looks it up as of the report date)
@@ -615,10 +622,12 @@ def sample_data_workbook(extra_clients: list[dict] | None = None) -> bytes:
         for h in d["holdings"] if "holdings" in has else []:
             sheets["holdings"].append([pid, h["rank"], h["security"], h["sector"], h["market_value"], h["weight"], h["qtd_return"]])
         for k, m in enumerate(d["months"] if "performance" in has else []):
-            sheets["performance"].append([pid, k, m, "Portfolio", d["portfolio_growth"][k]])
-            sheets["performance"].append([pid, k, m, "Benchmark", d["benchmark_growth"][k]])
-        for k, r in enumerate(d["returns"] if "returns" in has else []):
-            sheets["returns"].append([pid, BENCHMARK.get(pid, c.get("benchmark")), k, r["period"], r["portfolio"], r["benchmark"]])
+            sheets["performance"].append([pid, k, m, "Portfolio", d["portfolio_growth"][k], None])
+            for bid in BENCHMARK_NAMES:
+                sheets["performance"].append([pid, k, m, "Benchmark", benchmark_data(bid)["growth"][k], bid])
+        for bid in sorted(BENCHMARK_NAMES, key=lambda b: b != BENCHMARK.get(pid, c.get("benchmark"))):
+            for k, r in enumerate(d["returns"] if "returns" in has else []):
+                sheets["returns"].append([pid, bid, k, r["period"], r["portfolio"], benchmark_data(bid)["returns"][k]])
         for f in d["funds"] if "funds" in has else []:
             sheets["funds"].append([pid, f["fund"], f["asset_class"], CLASS_ORDER.index(f["asset_class"]), f["market_value"], f["weight"],
                                     f["duration"], f["yield"], f["one_year_return"], f["holdings"]])
@@ -637,20 +646,24 @@ SAMPLE_BINDINGS = """\
 # portfolio_id, as_of and frequency; the benchmark is looked up as of the report date, then its name from the
 # benchmark (a second round); the dates are computed.
 params:
-  portfolio_id: {input: text, example: GBP, description: The portfolio the report is for}
-  as_of: {input: date, example: 2026-09-30, description: The report (value) date}
-  frequency: {input: [monthly, quarterly, semiannual, annual], example: quarterly, description: How often the report is produced}
+  portfolio_id: {input: text, example: GBP, label: Portfolio, set_by: client, description: The portfolio the report is for}
+  as_of: {input: date, example: 2026-09-30, label: Report date, set_by: run, description: The report (value) date}
+  frequency: {input: [monthly, quarterly, semiannual, annual], example: quarterly, label: How often, set_by: report, description: How often the report is produced}
   start_date:
     formula: PRIOR_PERIOD_END(as_of, frequency)
+    label: Period starts after
     description: Where the period starts from (the previous calendar period end)
   ytd_start:
     formula: PRIOR_YEAR_END(as_of)
     description: Where year-to-date starts from
   benchmark_id:
     lookup: {table: portfolio_benchmarks, match: {portfolio_id: portfolio_id}, in_force_on: as_of, column: benchmark_id}
+    choose_from: {table: benchmarks, value: benchmark_id, label: name, shows: benchmark}   # a client may ask for another
+    label: Benchmark
     description: The benchmark in force for this portfolio on the report date
   benchmark_name:
     lookup: {query: "SELECT name FROM benchmarks WHERE benchmark_id = :benchmark_id"}
+    label: Benchmark name
     description: What the benchmark is called (a second lookup, from the benchmark the first one found)
 fields:
   portfolio:
@@ -713,7 +726,9 @@ fields:
     query: SELECT security, weight AS "Weight" FROM holdings WHERE portfolio_id = :portfolio_id ORDER BY rank
     shape: chart
   performance_chart:
-    query: SELECT month, series, value FROM performance WHERE portfolio_id = :portfolio_id ORDER BY month_idx, series DESC
+    query: |
+      SELECT month, series, value FROM performance WHERE portfolio_id = :portfolio_id
+      AND (benchmark_id IS NULL OR benchmark_id = :benchmark_id) ORDER BY month_idx, series DESC
     shape: chart
     pivot: {index: month, columns: series, values: value}
     series_styles: {Portfolio: portfolio, Benchmark: benchmark}

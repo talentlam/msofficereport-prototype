@@ -280,11 +280,20 @@ Detection fix: a table whose data rows all look the same is one "detail" kind, e
 
 ## Guided journeys (prototypes) and the report inventory
 The full review, the 10 iterations and the recommendation are in `docs/UX-REVIEW.md`. Three prototypes sit under
-**Guided journeys** in the menu: A · Checklist, B · Connection map, C · Assistant plan. Each works from a
-report (the deck open in the editor) or for a client (the demo inventory).
+Clients (one client) and Overview (the open report): step by step, with the connection map and assistant plan as "Other ways to see this".
 
-- **Four starts:** "From a report" (who gets it; no client, no open deck), "From a client's sample", "For a client", "The open report" (the deck in
-  the editor and its data; it used to be called "From a report"). The first is `web/src/ReportClients.tsx` on
+- **Where to start (asked for by the product owner):** by what is being changed, not by tool. Home, Clients, Reports, Shared pages are always in
+  the menu; a report's steps only while one is open. "Load the sample deck" stays on Home. Don't add a start button to Home without
+  asking which of the three it belongs to.
+- **A client's settings are the report's parameters.** The parameter list is the report's, the values are the client's: `params:` says
+  `label`, `set_by` and `choose_from` (`docs/PARAMETERS.md`). `otpl/client_settings.py` `board()` lays out each setting, the pages that use it and what a tried
+  value changes, page by page (the journey's steps, no render). Kept values are in the browser, `details[id].settings`:
+  `benchmark_id` for all their reports, `activity-statement:frequency` for one (`estate.run_params`, mirrored in `clientModel.runSettings`: change both).
+  Trying is always apart from keeping. Everything that makes a deck for a client uses `run_params`. A kept value is used the next time their reports run; **not built:** a start date for it, approval, saving on the server.
+  - A setting's name in the UI comes from the server a moment later; a dropdown shows the draft at once (`at` in `ClientSettings.tsx`), or a
+    second click lands on the old value.
+
+- **Who gets a report** (Reports) is `web/src/ReportClients.tsx` on
   `POST /api/reports/usage` and `/api/reports/clients` (`estate.usage`, `estate.receivers`): counting, breakdown and paging
   happen on the server. They are POST because details and assignments are kept in the browser and sent along.
   A breakdown counts what the other filters leave, so a number is what clicking it shows. Clients who moved to a version of
@@ -295,9 +304,9 @@ report (the deck open in the editor) or for a client (the demo inventory).
   a slide can later be lent to another report. New, so no client receives them yet.
 - **Client request flow** (`docs/ONBOARDING-FLOW.md`; the product owner said to build the comparison): read the
   client's sample, match it page by page to our reports, start from the closest, build only what's new. **Step 1 is
-  built** ("From a client's sample"): `otpl/compare.py` (matching, `suggest`), `otpl/api_requests.py` (`/api/requests/*`),
+  built** ("They sent a sample"): `otpl/compare.py` (matching, `suggest`), `otpl/api_requests.py` (`/api/requests/*`),
   `otpl/sample_requests.py` (made-up samples), UI `web/src/Compare.tsx`, `compareModel.ts`. **Not built:** the
-  stop on typed values, one door for requests, library reports instead of the demo ones.
+  stop on typed values, library reports instead of the demo ones.
   - **First decision** (`firstLook`, `decideKind` in `compareModel.ts`): close enough to a standard report, or custom, decided
     before any page. The product owner's three kinds: **standard** (some pages may be turned off; that is not a kind of its own), **standard with inserts**, **custom** with the standard cover, contents and disclosures. Use these words.
   - The comparison lives in `App` state: it survives opening a report, not a reload. The sample is never stored.
@@ -325,8 +334,6 @@ report (the deck open in the editor) or for a client (the demo inventory).
 - **Gotchas:**
   - A report opened from the inventory has `inventory-data.xlsx` as its workbook. The report path offers new
     clients only then, because the sample workbook doesn't have them.
-  - The home page's "for a client" preference is cleared when a report is opened, or coming back would snap to
-    the client start.
 - **Not real yet:** assigning, scheduling and "Approve" are prototype buttons. Nothing is saved. The next step
   is to move the inventory onto the library (versions and client pins).
 
@@ -398,6 +405,28 @@ report (the deck open in the editor) or for a client (the demo inventory).
   a pilot's later date isn't tested separately; a placeholder used only on the deck's old cover is still asked for;
   a chart given an empty list of rows gives an Open XML validation warning (seen for a client with no performance data).
 
+## A report's own cover (`otpl/cover.py`, UI `web/src/OwnCover.tsx`)
+Asked for by the product owner: the choice of cover says which are shared and which is the report's own, and their own is one uploaded slide.
+- `read()` writes onto the slide what it inherits (layout pictures, theme colours and fonts, master text sizes) and returns a one-slide file; `place()`
+  puts that on the existing cover slide, so the slide id, section and other settings stay. The slide hides its layout (`showMasterSp="0"`) and is named
+  "Own cover" in the file (`cSld name`): that is how `detect` knows it was chosen, also when it is only a picture. `ooxml.import_slide` does none of this
+  (it takes the report's theme), so a client's insert whose look sits on its layout still loses it: use `cover.read` there too if that comes up.
+- Inherited "shrink to fit" isn't copied: LibreOffice would shrink again what PowerPoint shows full size.
+- Text on a coloured shape gets its colour from the shape's style; writing the default text colour onto it turns white text black.
+- `draw_cover` now paints a white background and hides the layout, or an own cover's background would show behind a shared one.
+- **Decided (product owner):** a standard report has one cover, the same for every client; only the names and dates on it change. Don't add a cover per
+  client: a client who needs another cover gets a custom report. **Not built:** uploading a *shared* cover from PowerPoint.
+
+## Disclaimers at the front, the back or both (`shared.legal_page`, `shared.detect`)
+Product owner: "Some reports might have disclaimers in the back and some in the front."
+- A page counts as legal wording by its heading, or when most of its sentences are legal and it has no table or chart. One line about past performance
+  under a summary, or a footer pointing to the disclosures, doesn't count. The analyzer keeps it on the page (`SlideSpec.legal`), so it can't be switched off.
+- `detect` returns `disclosures` (where the shared ones would go: the page already chosen, else a box named for them, else the page that says most) and
+  `notices` (the others). Only page 1 is assumed to be something (the cover); contents and legal pages are found by what is on them.
+- "The end of the report", where an insert that lost its place goes, is before the run of legal pages at the back, not before the first one.
+- `/api/template/edit` has `move_slide` and `remove_slide`; the cover stays first.
+- **Not built:** the shared disclosures in two places at once (short wording at the front, the full set at the back); headings in other languages.
+
 ## Keeping Blob usage low
 Blob bills advanced operations (put, list) at 2,000 a month on Hobby. The biggest consumer was the font sync: it
 listed `fonts/` on every POST to `/api/*`, at most every 30 s per instance. The UI fires `/api/format` and
@@ -439,8 +468,13 @@ Pinned by `tests/test_fontlib.py`, `tests/test_library.py` and `tests/test_blob.
    cross-checked in CI by tools/ooxml-validate = Microsoft's Open XML SDK). Still open: a hosted *renderer* for
    visual checks. Options: Microsoft Graph `GET /drive/items/{id}/content?format=pdf` (real PowerPoint engine,
    needs an M365 tenant), Aspose.Slides (commercial), or LibreOffice in a Vercel Sandbox/Gotenberg worker.
-7. Word adapter, then Excel adapter, behind the same contract/payload (GitHub work item: template editing and
-   authoring for Word and Excel).
+7. PINNED until the PowerPoint workflow is settled (product owner, Dec 2026): the same process for Word, then Excel, behind the
+   same contract and payload (GitHub issue 9; formats compared in `docs/PLAN.md`, "Word and Excel").
+   - Settle first for PowerPoint: client settings, inserts and releases kept on the
+     server instead of the browser; sign-in for approvals; a trial with real users and real decks.
+   - Carries over: the data contract, parameters and client settings, effective dates, shared disclosures, standard / inserts / custom.
+   - Rethink, because it leans on slides: "pages switched off" and "inserts" are slide ids today. In Word they'd be sections (text
+     flows, so there are no fixed pages); in Excel, sheets. The sample comparison and the cover (one slide) need their own version too.
 8. In-place template editing: BUILT (otpl/template_edit.py, POST /api/template/edit, ShapeEditor.tsx; labels,
    make/hard-code placeholders, fixed <-> component, manifest.static_shapes). On-slide editor (SlideEditor.tsx,
    placeholders.ts): selection toolbar, Ctrl+K / {{, smart name/format suggestions, chips, rename everywhere,

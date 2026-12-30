@@ -21,7 +21,7 @@ const check = async (name, fn) => {
 };
 try {
   await page.goto(URL);
-  await page.getByRole("button", { name: "Load sample" }).first().click();
+  await page.getByRole("button", { name: "Load the sample deck" }).click();
   await page.getByRole("button", { name: "✎ Edit text on the slides" }).click();
   await page.locator(".edit-canvas .hot:not(.is-slot)").first().waitFor();
   await page.waitForTimeout(1500); // the editor has opened and fetched what it fetches up front

@@ -7,10 +7,11 @@ import type { Json } from "./api";
 import { type EditorOpen, FillPicker, InputValue, KindIcon, type Settings, StepEditor, StepResult, useGraph } from "./DagShared";
 import { draftsFor, type Graph, inOrder, kindWord, layout, lineage, type Step } from "./dagModel";
 
-export function DagRecipe({ manifest, bindings, setBindings, dataWb, payload }: {
+export function DagRecipe({ base, manifest, bindings, setBindings, dataWb, payload }: { base?: Settings;
   manifest: Json; bindings: string; setBindings: (b: string) => void; dataWb: File | null; payload: Json;
 }) {
-  const [settings, setSettings] = useState<Settings>({});
+  const [tried, setSettings] = useState<Settings>({});
+  const settings = useMemo(() => ({ ...base, ...tried }), [base, tried]);
   const { graph, catalog, err, busy } = useGraph(manifest, bindings, dataWb, payload, settings);
   const [sel, setSel] = useState<string | null>(null);
   const [editor, setEditor] = useState<EditorOpen>(null);

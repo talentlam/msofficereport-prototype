@@ -64,6 +64,7 @@ try {
     }),
 
     check("a standard report changed for one client becomes that client's own report; everyone else keeps theirs", async (page) => {
+      await page.getByRole("button", { name: "Choose a report" }).click();
       await page.getByRole("button", { name: "Open Quarterly investment report" }).click();
       await page.getByText("5,000 clients receive it").waitFor();
       await page.locator('input[value="Top 10 holdings"]').first().fill("Largest holdings");
@@ -81,6 +82,48 @@ try {
   ]);
 
   await Promise.all([
+    check("a report's own cover: an uploaded slide is checked, filled in per client, and a shared cover can come back", async (page) => {
+      await page.getByRole("button", { name: "Load the sample deck" }).click();
+      const card = page.locator(".sp-card"), change = card.getByRole("button", { name: "Change", exact: true });
+      await change.click();
+      await card.getByRole("region", { name: "Shared covers" }).getByText("Used by many reports").waitFor();
+      const own = card.getByRole("region", { name: "This report's own cover" });
+      await own.locator('input[type="file"]').setInputFiles({ name: "notes.pptx", mimeType: "text/plain", buffer: Buffer.from("not a deck") });
+      await own.getByText(/can't be opened/).waitFor();
+      const made = await (await page.request.post(new globalThis.URL("api/shared/page", URL).href, { data: { version: { design: "split", color: "#7A1FA2" }, fields: { title: "Growth", client: "Prepared for Contoso Pension Fund", date: "30 September 2026" } } })).json();
+      await own.locator('input[type="file"]').setInputFiles({ name: "cover.pptx", mimeType: "application/octet-stream", buffer: Buffer.from(made.file_b64, "base64") });
+      const look = own.getByRole("region", { name: "Check your cover" });
+      await look.getByText("sees “Prepared for Northwind Family Office”").waitFor();
+      assert.equal(await look.getByLabel("What “Growth” shows").inputValue(), ""); // nothing suggests this one
+      await look.getByLabel("What “Growth” shows").selectOption("portfolio");
+      await look.getByRole("button", { name: "Use this cover" }).click();
+      await page.getByText("This report has its own cover.").waitFor();
+      await change.click();
+      await own.getByText("The cover you uploaded").waitFor();
+      if (SHOTS) { await own.locator(".sp-thumb img").waitFor(); await card.screenshot({ path: `${SHOTS}/own-cover.png` }); }
+      await card.getByRole("button", { name: /^.*House cover/ }).click();
+      await card.locator("tr", { hasText: "Cover" }).first().getByText("Shared", { exact: true }).waitFor();
+    }),
+
+    check("a disclaimer at the front and disclosures at the back: both are found, and the shared ones go where you say", async (page) => {
+      const zip = await require("jszip").loadAsync(await (await page.request.get(new globalThis.URL("api/sample/template_v1.pptx", URL).href)).body());
+      const third = "ppt/slides/slide3.xml", xml = await zip.file(third).async("string");
+      zip.file(third, xml.replace(/<a:t>[^<]*<\/a:t>/, "<a:t>Disclaimer</a:t>"));
+      await page.locator('input[type="file"][accept=".pptx"]').first().setInputFiles({ name: "both.pptx", mimeType: "application/octet-stream", buffer: await zip.generateAsync({ type: "nodebuffer" }) });
+      const card = page.locator(".sp-card"), front = card.locator("tr", { hasText: "Also at the front" });
+      await front.getByText("Disclaimer", { exact: true }).waitFor();
+      await card.getByRole("button", { name: "Use the shared disclosures" }).click();
+      const where = card.getByLabel("Where the disclosures go");
+      await where.waitFor();
+      assert.equal(await where.inputValue(), "back");
+      if (SHOTS) await card.screenshot({ path: `${SHOTS}/both-disclaimers.png` });
+      await where.selectOption("front");
+      await page.waitForFunction(() => document.querySelector('[aria-label="Where the disclosures go"]')?.value === "front");
+      await card.locator("tr", { hasText: "See which and why" }).getByText("slide 2", { exact: true }).waitFor();
+      await card.getByRole("button", { name: /^Take out slide \d+, Disclaimer/ }).click();
+      await card.getByRole("button", { name: /^Take out slide/ }).waitFor({ state: "detached" });
+    }),
+
     check("a new report: its own cover and disclosures become the shared ones, and it starts for one client", async (page) => {
       await page.getByRole("button", { name: "Load the sample deck" }).click();
       await page.getByRole("button", { name: "Use the shared ones" }).click();
@@ -99,8 +142,8 @@ try {
     }),
 
     check("setting up a client: a missing detail holds the decks back until it is filled in", async (page) => {
-      await page.getByRole("button", { name: "Set up reports for a client" }).click();
-      await page.getByLabel("Client").first().selectOption("CPF");
+      await page.getByRole("button", { name: "New clients" }).click();
+      await page.getByRole("button", { name: /^Contoso Pension Fund/ }).click();
       await page.getByRole("button", { name: /Use these/ }).click();
       const region = page.getByLabel("Region");
       await region.waitFor();
@@ -108,7 +151,7 @@ try {
       await region.selectOption("UK");
       await page.getByText("UK and EU clients").waitFor(); // the rule decides at once, in view
       await page.getByRole("button", { name: /^Next: / }).click();
-      await page.getByRole("button", { name: "Open in the editor" }).first().waitFor();
+      await page.getByRole("button", { name: /^Open .* for Contoso/ }).first().waitFor();
     }),
   ]);
 

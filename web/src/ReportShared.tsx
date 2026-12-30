@@ -4,7 +4,8 @@ import { getJson, Json, postForm, postJson } from "./api";
 import { Badge } from "./components";
 import { ClientSearch } from "./SharedParts";
 import { CoverThumb } from "./SharedArea";
-import { Client, day, inForce, Origin, ownReports, plural, Release, scheduled, suggestStart } from "./sharedModel";
+import { type CoverLine, OwnThumb, UploadCover } from "./OwnCover";
+import { Client, day, inForce, Origin, plural, Release, scheduled, suggestStart } from "./sharedModel";
 import type { SharedStore, Viewer } from "./useShared";
 import { ClientPages } from "./ClientPages";
 import { difference, standardOf, type ReportPage } from "./pagesModel";
@@ -25,7 +26,7 @@ export function useResolved(manifest: Json, store: SharedStore, viewer: Viewer, 
 }
 
 /** Always in view while working on a report: what it is, who gets it, and whose deck (on which day) the previews show. */
-export function ReportBar({ origin, edited, store, viewer, setClient, setOn, release, versions, goRelease, openVersion, leave, seeClients, pages, setMine }: { origin: Origin; edited: boolean; store: SharedStore; viewer: Viewer;
+export function ReportBar({ origin, edited, store, viewer, setClient, setOn, release, versions, goRelease, openVersion, leave, seeClients, toClient, pages, setMine }: { toClient: (id: string) => void; origin: Origin; edited: boolean; store: SharedStore; viewer: Viewer;
   setClient: (c: Client) => void; setOn: (d: string) => void; release: boolean; versions: Release[]; goRelease: () => void; openVersion: (v: number) => void; leave: () => void; seeClients: (key: string) => void; pages: ReportPage[]; setMine: (d: Partial<Client>) => void }) {
   const [picking, setPicking] = useState(false);
   const std = standardOf(origin), c = viewer.client;
@@ -43,33 +44,17 @@ export function ReportBar({ origin, edited, store, viewer, setClient, setOn, rel
         <span>Preview for</span><ClientSearch label="Preview for" value={viewer.client} onPick={setClient} report={origin.slug ?? undefined} />
         <label className="inline">going out on <input type="date" aria-label="Going out on" value={viewer.on} onChange={(e) => e.target.value && setOn(e.target.value)} /></label>
         <button className={edited || origin.kind === "new" ? "" : "secondary"} onClick={goRelease}>{own ? "Start sending it" : origin.kind === "new" ? "Choose who receives it" : edited ? "Release the changes" : "Who gets it"}</button>
-        {std && c && <span>{diff ? <b>{diff.replace(/^./, (x) => x.toUpperCase())}</b> : "All pages"} <button className="link small" aria-expanded={picking} onClick={() => setPicking(!picking)}>{picking ? "Done" : "Change pages"}</button></span>}
+        {std && c && <span>{diff ? <b>{diff.replace(/^./, (x) => x.toUpperCase())}</b> : "All pages"} <button className="link small" aria-expanded={picking} onClick={() => setPicking(!picking)}>{picking ? "Done" : "Change pages"}</button> <button className="link small" onClick={() => toClient(c.id)}>Their settings</button></span>}
       </div>}
       {!release && picking && std && c && <ClientPages client={c.id} report={std} pages={pages} off={off} inserts={inserts} who={c.name} set={(d) => setMine({ ...(d.off && { off: { ...c.off, [std]: d.off } }), ...(d.inserts && { inserts: { ...c.inserts, [std]: d.inserts } }) })} />}
     </section>
   );
 }
 
-/** The way in to a report clients already get: what it is and how many a change would reach. */
-export function LiveReports({ open, openOwn, releases, today, seeClients }: { open: (slug: string) => void; openOwn: (key: string) => void; seeClients: (key: string) => void; releases: Record<string, Release[]>; today: string }) {
-  const [list, setList] = useState<Json[]>([]);
-  useEffect(() => { let live = true; getJson("/api/estate").then((r) => { if (live) setList(r.reports); }).catch(() => {}); return () => { live = false; }; }, []);
-  if (!list.length) return null;
-  const last = (k: string) => [...(releases[k] ?? [])].sort((a, b) => b.v - a.v)[0];
-  const own = ownReports(releases);
-  const rows = [...list.map((r) => ({ key: r.slug as string, name: r.name as string, kind: r.kind as string, clients: r.clients as number, next: last(r.slug), go: () => open(r.slug) })),
-    ...own.map(({ key: k, r }) => ({ key: k, name: r.report!.name, kind: r.report!.kind as string, clients: r.clients, next: r, go: () => openOwn(k) }))].sort((a, b) => b.clients - a.clients);
-  return (<section className="card"><h2>Change a report clients already get</h2>
-    <p className="muted">Clients keep today's version until you release yours, on a day you choose.</p>
-    <table className="grid sp-live"><thead><tr><th>Report</th><th>Who gets it</th><th>Coming up</th><th></th></tr></thead><tbody>
-      {rows.map((r) => <tr key={r.key}><td><b>{r.name}</b></td><td><button className="link" aria-label={`See who gets ${r.name}`} onClick={() => seeClients(r.key)}>{plural(r.clients, "client")}</button> <Badge tone={r.kind === "standard" ? "info" : "neutral"}>{r.kind === "standard" ? "Standard" : "Custom"}</Badge></td>
-        <td className="small">{r.next && r.next.effective > today ? `Version ${r.next.v} starts ${day(r.next.effective)}` : ""}</td>
-        <td><button className="secondary small" aria-label={`Open ${r.name}`} onClick={r.go}>Open</button></td></tr>)}</tbody></table>
-    <p className="muted small">Made-up reports and clients. To change a cover or a disclosure in every report at once, use Shared pages.</p></section>);
-}
-
-type Found = { cover: { slide: number; slide_id: number; fields: Record<string, string>; not_carried: string[] } | null; contents: { slide: number; slide_id: number; automatic: boolean } | null;
-  disclosures: { slide: number; slide_id: number; slot: string | null; shape_id: number | null; own: { text: string; match: string | null; score: number }[] } | null; shows: string[] };
+type Found = { cover: { uploaded?: boolean; slide: number; slide_id: number; fields: Record<string, string>; not_carried: string[] } | null; contents: { slide: number; slide_id: number; automatic: boolean } | null;
+  disclosures: Legal | null; notices: Legal[]; shows: string[] };
+/** A page of legal wording: at the front, at the back or anywhere between. */
+type Legal = { slide: number; slide_id: number; slot: string | null; shape_id: number | null; title: string; own: { text: string; match: string | null; score: number }[] };
 
 const hasToken = (x?: string) => !!x && x.includes("{{");
 /** A cover's typed client name and date would be the same for everybody: they become placeholders that fill in per client. */
@@ -82,7 +67,7 @@ function fillIn(f: Record<string, string>): Record<string, string> {
 const COVER_DATA = ["client.name", "period.end"];
 
 /** On the Template step: which slides come from the shared pages, and an offer to use them for a deck that has its own. */
-export function SharedCard({ manifest, setManifest, file, store, viewer, resolved, openPage, editTemplate, payload }: { payload: Json; manifest: Json; setManifest: (m: Json) => void; file: File | null; store: SharedStore; viewer: Viewer;
+export function SharedCard({ manifest, setManifest, file, store, viewer, resolved, openPage, editTemplate, payload, size }: { size?: [number, number]; payload: Json; manifest: Json; setManifest: (m: Json) => void; file: File | null; store: SharedStore; viewer: Viewer;
   resolved: Resolved | null; openPage: (id: string) => void; editTemplate: (label: string, ops: Json[], extra?: Json) => Promise<boolean> }) {
   const [found, setFound] = useState<Found | null>(null);
   const [picking, setPicking] = useState(false);
@@ -99,12 +84,20 @@ export function SharedCard({ manifest, setManifest, file, store, viewer, resolve
   const typed = found?.cover?.fields ?? {};
   // a shared cover needs the client's name and the period: they join the data the report asks for, with a value to preview
   const withCover = (m: Json, id: string) => ({ ...m, tokens: [...new Set([...(m.tokens ?? []), ...COVER_DATA])].sort(),
-    shared: { ...(m.shared ?? {}), cover: m.shared?.cover ? { ...m.shared.cover, page: id } : { page: id, slide_id: found!.cover!.slide_id, fields: fillIn(typed) } } });
+    shared: { ...(m.shared ?? {}), cover: m.shared?.cover ? { ...m.shared.cover, page: id } : { page: id, slide_id: found!.cover!.slide_id, fields: { title: titleOf(m.template), ...fillIn(typed) } } } });
   const seed = () => ({ ...(payload?.client?.name ? {} : { "client.name": viewer.client?.name ?? (hasToken(typed.client) ? "" : typed.client?.replace(/^(prepared for|presented to|for)[:\s]+/i, "")) ?? "" }), ...(payload?.period?.end ? {} : { "period.end": "2026-09-30" }) });
   const put = (patch: Json) => { const x = { ...sp, ...patch }; setManifest({ ...manifest, shared: x.cover || x.disclosures ? x : null }); };
   const takeCover = async (id: string) => { setManifest(withCover(manifest, id)); await editTemplate("The cover is now a shared page", [], { seed: seed() }); };
-  const useShared = async (what: { cover?: string; disclosures?: boolean }) => {
-    const d = what.disclosures ? found?.disclosures : null;
+  const useOwn = async (cover: File, lines: { line: CoverLine; pick: { start: number; end: number; text: string } }[]) => {
+    const at = sp.cover?.slide_id ?? found?.cover?.slide_id, all = lines.map((x) => x.pick.text).join(" ");
+    const want: [string, string][] = [["client.name", viewer.client?.name ?? "Client name"], ["portfolio.name", "Global Balanced Portfolio"], ["period.end", "2026-09-30"]];
+    const ok = await editTemplate("This report has its own cover", [{ op: "own_cover" }, ...lines.map(({ line, pick }) => ({ op: "replace_range", slide_id: at, shape_id: line.shape_id, frame: line.frame, para: line.para, ...pick }))],
+      { cover, seed: Object.fromEntries(want.filter(([k]) => all.includes(`{{${k}`) && k.split(".").reduce((v: Json, x) => v?.[x], payload) == null)) });
+    if (ok) setPicking(false);
+    return ok;
+  };
+  const useShared = async (what: { cover?: string; disclosures?: Legal | null }) => {
+    const d = what.disclosures;
     let m = what.cover && found?.cover ? withCover(manifest, what.cover) : manifest;
     if (!d) { if (what.cover) await takeCover(what.cover); return; }
     m = { ...m, shared: { ...(m.shared ?? {}), disclosures: { slot: d.slot ?? "disclosures" } } };
@@ -114,41 +107,54 @@ export function SharedCard({ manifest, setManifest, file, store, viewer, resolve
   };
   const draftFor = (text: string) => store.doc.pages.find((p) => p.versions.some((v) => v.text === text));
   const propose = async (text: string) => store.change({ op: "new_page", kind: "disclosure", name: "Additional information", text, effective: suggestStart(store.today), note: `From “${manifest.template}”`, audience: { clients: viewer.client ? [viewer.client.id] : [] } });
-  const offer = !dismissed && found && ((found.cover && !sp.cover) || (found.disclosures && !sp.disclosures));
+  const offer = !dismissed && found && ((found.cover && !found.cover.uploaded && !sp.cover) || (found.disclosures && !sp.disclosures));
+  const ownCover = found?.cover && !found.cover.uploaded; // one that came with the deck; an uploaded one was chosen on purpose
   const extra = found?.disclosures?.own.filter((o) => !o.match) ?? [];
   const cover = sp.cover && store.doc.pages.find((p) => p.id === sp.cover.page);
   const slideNo = (id: number) => (manifest.slides ?? []).findIndex((s: Json) => s.slide_id === id) + 1;
   const discSlide = sp.disclosures && manifest.slots.find((s: Json) => s.id === sp.disclosures.slot)?.locator.slide_id;
+  const pageCount = (manifest.slides ?? []).length, discAt = discSlide ? slideNo(discSlide) : 0;
+  const move = (id: number, to: number) => editTemplate(`The disclosures are now ${to === 1 ? "at the front, after the cover" : "at the back"}`, [{ op: "move_slide", slide_id: id, to }]);
   if (!found && !manifest.shared) return null;
   return (
     <section className="card sp-card">
-      <div className="card-head"><h2>Shared pages</h2><span className="muted small">Kept once for every report. The other slides are yours.</span></div>
+      <div className="card-head"><h2>Shared pages</h2><span className="muted small"><Badge tone="info">Shared</Badge> pages are kept once for every report. Everything else is only in this report.</span></div>
       {offer && <div className="sp-offer">
-        <p><b>This deck has its own {[found!.cover && !sp.cover && "cover", found!.disclosures && !sp.disclosures && "disclosures"].filter(Boolean).join(" and ")}.</b> Use the shared ones and they stay up to date by themselves, for every client.</p>
-        {found!.cover && !sp.cover && typed.client && !hasToken(typed.client) && <p className="small">“{typed.client}” is typed on this cover. On the shared one, each client sees their own name and period.</p>}
-        <div className="row"><button onClick={() => void useShared({ cover: found!.cover && !sp.cover ? covers[0]?.id : undefined, disclosures: !!found!.disclosures && !sp.disclosures })}>Use the shared ones</button>
+        <p><b>This deck has its own {[ownCover && !sp.cover && "cover", found!.disclosures && !sp.disclosures && "disclosures"].filter(Boolean).join(" and ")}.</b> Use the shared ones and they stay up to date by themselves, for every client.</p>
+        {ownCover && !sp.cover && typed.client && !hasToken(typed.client) && <p className="small">“{typed.client}” is typed on this cover. On the shared one, each client sees their own name and period.</p>}
+        <div className="row"><button onClick={() => void useShared({ cover: ownCover && !sp.cover ? covers[0]?.id : undefined, disclosures: sp.disclosures ? null : found!.disclosures })}>Use the shared ones</button>
           <button className="secondary" onClick={() => setDismissed(true)}>Keep this deck's own</button></div>
       </div>}
       {extra.length > 0 && found?.disclosures && !dismissed && <div className="sp-warn sp-extra"><b>{plural(extra.length, "paragraph")} in this deck {extra.length === 1 ? "isn't" : "aren't"} in the shared disclosures.</b> With the shared ones {extra.length === 1 ? "it is" : "they are"} left out, unless you keep {extra.length === 1 ? "it" : "them"} as a disclosure for {viewer.client?.name ?? "the clients you choose"}.
         <ul>{extra.map((x) => { const d = draftFor(x.text); return <li key={x.text}><span>“{x.text}”</span>{d ? <span>Kept as a draft. <button className="link" onClick={() => openPage(d.id)}>Choose who gets it and approve it</button></span> : <button className="secondary small" onClick={() => void propose(x.text)}>Keep it</button>}</li>; })}</ul></div>}
       <table className="sp-rows"><tbody>
-        <tr><th>Cover</th><td>{cover ? <><b>{cover.name}</b> <Badge tone="info">looked after by {cover.owner}</Badge>{scheduled(cover, viewer.on)[0] && <span className="small muted"> changes {day(scheduled(cover, viewer.on)[0].effective)}</span>}</> : found?.cover ? "This deck's own" : "None found"}</td>
+        <tr><th>Cover</th><td>{cover ? <><b>{cover.name}</b> <Badge tone="info">Shared</Badge> <span className="muted small">{cover.owner} keeps it up to date</span>{scheduled(cover, viewer.on)[0] && <span className="small muted"> changes {day(scheduled(cover, viewer.on)[0].effective)}</span>}</> : found?.cover ? <><b>This report's own cover</b> <Badge>Only in this report</Badge></> : "None found"}</td>
           <td className="small muted">{cover ? `slide ${slideNo(sp.cover.slide_id)}` : found?.cover ? `slide ${found.cover.slide}` : ""}</td>
-          <td>{(cover || found?.cover) && <button className="link" onClick={() => setPicking(!picking)}>{picking ? "Close" : cover ? "Change" : "Use a shared cover"}</button>}</td></tr>
-        {picking && <tr><td colSpan={4}><div className="sp-covers">
-          {covers.map((p) => <button key={p.id} className={`sp-cover ${sp.cover?.page === p.id ? "on" : ""}`} onClick={() => { void takeCover(p.id); setPicking(false); }}><CoverThumb v={inForce(p, viewer.on)!} width={520} lines={sample(sp.cover?.fields ?? (found?.cover ? fillIn(typed) : undefined), viewer.client)} /><b>{p.name}</b><small>{p.about}</small></button>)}
-          <button className={`sp-cover own ${sp.cover ? "" : "on"}`} onClick={() => { put({ cover: null }); setPicking(false); }}><b>This deck's own cover</b><small>You keep it up to date yourself.</small></button></div></td></tr>}
+          <td>{(cover || found?.cover) && <button className="link" onClick={() => setPicking(!picking)}>{picking ? "Close" : "Change"}</button>}</td></tr>
+        {picking && <tr><td colSpan={4}>
+          <section className="sp-choice" aria-label="Shared covers"><h3>Shared covers <Badge tone="info">Used by many reports</Badge></h3><p className="muted small">Brand keeps these up to date. A change to one reaches every report that uses it.</p>
+            <div className="sp-covers">{covers.map((p) => <button key={p.id} className={`sp-cover ${sp.cover?.page === p.id ? "on" : ""}`} aria-pressed={sp.cover?.page === p.id} onClick={() => { void takeCover(p.id); setPicking(false); }}><CoverThumb v={inForce(p, viewer.on)!} width={520} lines={sample(sp.cover?.fields ?? (found?.cover ? fillIn(typed) : undefined), viewer.client)} /><b>{p.name}{sp.cover?.page === p.id && <span className="sp-now"> In use</span>}</b><small>{p.about}</small></button>)}</div></section>
+          <section className="sp-choice" aria-label="This report's own cover"><h3>This report's own cover <Badge>Only in this report</Badge></h3><p className="muted small">You keep it up to date. Changes to the shared covers don't reach it.</p>
+            <div className="sp-ownrow">
+              {found?.cover && <button className={`sp-cover ${sp.cover ? "" : "on"}`} aria-pressed={!sp.cover} onClick={() => { put({ cover: null }); setPicking(false); }}><OwnThumb file={file} values={{ client: { ...payload?.client, name: viewer.client?.name ?? payload?.client?.name ?? "Client name" }, portfolio: payload?.portfolio ?? { name: "Portfolio name" }, period: payload?.period ?? { end: "2026-12-31" } }} /><b>{found.cover.uploaded ? "The cover you uploaded" : "The cover in this deck"}{!sp.cover && <span className="sp-now"> In use</span>}</b><small>Edit it on slide {slideNo(sp.cover?.slide_id ?? found.cover.slide_id)}, like any other slide</small></button>}
+              <UploadCover size={size} again={!!found?.cover?.uploaded} client={viewer.client?.name ?? "Each client"} show={(t) => sample({ t }, viewer.client)!.t} use={useOwn} /></div></section></td></tr>}
+        {!cover && found?.cover && !picking && <tr className="sp-sub"><td /><td colSpan={3} className="small">Edit it on slide {found.cover.slide} below, or choose <b>Change</b> to upload a slide from PowerPoint or use a shared cover.</td></tr>}
         {cover && !picking && <tr className="sp-sub"><td /><td colSpan={3} className="small">The client's name and the period fill in by themselves. Title: <select aria-label="Title on the cover" value={hasToken(sp.cover.fields?.title) ? "each" : "same"} onChange={(e) => {
           const title = e.target.value === "each" ? "{{portfolio.name}}" : hasToken(typed.title) ? titleOf(manifest.template) : typed.title || titleOf(manifest.template);
           setManifest({ ...manifest, tokens: [...new Set([...(manifest.tokens ?? []), ...(e.target.value === "each" ? ["portfolio.name"] : [])])].sort(), shared: { ...sp, cover: { ...sp.cover, fields: { ...sp.cover.fields, title } } } });
           if (e.target.value === "each" && !payload?.portfolio?.name) void editTemplate("Each client's portfolio name is the title", [], { seed: { "portfolio.name": "Global Balanced Portfolio" } });
         }}><option value="each">each client's portfolio name</option><option value="same">“{hasToken(sp.cover.fields?.title) ? (hasToken(typed.title) || !typed.title ? titleOf(manifest.template) : typed.title) : sp.cover.fields?.title}” for everyone</option></select></td></tr>}
-        <tr><th>Contents</th><td>{found?.contents ? found.contents.automatic ? <>Made from this report's sections <Badge>automatic</Badge></> : "Typed by hand in this deck" : "None"}</td><td className="small muted">{found?.contents ? `slide ${found.contents.slide}` : ""}</td><td /></tr>
-        <tr><th>Disclosures</th><td>{sp.disclosures ? <>{resolved ? <b>{plural(resolved.disclosures.length, "statement")} for {viewer.client?.name ?? "any client"}</b> : "…"} <Badge tone="info">looked after by Compliance</Badge>
-          {resolved && resolved.unknown.length > 0 && <span className="small sp-amber"> {`${resolved.unknown.length} more`} may apply: {viewer.client ? resolved.unknown[0].why : "choose a client above"}</span>}</> : found?.disclosures ? "This deck's own" : "None found"}</td>
+        <tr><th>Contents</th><td>{found?.contents ? found.contents.automatic ? <>Made from this report's sections <Badge>Automatic</Badge></> : "Typed by hand in this deck" : "None"}</td><td className="small muted">{found?.contents ? `slide ${found.contents.slide}` : ""}</td><td /></tr>
+        <tr><th>Disclosures</th><td>{sp.disclosures ? <>{resolved ? <b>{plural(resolved.disclosures.length, "statement")} for {viewer.client?.name ?? "any client"}</b> : "…"} <Badge tone="info">Shared</Badge> <span className="muted small">Compliance keeps them up to date</span>
+          {resolved && resolved.unknown.length > 0 && <span className="small sp-amber"> {`${resolved.unknown.length} more`} may apply: {viewer.client ? resolved.unknown[0].why : "choose a client above"}</span>}</> : found?.disclosures ? <><b>This report's own</b> <Badge>Only in this report</Badge></> : "None found"}</td>
           <td className="small muted">{sp.disclosures ? `slide ${slideNo(discSlide)}` : found?.disclosures ? `slide ${found.disclosures.slide}` : ""}</td>
-          <td>{sp.disclosures ? <><button className="link" onClick={() => setWhy(!why)}>{why ? "Close" : "See which and why"}</button> <button className="link" onClick={() => put({ disclosures: null })}>Use this deck's own</button></>
-            : found?.disclosures ? <button className="link" onClick={() => void useShared({ disclosures: true })}>Use the shared disclosures</button> : null}</td></tr>
+          <td>{sp.disclosures ? <><button className="link" onClick={() => setWhy(!why)}>{why ? "Close" : "See which and why"}</button> <button className="link" onClick={() => put({ disclosures: null })}>Use this report's own</button></>
+            : found?.disclosures ? <button className="link" onClick={() => void useShared({ disclosures: found.disclosures })}>Use the shared disclosures</button> : null}</td></tr>
+        {sp.disclosures && !why && <tr className="sp-sub"><td /><td colSpan={3} className="small">Where: <select aria-label="Where the disclosures go" value={discAt === 2 ? "front" : discAt === pageCount ? "back" : ""} onChange={(e) => void move(discSlide, e.target.value === "front" ? 1 : pageCount)}>
+          {discAt !== 2 && discAt !== pageCount && <option value="">on slide {discAt}</option>}<option value="front">at the front, after the cover</option><option value="back">at the back, last</option></select></td></tr>}
+        {(found?.notices ?? []).map((n) => <tr key={n.slide_id}><th className="sp-also">{n.slide <= 3 ? "Also at the front" : "Also legal wording"}</th>
+          <td><b>{n.title.length > 44 ? `${n.title.slice(0, 42)}…` : n.title}</b> <Badge>Only in this report</Badge><div className="muted small">Stays as typed, the same for every client.</div></td><td className="small muted">slide {n.slide}</td>
+          <td>{!sp.disclosures && <button className="link" onClick={() => void useShared({ disclosures: n })}>Use the shared ones here</button>} <button className="link" aria-label={`Take out slide ${n.slide}, ${n.title}`} onClick={() => void editTemplate(`Took out slide ${n.slide}, “${n.title}”. Ctrl+Z brings it back`, [{ op: "remove_slide", slide_id: n.slide_id }])}>Take this page out</button></td></tr>)}
         {why && resolved && sp.disclosures && <tr><td colSpan={4}><WhyList r={resolved} openPage={openPage} /></td></tr>}
       </tbody></table>
     </section>

@@ -6,7 +6,7 @@ import { useSlideImages } from "./slideRender";
 import { changesText, pagesText, Client, day, Deck, Group, Impact, plural, TryResult, verdict } from "./sharedModel";
 import type { SharedStore } from "./useShared";
 
-export function ClientSearch({ value, onPick, label, report, placeholder = "Choose a client" }: { value: Client | null; onPick: (c: Client) => void; label: string; report?: string; placeholder?: string }) {
+export function ClientSearch({ value, onPick, label, report, placeholder = "Choose a client", main }: { value: Client | null; onPick: (c: Client) => void; label: string; report?: string; placeholder?: string; main?: boolean }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [res, setRes] = useState<{ total: number; items: Client[] } | null>(null);
@@ -25,7 +25,7 @@ export function ClientSearch({ value, onPick, label, report, placeholder = "Choo
   }, [open]);
   return (
     <span className="sp-search" ref={box} onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}>
-      <button className="secondary sp-pick" aria-label={label} aria-expanded={open} onClick={() => { setOpen(!open); setQ(""); }}>{value ? value.name : placeholder} <span aria-hidden>▾</span></button>
+      <button className={main ? "" : "secondary sp-pick"} aria-label={label} aria-expanded={open} onClick={() => { setOpen(!open); setQ(""); }}>{value ? value.name : placeholder} <span aria-hidden>▾</span></button>
       {open && <span className="sp-pop">
         <input autoFocus placeholder="Type a name" aria-label={`${label}: search`} value={q} onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && res?.items[0]) { onPick(res.items[0]); setOpen(false); } }} />

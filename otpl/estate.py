@@ -80,7 +80,7 @@ def with_details(overrides: dict[str, dict] | None) -> list[dict]:
     """The clients with details someone filled in ({id: {region, type, holds, reports, off, inserts}})."""
     if not overrides:
         return clients()
-    return [{**c, **{k: v for k, v in overrides[c["id"]].items() if k in ("region", "type", "holds", "reports", "off", "inserts")}} if c["id"] in overrides else c
+    return [{**c, **{k: v for k, v in overrides[c["id"]].items() if k in ("region", "type", "holds", "reports", "off", "inserts", "settings")}} if c["id"] in overrides else c
             for c in clients()]
 
 
@@ -139,23 +139,38 @@ def reports() -> list[dict]:
              "manifest": Manifest.model_validate(report(r["slug"])["manifest"])} for r in REPORTS]
 
 
-@functools.lru_cache(maxsize=16)
-def _data(like: str) -> dict:
+def run_params(c: dict, slug: str = "") -> dict[str, str]:
+    """What a client's reports run with: their portfolio, and what was chosen for them instead of what is on record.
+    `settings` on a client is {parameter: value}, or {"report:parameter": value} for one report only."""
+    out = {"portfolio_id": c.get("like") or c["id"]}
+    if slug:
+        from .inventory import frequency
+
+        out["frequency"] = frequency(slug)
+    for k, v in (c.get("settings") or {}).items():
+        report, _, name = k.rpartition(":")
+        if v not in (None, "") and report in ("", slug) and name != "portfolio_id":
+            out[name] = str(v)
+    return out
+
+
+@functools.lru_cache(maxsize=64)
+def _data(params: tuple) -> dict:
     from .data import resolve_bindings
     from .inventory import workbook
     from .packs import bindings  # every report's rules: the standard packs' included
 
-    return resolve_bindings(bindings(), workbook(), {"portfolio_id": like})[0]
+    return resolve_bindings(bindings(), workbook(), dict(params))[0]
 
 
-def data_for(c: dict, bindings: str | None = None, workbook: bytes | None = None) -> dict:
-    """The report data of one client. Clients without numbers of their own borrow another's; the name is theirs."""
+def data_for(c: dict, bindings: str | None = None, workbook: bytes | None = None, slug: str = "") -> dict:
+    """The report data of one client, with their settings. Clients without numbers of their own borrow another's; the name is theirs."""
     if bindings:
         from .data import resolve_bindings
 
-        d = resolve_bindings(bindings, workbook, {"portfolio_id": c.get("like") or c["id"]})[0]
+        d = resolve_bindings(bindings, workbook, run_params(c, slug))[0]
     else:
-        d = copy.deepcopy(_data(c.get("like") or c["id"]))
+        d = copy.deepcopy(_data(tuple(sorted(run_params(c, slug).items()))))
     if isinstance(d.get("client"), dict):
         d["client"]["name"] = c["name"]
     return d
@@ -168,7 +183,7 @@ def data_so_far(c: dict, slug: str = "quarterly-investment-report") -> tuple[dic
     from .pipeline import journey
 
     m = next(r["manifest"] for r in reports() if r["slug"] == slug)
-    j = journey(m, bindings(slug), workbook(), params={"portfolio_id": c.get("like") or c["id"]})
+    j = journey(m, bindings(slug), workbook(), params=run_params(c, slug))
     d = copy.deepcopy(j["payload"])
     if isinstance(d.get("client"), dict):
         d["client"]["name"] = c["name"]
@@ -194,15 +209,15 @@ def _all_data(c: dict) -> dict:
     try:
         return data_for(c)
     except ValueError:
-        d = copy.deepcopy(_each_field(c.get("like") or c["id"]))
+        d = copy.deepcopy(_each_field(tuple(sorted(run_params(c).items()))))
         d.setdefault("client", {})["name"] = c["name"]
         return d
 
 
 @functools.lru_cache(maxsize=64)
-def _each_field(pid: str) -> dict:
-    """Every field of our reports that has data for this portfolio, each on its own, so one without data doesn't stop the rest."""
-    return fill(report_rules(), pid)
+def _each_field(params: tuple) -> dict:
+    """Every field of our reports that has data for this client, each on its own, so one without data doesn't stop the rest."""
+    return fill(report_rules(), dict(params))
 
 
 @functools.lru_cache(maxsize=1)
@@ -215,15 +230,15 @@ def report_rules() -> dict:
     return yaml.safe_load(bindings())
 
 
-def fill(spec: dict, pid: str) -> dict:
-    """What a set of data connections gives for a portfolio, field by field; those without data are left out."""
+def fill(spec: dict, params: dict) -> dict:
+    """What a set of data connections gives for a client (their run_params), field by field; those without data are left out."""
     from .data import _put, resolve_bindings
 
     out: dict = {}
     for name, rule in spec["fields"].items():
         try:
             with _LOCK:
-                got = resolve_bindings({**spec, "fields": {"v": rule}}, None, {"portfolio_id": pid}, {"workbook": _tables()[0]})[0]["v"]
+                got = resolve_bindings({**spec, "fields": {"v": rule}}, None, params, {"workbook": _tables()[0]})[0]["v"]
         except ValueError:
             continue
         if got not in (None, "", [], {}) and not (isinstance(got, dict) and all(v is None for v in got.values())):
@@ -244,6 +259,13 @@ def _tables():
     return src, {t: [x for x in c if x != "portfolio_id"] for t, c in cols.items() if "portfolio_id" in c}
 
 
+def has_rows(table: str, pid: str) -> bool:
+    if table not in _tables()[1]:
+        return True  # not kept per client
+    with _LOCK:
+        return bool(_tables()[0].con.execute(f'SELECT COUNT(*) FROM "{table}" WHERE portfolio_id = ?', [pid]).fetchone()[0])
+
+
 _LOCK = threading.Lock()  # one connection, used from the server's threads
 
 
@@ -251,7 +273,7 @@ def _query(c: dict, name: str, rule: dict):
     from .data import resolve_bindings
 
     with _LOCK:
-        return resolve_bindings({**report_rules(), "fields": {name: rule}}, None, {"portfolio_id": c.get("like") or c["id"]}, {"workbook": _tables()[0]})[0].get(name)
+        return resolve_bindings({**report_rules(), "fields": {name: rule}}, None, run_params(c), {"workbook": _tables()[0]})[0].get(name)
 
 
 def link_rule(part: dict, link: dict) -> dict:
@@ -277,7 +299,7 @@ def _shown(name: str) -> list[str]:
     """The columns a field of our reports shows, seen on a client who has all the data."""
     from .connect import columns_of
 
-    v = _data(CLIENTS[0]["id"]).get(name)
+    v = _data((("portfolio_id", CLIENTS[0]["id"]),)).get(name)
     return columns_of(v) if isinstance(v, list) else []
 
 
@@ -300,15 +322,27 @@ def sources(c: dict) -> list[dict]:
         if isinstance(v, list) and v and isinstance(v[0], dict) and usable(report_rules()["fields"].get(k) or {}):
             out.append({"id": f"field:{k}", "name": human(k), "columns": _shown(k) or columns_of(v), "rows": sum((r.get("row_type") or "detail") == "detail" for r in v),
                         "total": [x for r in v if r.get("row_type") == "total" for x in r if x != "row_type"]})
+    several = {t for t, cols in _tables()[1].items() if "benchmark_id" in cols}
+    one = {t: len(table_rows(c, t)) for t in several}
     with _LOCK:
         con, pid = _tables()[0].con, c.get("like") or c["id"]
         for t, cols in _tables()[1].items():
             if t == "commentary":
                 out += [{"id": f"text:{k}", "name": human(k), "columns": [], "rows": 1} for (k,) in con.execute("SELECT DISTINCT key FROM commentary WHERE portfolio_id = ? ORDER BY key", [pid]).fetchall()]
             else:
-                n = con.execute(f'SELECT COUNT(*) FROM "{t}" WHERE portfolio_id = ?', [pid]).fetchone()[0]
+                n = one[t] if t in several else con.execute(f'SELECT COUNT(*) FROM "{t}" WHERE portfolio_id = ?', [pid]).fetchone()[0]
                 out.append({"id": f"table:{t}", "name": human(t), "columns": cols, "rows": n})
     return out
+
+
+def table_rows(c: dict, table: str) -> list[dict]:
+    """A client's rows of one of our tables."""
+    from .connect import theirs
+
+    try:
+        return _query(c, "rows", {"query": f'SELECT * FROM "{table}" WHERE {theirs(_tables()[1][table])}', "shape": "rows"}) or []
+    except ValueError:  # no benchmark set up yet
+        return []
 
 
 def picks(c: dict, source: str) -> list[dict]:
@@ -317,7 +351,7 @@ def picks(c: dict, source: str) -> list[dict]:
     if kind == "field":
         rows = [r for r in _all_data(c).get(name) or [] if (r.get("row_type") or "detail") == "detail"]
     elif kind == "table" and name in _tables()[1]:
-        rows = _query(c, "rows", {"query": f'SELECT * FROM "{name}" WHERE portfolio_id = :portfolio_id', "shape": "rows"}) or []
+        rows = table_rows(c, name)
     else:
         return []
     out = []

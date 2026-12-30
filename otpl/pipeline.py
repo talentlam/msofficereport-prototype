@@ -157,8 +157,7 @@ def journey(manifest: Manifest, bindings: str | dict | None, workbook: bytes | N
                 "how": t.get("how"), "description": t.get("description", ""), "status": t["status"],
                 "error": t.get("error"), "note": t.get("note"), "depends": t.get("depends", []),
                 "lookup": _lookup_type(spec, n)}
-        if t.get("sql"):
-            node["sql"] = t["sql"]
+        node.update({k: t[k] for k in ("sql", "label", "set_by", "options") if t.get(k)})
         d = (spec.get("params") or {}).get(n)
         node["definition"] = _plain_deep(d if isinstance(d, dict) else {"input": "text", "example": d})
         if "input" in p:

@@ -145,6 +145,9 @@ def fixed_pages(m: Manifest) -> dict[int, str]:
     for s in m.slots:
         if s.type == "toc" or s.id == disclosures:
             out[s.locator.slide_id] = "contents" if s.type == "toc" else "disclosures"
+    for x in m.slides[1:]:
+        if x.legal:  # a disclaimer of the report's own, at the front or the back
+            out.setdefault(x.slide_id, "disclosures")
     if m.shared and m.shared.cover:
         out[m.shared.cover.slide_id] = "cover"
     return out
@@ -352,10 +355,11 @@ def draw_cover(prs, slide, cover: dict, lines: dict[str, str]) -> None:
     from pptx.enum.shapes import MSO_SHAPE
     from pptx.util import Emu, Pt
 
-    from .ooxml import remove_shape
+    from .cover import clear
 
-    for sh in list(slide.shapes):
-        remove_shape(sh)
+    clear(slide)  # also what a cover of its own left behind the shapes
+    slide.background.fill.solid()
+    slide.background.fill.fore_color.rgb = RGBColor.from_string("FFFFFF")
     W, H = prs.slide_width, prs.slide_height
     u = W / 13.333 / EMU_PER_INCH  # sizes below are for a 13.33 in wide slide
     color, ink, grey, white = _hex(cover.get("color"), "#1B2A41"), "1F2937", "6B7280", "FFFFFF"
@@ -423,32 +427,66 @@ def stamp(deck: bytes, label: str) -> bytes:
 
 
 # ------------------------------------------------------------------ reading a newly uploaded report
-_LEGAL = re.compile(r"disclos|disclaim|important (information|notice)|risk warning|legal notice", re.I)
+_LEGAL = re.compile(r"disclos|disclaim|important (information|notice)|risk warning|legal (notice|information)", re.I)
 _LEGAL_BODY = re.compile(r"past performance|not (a )?(guarantee|reliable)|investment advice|informational purposes|may lose value", re.I)
+_LEGAL_WORDS = re.compile(r"past performance|guarant|\badvice\b|informational|lose value|fall as well as rise|\boffer\b|solicit|reliable|warrant|liab|prospectus|"
+                          r"regulat|registered|confidential|intended (solely|only|for)|distribut|reproduc|\brisks?\b|not be (used|relied)|accura", re.I)
+
+
+def legal_page(slide, height: int) -> dict | None:
+    """The slide's legal wording, if that is what the slide is for: {title, text, shape_id}. A deck may have one at the
+    front, at the back, or both. It says so in its heading, or most of what it says is legal wording: one line about past
+    performance under a summary doesn't make the summary a disclaimer, and nor does a footer that points to the disclosures."""
+    from .ooxml import iter_shapes
+
+    shapes = list(iter_shapes(slide.shapes))
+    texts = [(sh, sh.text_frame.text.strip()) for sh in shapes if sh.has_text_frame and sh.text_frame.text.strip()]
+    heads = [t for sh, t in texts if len(t) < 80 and (sh.top or 0) < 0.45 * height]
+    body = max(texts, key=lambda x: len(x[1]), default=(None, ""))
+    title = next((t for t in heads if _LEGAL.search(t)), None)
+    named = any(re.match(r"slot:", sh.name) and _LEGAL.search(sh.name) for sh, _ in texts)
+    if title is None and not named:
+        said = [x for x in re.split(r"(?<=[.!?])\s+|[\n\v]+", body[1]) if len(x) > 15]
+        data = any(getattr(sh, "has_table", False) and sh.has_table or getattr(sh, "has_chart", False) and sh.has_chart for sh in shapes)
+        if data or not _LEGAL_BODY.search(body[1]) or sum(bool(_LEGAL_WORDS.search(x)) for x in said) * 2 < len(said):
+            return None
+    elif title is not None and re.match(r"see\b|please (see|refer)", title, re.I):
+        return None
+    return {"title": title or "Legal wording", "text": body[1], "shape_id": body[0].shape_id if body[0] is not None else None}
 
 
 def detect(template: bytes, m: Manifest, doc: dict, on: str) -> dict:
     """Which slides of a deck look like a cover, a contents page and disclosures, with what each would become.
+    `disclosures` is the page the shared ones would go on, `notices` the other pages of legal wording, wherever they are.
     Suggestions only; nothing is changed until someone accepts them."""
     from pptx import Presentation
 
     prs = Presentation(io.BytesIO(template))
     slides = list(prs.slides)
-    out: dict[str, Any] = {"cover": None, "contents": None, "disclosures": None, "shows": topics(m)}
+    out: dict[str, Any] = {"cover": None, "contents": None, "disclosures": None, "notices": [], "shows": topics(m)}
     toc = next((s for s in m.slots if s.type == "toc"), None)
+    legal: list[dict] = []
     for k, s in enumerate(slides):
-        texts = [(sh, sh.text_frame.text.strip()) for sh in s.shapes if sh.has_text_frame and sh.text_frame.text.strip()]
-        heads = [t for sh, t in texts if len(t) < 80]
+        heads = [t for sh in s.shapes if sh.has_text_frame and 0 < len(t := sh.text_frame.text.strip()) < 80]
         if toc is not None and toc.locator.slide_id == s.slide_id:
             out["contents"] = {"slide": k + 1, "slide_id": s.slide_id, "automatic": True}
-        elif toc is None and out["contents"] is None and k <= 3 and any(re.fullmatch(r"(table of )?contents|agenda", t, re.I) for t in heads):
+            continue
+        if toc is None and out["contents"] is None and k <= 3 and any(re.fullmatch(r"(table of )?contents|agenda", t, re.I) for t in heads):
             out["contents"] = {"slide": k + 1, "slide_id": s.slide_id, "automatic": False}
-        body = max(texts, key=lambda x: len(x[1]), default=(None, ""))
+            continue
         slot = next((x for x in m.slots if x.locator.slide_id == s.slide_id and x.type in ("rich_text", "text")), None)
-        if k > 0 and (any(_LEGAL.search(t) for t in heads) or (slot is not None and _LEGAL.search(slot.id)) or _LEGAL_BODY.search(body[1])):
-            own = "" if slot is not None and (slot.sample or body[1]).strip().lower().endswith("placeholder") else body[1] if len(body[1]) > 60 else ""
-            out["disclosures"] = {"slide": k + 1, "slide_id": s.slide_id, "slot": slot.id if slot else None,
-                                  "shape_id": body[0].shape_id if body[0] is not None else None, "own": covered(own, doc, on)}
+        page = legal_page(s, prs.slide_height) if k > 0 else None
+        if k > 0 and page is None and slot is not None and _LEGAL.search(slot.id):
+            page = {"title": "Legal wording", "text": slot.sample or "", "shape_id": slot.locator.shape_id}
+        if page:
+            empty = slot is not None and (slot.sample or page["text"]).strip().lower().endswith("placeholder") or len(page["text"]) <= 60
+            legal.append({"slide": k + 1, "slide_id": s.slide_id, "slot": slot.id if slot else None, "shape_id": page["shape_id"],
+                          "title": page["title"], "own": covered("" if empty else page["text"], doc, on), "size": 0 if empty else len(page["text"])})
+    if legal:
+        chosen = m.shared.disclosures.slot if m.shared and m.shared.disclosures else None
+        # the page they are on; else a box made for them; else the page that says most, the later one when they say the same
+        main = max(legal, key=lambda x: (x["slot"] is not None and x["slot"] == chosen, x["slot"] is not None and bool(_LEGAL.search(x["slot"])), x["size"], x["slide"]))
+        out["disclosures"], out["notices"] = main, [x for x in legal if x is not main]
     if slides:
         out["cover"] = _read_cover(slides[0], m)
     return out
@@ -456,7 +494,9 @@ def detect(template: bytes, m: Manifest, doc: dict, on: str) -> dict:
 
 def _read_cover(slide, m: Manifest) -> dict | None:
     """The first slide's lines, if it looks like a cover: little text, no tables or charts."""
-    boxes = []
+    from .cover import is_own, names_someone
+
+    own, boxes = is_own(slide), []
     for sh in slide.shapes:
         if getattr(sh, "has_table", False) and sh.has_table or getattr(sh, "has_chart", False) and sh.has_chart:
             return None
@@ -464,7 +504,7 @@ def _read_cover(slide, m: Manifest) -> dict | None:
             size = max([r.font.size.pt for p in sh.text_frame.paragraphs for r in p.runs if r.font.size] or
                        [44.0 if sh.is_placeholder and "itle" in sh.name and "Sub" not in sh.name else 18.0])
             boxes.append({"text": " ".join(sh.text_frame.text.split()), "size": size, "top": sh.top or 0})
-    if not boxes or len(boxes) > 9 or sum(len(b["text"]) for b in boxes) > 500:
+    if not own and (not boxes or len(boxes) > 9 or sum(len(b["text"]) for b in boxes) > 500):
         return None
     left = sorted(boxes, key=lambda b: b["top"])
     lines: dict[str, str] = {}
@@ -479,7 +519,15 @@ def _read_cover(slide, m: Manifest) -> dict | None:
     take("date", [b for b in left if re.search(r"\|date|period|as of|quarter|q[1-4]\b|20\d\d", b["text"], re.I) and b["size"] < 30])
     take("client", [b for b in left if re.search(r"client|prepared for|presented to", b["text"], re.I)])
     take("report", [b for b in left if b["size"] >= 12])
-    return {"slide": 1, "slide_id": slide.slide_id, "fields": lines, "not_carried": [b["text"] for b in left]}
+    if "client" not in lines:  # in one box with the title or the date
+        who = next((t for sh in slide.shapes if sh.has_text_frame for p in sh.text_frame.paragraphs if names_someone(t := p.text.strip())), None)
+        if who:
+            lines["client"] = who
+            when = next((t for sh in slide.shapes if sh.has_text_frame for p in sh.text_frame.paragraphs
+                         if (t := p.text.strip()) != who and t and who in lines.get("date", "") and t in lines["date"]), None)
+            if when:
+                lines["date"] = when
+    return {"slide": 1, "slide_id": slide.slide_id, "fields": lines, "not_carried": [b["text"] for b in left], "uploaded": own}
 
 
 _WORD = re.compile(r"[a-z]{4,}")

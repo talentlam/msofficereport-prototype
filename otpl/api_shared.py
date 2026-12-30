@@ -144,17 +144,44 @@ def client_ep(client_id: str):
 
 
 @router.get("/clients/{client_id}/data")
-def client_data(client_id: str, report: str = "quarterly-investment-report"):
+def client_data(client_id: str, report: str = "quarterly-investment-report", settings: str = Query("", description="What was chosen for them, as JSON: {parameter: value}")):
     """The sample report's data for one client (made-up clients without numbers of their own use a sample
     portfolio's). `missing` lists the fields nothing fills yet, for a client still being set up."""
-    c = client_ep(client_id)
+    c = {**client_ep(client_id), "settings": _settings(settings)}
     if report not in {r["slug"] for r in E.REPORTS}:
         report = "quarterly-investment-report"  # a report of the reader's own: compare with the sample's data
     try:
-        return {"client": c, "data": E.data_for(c), "missing": []}
+        return {"client": c, "data": E.data_for(c, slug=report), "missing": []}
     except ValueError:
         data, missing = E.data_so_far(c, report)
         return {"client": c, "data": data, "missing": missing}
+
+
+def _settings(text: str) -> dict[str, str]:
+    try:
+        d = json.loads(text or "{}")
+    except ValueError as exc:
+        raise HTTPException(400, f"settings is not JSON: {exc}") from exc
+    if not isinstance(d, dict):
+        raise HTTPException(400, "settings is {parameter: value}")
+    return {str(k): str(v) for k, v in d.items() if v not in (None, "")}
+
+
+class SettingsBody(BaseModel):
+    reports: list[str] = Field(description="The reports to look at")
+    settings: dict[str, Optional[str]] = Field({}, description='What was chosen for this client instead of what is on record: {"benchmark_id": "BM-GROWTH"}, or {"activity-statement:frequency": "quarterly"} for one report')
+    before: dict[str, Optional[str]] = Field({}, description="The settings to compare with (left out: what is on record)")
+
+
+@router.post("/clients/{client_id}/settings", dependencies=[_key()])
+def client_settings_ep(client_id: str, body: SettingsBody):
+    """A client's settings (portfolio, benchmark, how often), the pages of these reports each one decides, and what the
+    chosen ones change on each page compared with `before`. Nothing is saved."""
+    from .client_settings import board
+
+    for slug in body.reports:
+        _report(slug)
+    return board({**client_ep(client_id), "settings": body.settings}, body.reports, body.before)
 
 
 @router.get("/estate")
@@ -301,6 +328,7 @@ async def try_ep(client: str = Form(..., description="A client id, or their deta
                  data: UploadFile | None = File(None), template_blob: str = Form(""), data_blob: str = Form(""),
                  before_template: UploadFile | None = File(None, description="The report as clients get it today, when it isn't one of the inventory's"),
                  before_template_blob: str = Form(""), before_manifest: str = Form(""), before_bindings: str = Form(""),
+                 before_client: str = Form("", description="Their details as JSON as they were, to see what a change of the client's settings does"),
                  base: str = Form("", description="Which of the inventory's reports this is a version of, when `report` isn't given: pages switched off there stay off"),
                  files: bool = Query(False, description="Also return both decks and their slides")):
     """One client's deck on a future day, without and with a change, and which slides differ. The change is a version
@@ -328,12 +356,15 @@ async def try_ep(client: str = Form(..., description="A client id, or their deta
         raise HTTPException(400, "name a report, or send the edited report (template and manifest)")
     wb = await _read(data, "data workbook", required=False, blob_ref=data_blob) if (data is not None or data_blob) else None
     try:
-        values = E.data_for(c)
+        values = E.data_for(c, slug=report or base)
         sent = _json(payload, "payload", {}) if edited else {}
-        cand_values = _merge(sent, E.data_for(c, bindings, wb) if bindings and wb else values) if edited else values
-        base_values = _merge(sent, E.data_for(c, before_bindings, wb) if before_bindings and wb else values) if before_manifest else values
+        cand_values = _merge(sent, E.data_for(c, bindings, wb, report or base) if bindings and wb else values) if edited else values
+        base_values = _merge(sent, E.data_for(c, before_bindings, wb, report or base) if before_bindings and wb else values) if before_manifest else values
         after_deck, after_rep, after_used = _render(cand_t, cand_m, cand_values, base_doc, c, day, tr, report or base)
-        before = _render(base_t, base_m, base_values, _without(base_doc, tr) if tr else base_doc, c, day, None, report or base) if base_m else None
+        c0 = json.loads(before_client) if before_client else c
+        if before_client:
+            base_values = E.data_for(c0, slug=report or base)
+        before = _render(base_t, base_m, base_values, _without(base_doc, tr) if tr else base_doc, c0, day, None, report or base) if base_m else None
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001 - bad data for this client is the answer, not a crash
@@ -446,6 +477,28 @@ def page_ep(body: PageBody):
     prs.save(buf)
     a = analyze(buf.getvalue(), "cover")
     return {"slides": a["slides"], "slide_size": a["slide_size"], "file_b64": base64.b64encode(buf.getvalue()).decode()}
+
+
+@router.post("/shared/cover/read", dependencies=[_key()])
+async def read_cover_ep(cover: UploadFile | None = File(None), cover_blob: str = Form(""), slide: int = Form(1),
+                        size: str = Form("", description="The report's page size in EMU, 'width,height'"),
+                        values: str = Form("", description="Data to show in its {{placeholders}}, JSON: for a picture of it, not for using it")):
+    """One slide of an uploaded PowerPoint as a report's own cover: the slide with everything it needs (`file_b64`, one
+    slide), and for each line of text what it could show instead of what is typed. Changes nothing; send the file as
+    `cover` to /api/template/edit with an "own_cover" op to use it."""
+    from .api import _json, _read
+    from .cover import read
+    from .template_edit import display_copy
+
+    data = await _read(cover, "cover", blob_ref=cover_blob)
+    try:
+        wh = tuple(int(x) for x in size.split(",")) if size else None
+        r = read(data, slide - 1, wh if wh and len(wh) == 2 and min(wh) > 0 else None)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if values:
+        r["deck"] = display_copy(r["deck"], _json(values, "values"))
+    return {"file_b64": base64.b64encode(r.pop("deck")).decode(), "slide_size": r.pop("size"), **r}
 
 
 @router.post("/shared/detect", dependencies=[_key()])

@@ -6,6 +6,8 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { b64ToFile, download, type Json, postForm, postJson, PPTX } from "./api";
 import { Badge } from "./components";
+import { type Choice, keepTried, runSettings } from "./clientModel";
+import type { Client } from "./sharedModel";
 import { brief, columnOf, columns, connected, how, type JEdge, type JNode, slideList, traceThrough, widgetsFrom } from "./journeyModel";
 
 type Tab = "form" | "map" | "params" | "json" | "excel" | "pull" | "journey";
@@ -39,9 +41,10 @@ function forRun(shared: string | undefined, config: Record<string, unknown>): st
   return typeof id === "string" && id && s.client?.id !== id && s.client?.like !== id ? JSON.stringify({ ...s, client: id }) : shared;
 }
 
-export function Journey({ shared, manifest, template, bindings, setBindings, dataWb, payload, setPayload, analysis, goTo }: {
+export function Journey({ shared, manifest, template, bindings, setBindings, dataWb, payload, setPayload, analysis, goTo, client, slug, keep, toClient }: {
   shared?: string; manifest: Json; template: File | null; bindings: string; setBindings: (b: string) => void; dataWb: File | null; payload: Json;
   setPayload: (p: Json) => void; analysis: Json; goTo: (t: Tab) => void;
+  client?: Client | null; slug?: string; /** keep what was tried as this client's own settings */ keep?: (s: Choice) => void; toClient?: () => void;
 }) {
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [res, setRes] = useState<Json>(null);
@@ -52,7 +55,10 @@ export function Journey({ shared, manifest, template, bindings, setBindings, dat
   const [rendered, setRendered] = useState<Json>(null);
   const [renderErr, setRenderErr] = useState<string | null>(null);
 
-  const config = useMemo(() => Object.fromEntries(Object.entries(settings).filter(([, v]) => v !== "")), [settings]);
+  // the run is the client's: their portfolio and choices, until something else is tried here
+  const theirs = useMemo(() => runSettings(client, slug), [client, slug]);
+  useEffect(() => { setSettings({}); }, [client?.id, JSON.stringify(client?.settings)]);
+  const config = useMemo(() => Object.fromEntries(Object.entries({ ...theirs, ...settings }).filter(([, v]) => v !== "")), [theirs, settings]);
   useEffect(() => {
     let live = true;
     setBusy(true);
@@ -118,9 +124,15 @@ export function Journey({ shared, manifest, template, bindings, setBindings, dat
 
   const setting = (n: JNode) => {
     const ph = n.example === null || n.example === undefined ? "" : String(n.example);
-    const v = settings[n.name] ?? (n.value === null || n.value === undefined ? "" : String(n.value));
+    const v = settings[n.name] ?? theirs[n.name] ?? (n.value === null || n.value === undefined ? "" : String(n.value));
     const set = (x: string) => setSettings({ ...settings, [n.name]: x });
     const stop = { onClick: (e: React.MouseEvent) => e.stopPropagation(), onKeyDown: (e: React.KeyboardEvent) => e.stopPropagation() };
+    if (n.options?.length && n.round! > 0) return (
+      <select value={settings[n.name] || theirs[n.name] || String(n.value ?? "")} onChange={(e) => set(e.target.value)} aria-label={`Run setting ${n.name}`} {...stop}>
+        {!(settings[n.name] || theirs[n.name] || n.value) && <option value="">not set up</option>}
+        {n.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+    );
     if (Array.isArray(n.input)) return (
       <select value={v} onChange={(e) => set(e.target.value)} aria-label={`Run setting ${n.name}`} {...stop}>
         {!ph && <option value="">—</option>}
@@ -211,11 +223,11 @@ export function Journey({ shared, manifest, template, bindings, setBindings, dat
     if (n.type === "param") return (
       <div key={n.id} ref={ref(n.id)} className={cls(n)} {...events(n)}>
         <div className="jr-head"><code>{n.name}</code><span className="jr-how">{how(n)}</span></div>
-        {n.round === 0 && n.input !== undefined
+        {(n.round === 0 && n.input !== undefined) || (n.options?.length && n.round! > 0 && client)
           ? <div className="jr-input">{setting(n)}</div>
           : <div className="jr-value">{n.status === "ok" ? brief(n) : <span className="error-text">{n.status === "skipped" ? "not worked out" : "problem"}</span>}</div>}
         {n.description && <div className="muted small jr-desc">{n.description}</div>}
-        {n.round! > 0 && <div className="small muted">from {(n.depends ?? []).join(", ")}</div>}
+        {n.round! > 0 && <div className="small muted">{n.origin === "chosen" ? <>chosen for {client?.name ?? "this run"}{settings[n.name] === undefined ? "" : " (trying)"}, not looked up</> : <>from {(n.depends ?? []).join(", ")}</>}</div>}
         {selected === n.id && n.round! > 0 && <code className="jr-code" title={n.sql}>{n.sql && n.lookup !== "table" ? n.sql : n.how}</code>}
         {n.note && <div className="warn-text small">{n.note}</div>}
         {n.error && <div className="error-text small">{n.error}</div>}
@@ -273,6 +285,9 @@ export function Journey({ shared, manifest, template, bindings, setBindings, dat
     } catch (e) { setRenderErr(String((e as Error).message ?? e)); }
   }
 
+  const kept = client ? keepTried(client.settings ?? {}, settings, Object.fromEntries(nodes.filter((n) => n.type === "param").map((n) => [n.name, n.set_by])), slug) : {};
+  const keepable = !!keep && !!client && JSON.stringify(kept) !== JSON.stringify(client.settings ?? {});
+
   return (
     <div className="journey">
       <p className="muted small">How a run produces the report's data, start to finish. The run is given a few <b>settings</b>; <b>enrichment</b> looks up and works out
@@ -280,6 +295,10 @@ export function Journey({ shared, manifest, template, bindings, setBindings, dat
         <b> data contract</b> (the JSON) <b>by name</b>: a column fills the field of the same name, and a name that doesn't match is flagged for you to map.
         The widgets <b>on the slides</b> each show contract fields. <b>Click anything</b> to trace it end to end.</p>
 
+      {client && <div className="jr-for" role="status">{!Object.keys(settings).length
+        ? <><b>Set for {client.name}.</b> The portfolio and choices are theirs. Try another value to see what it changes, or pick another client under “Preview for”.{toClient && <> <button className="link" onClick={toClient}>All their settings</button></>}</>
+        : <><b>Trying other settings.</b> Everything below shows them; {client.name}'s own haven't changed. {keepable && <button className="small" onClick={() => keep!(kept)}>Keep for {client.name}</button>} <button className="secondary small" onClick={() => setSettings({})}>Back to theirs</button>
+          {!keepable && <span className="muted small"> The report date comes from the schedule and the portfolio from the client record, so there's nothing to keep.</span>}</>}</div>}
       <ol className="jr-steps" aria-label="Steps of a run">
         {[...steps.filter((s: Json) => s.id !== "render"), { id: "slides", title: "On the slides", count: nodes.filter((x) => x.type === "widget").length, problems: 0, text: "The widgets that show each field." },
           ...steps.filter((s: Json) => s.id === "render")].map((s: Json) => (
@@ -313,7 +332,7 @@ export function Journey({ shared, manifest, template, bindings, setBindings, dat
                     <span key={k} className={`jr-from-${k}`}>{SOURCE[k].label}</span>)}</span>}</p>
                   {here.map(card)}
                   {c === "report" && <p className="small muted">To change a value before it goes in, use the <button className="link" onClick={() => goTo("form")}>Form</button>; the whole JSON is on the <button className="link" onClick={() => goTo("json")}>JSON</button> tab.</p>}
-                  {c === "settings" && Object.keys(config).length > 0 && <button className="link small" onClick={() => setSettings({})}>back to the example settings</button>}
+                  {c === "settings" && Object.keys(settings).length > 0 && <button className="link small" onClick={() => setSettings({})}>{client ? `back to ${client.name}'s settings` : "back to the example settings"}</button>}
                 </section>
               );
             })}

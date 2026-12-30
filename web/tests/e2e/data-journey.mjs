@@ -16,8 +16,8 @@ const check = async (name, fn) => {
 const card = (text) => page.locator(".jr-node", { hasText: text }).first();
 try {
   await page.goto(URL);
-  await page.getByRole("button", { name: "Load sample" }).first().click();
-  await page.getByRole("button", { name: /Data/ }).first().click();
+  await page.getByRole("button", { name: "Load the sample deck" }).click();
+  await page.getByRole("button", { name: "Step 2: Data" }).click();
   await page.waitForSelector(".jr-node", { timeout: 20000 });
 
   await check("the journey opens first, with a column per step and per round of enrichment", async () => {

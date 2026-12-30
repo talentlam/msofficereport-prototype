@@ -8,10 +8,11 @@ import { draftsFor, kindWord, layout, lineage, type Step } from "./dagModel";
 
 const COL_W = 230, GAP = 70, STEP_H = 74, ROWS_H = 46, T_H = 30, PAD = 12, TOP = 46;
 
-export function DagGraph({ manifest, bindings, setBindings, dataWb, payload }: {
+export function DagGraph({ base, manifest, bindings, setBindings, dataWb, payload }: { base?: Settings;
   manifest: Json; bindings: string; setBindings: (b: string) => void; dataWb: File | null; payload: Json;
 }) {
-  const [settings, setSettings] = useState<Settings>({});
+  const [tried, setSettings] = useState<Settings>({});
+  const settings = useMemo(() => ({ ...base, ...tried }), [base, tried]);
   const { graph, catalog, err, busy } = useGraph(manifest, bindings, dataWb, payload, settings);
   const [flip, setFlip] = useState(false);
   const [sel, setSel] = useState<string | null>(null);

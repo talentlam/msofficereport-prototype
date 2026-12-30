@@ -16,10 +16,10 @@ const check = async (name, fn) => {
 };
 try {
   await page.goto(URL);
-  await page.getByRole("button", { name: "Load sample" }).first().click();
+  await page.getByRole("button", { name: "Load the sample deck" }).click();
 
   await check("a placeholder with no data can show a set text instead", async () => {
-    await page.getByRole("button", { name: /Data/ }).first().click();
+    await page.getByRole("button", { name: "Step 2: Data" }).click();
     await page.getByRole("button", { name: "Form", exact: true }).click();
     await page.getByRole("button", { name: "Data contract", exact: true }).click();
     const sel = page.getByLabel("When client.name has no value", { exact: true });

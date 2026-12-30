@@ -16,7 +16,7 @@ from otpl.analyze import analyze
 from otpl.api import app
 from otpl.contract import diff_contracts
 from otpl.inventory import report as inventory_report
-from otpl.models import Manifest
+from otpl.models import DisclosurePlace, Manifest, SharedPages
 
 TODAY = "2026-11-02"
 http = TestClient(app)
@@ -396,3 +396,73 @@ def test_a_reuploaded_deck_keeps_its_shared_pages_and_what_the_cover_asks_for():
                                  "fields": {"client": "Prepared for {{client.name}}", "date": "{{period.end|date:%B %Y}}"}}}})
     out = Manifest.model_validate(analyze(deck, "own", m)["manifest"])
     assert out.shared.cover.page == "house-cover" and {"client.name", "period.end"} <= set(out.tokens)
+
+
+# ---------------------------------------------------------------- disclaimers at the front, at the back, or both
+FRONT = "This document is confidential. It is intended solely for the recipient and is not investment advice. It must not be reproduced or distributed."
+BACK = "Past performance is not a reliable indicator of future results. The value of investments can fall as well as rise. This is not an offer or solicitation."
+
+
+def pages_deck(*pages) -> bytes:
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    for head, body in pages:
+        s = prs.slides.add_slide(prs.slide_layouts[6])
+        for y, t, size in ((0.5, head, 28), (2, body, 12), (7, "See important information at the back", 8)):
+            if t:
+                b = s.shapes.add_textbox(Inches(1), Inches(y), Inches(11), Inches(0.4))
+                b.text_frame.word_wrap = True
+                r = b.text_frame.paragraphs[0].add_run()
+                r.text, r.font.size = t, Pt(size)
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()
+
+
+COVER, WORDS = ("Growth Portfolio", ""), ("Performance", "Shares rose this quarter.")
+SUMMARY = ("Executive summary", "The portfolio returned 4.1% over the quarter. Shares led the way, helped by technology. Bonds were flat. "
+           "We kept the allocation unchanged. Past performance is not a guarantee of future results.")
+
+
+@pytest.mark.parametrize("deck,main,others", [
+    ([COVER, ("Disclaimer", FRONT), ("Contents", ""), WORDS], 2, []),
+    ([COVER, ("Contents", ""), WORDS, ("Important information", BACK)], 4, []),
+    ([COVER, ("Disclaimer", FRONT[:80]), ("Contents", ""), WORDS, ("Important information", BACK)], 5, [2]),
+    ([COVER, ("", FRONT), SUMMARY, WORDS], 2, []),
+    ([COVER, SUMMARY, ("Contents", ""), WORDS], None, []),
+    ([COVER, WORDS, ("Disclosures", BACK), ("Disclosures (continued)", BACK[:90])], 3, [4])])
+def test_legal_pages_are_found_wherever_they_are(doc, deck, main, others):
+    from otpl.analyze import analyze
+
+    data = pages_deck(*deck)
+    m = Manifest.model_validate(analyze(data, "d")["manifest"])
+    f = S.detect(data, m, doc, "2027-01-04")
+    assert (f["disclosures"] and f["disclosures"]["slide"]) == main and [x["slide"] for x in f["notices"]] == others
+    legal = {k + 1 for k, s in enumerate(m.slides) if s.legal}
+    assert legal == {x for x in (main, *others) if x}
+    assert {m.slides[k - 1].slide_id for k in legal} == {k for k, v in S.fixed_pages(m).items() if v == "disclosures"}  # nobody can switch them off
+    contents = next((k + 1 for k, (h, _) in enumerate(deck) if h == "Contents"), None)
+    assert (f["contents"] and f["contents"]["slide"]) == contents
+
+
+def test_the_shared_disclosures_can_go_at_the_front_and_a_page_can_be_taken_out(doc):
+    from otpl.analyze import analyze
+    from otpl.inserts import _place
+    from otpl.template_edit import edit_and_analyze
+
+    data = pages_deck(COVER, WORDS, SUMMARY, ("Important information", BACK))
+    m = Manifest.model_validate(analyze(data, "d")["manifest"])
+    d = S.detect(data, m, doc, "2027-01-04")["disclosures"]
+    m = m.model_copy(update={"shared": SharedPages(disclosures=DisclosurePlace(slot="disclosures"))})
+    r = edit_and_analyze(data, m, [{"op": "make_component", "slide_id": d["slide_id"], "shape_id": d["shape_id"], "slot_id": "disclosures"}, {"op": "move_slide", "slide_id": d["slide_id"], "to": 1}])
+    m2 = Manifest.model_validate(r["manifest"])
+    assert [s.slide_id for s in m2.slides].index(d["slide_id"]) == 1 and m2.shared.disclosures.slot == "disclosures"
+    assert _place([s.slide_id for s in m2.slides], m2, None) == (4, False)  # an insert that lost its place still goes last
+    client = {"id": "X", "region": "US", "type": "Foundation", "holds": ["Equities"]}
+    tpl, out, _ = S.compose(r["template"], m2, {}, S.resolve(doc, m2, client, "2027-01-04"))
+    assert out.slides[1].slide_id == d["slide_id"] and "Past performance" in words(tpl)[0] + " ".join(words(tpl))
+    r = edit_and_analyze(r["template"], m2, [{"op": "remove_slide", "slide_id": m2.slides[2].slide_id}])
+    assert len(r["manifest"]["slides"]) == 3 and "Performance" not in " ".join(words(r["template"]))
+    for bad in ({"op": "remove_slide", "slide_id": m2.slides[0].slide_id}, {"op": "move_slide", "slide_id": m2.slides[2].slide_id, "to": 0}):
+        with pytest.raises(ValueError, match="cover"):
+            edit_and_analyze(data, m2, [bad])

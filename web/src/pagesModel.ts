@@ -21,14 +21,14 @@ export function withPart(i: Insert, id: string, d: Partial<Part>): Insert {
   const parts = (i.parts ?? []).map((p) => (p.id === id ? { ...p, ...d } : p));
   return { ...i, parts, ready: parts.every(settled) };
 }
-type AnyManifest = { slides?: { slide_id: number; section?: string | null }[]; slots?: { id: string; type: string; locator: { slide_id: number } }[]; shared?: { cover?: { slide_id: number } | null; disclosures?: { slot: string } | null } | null };
+type AnyManifest = { slides?: { slide_id: number; section?: string | null; legal?: boolean }[]; slots?: { id: string; type: string; locator: { slide_id: number } }[]; shared?: { cover?: { slide_id: number } | null; disclosures?: { slot: string } | null } | null };
 
 /** The open report's pages, named as in its contents page. */
 export function pagesOf(m: AnyManifest | null | undefined): ReportPage[] {
   const slots = m?.slots ?? [], box = m?.shared?.disclosures?.slot ?? "disclosures", cover = m?.shared?.cover?.slide_id;
   return (m?.slides ?? []).map((s, i) => {
     const here = slots.filter((x) => x.locator.slide_id === s.slide_id);
-    const fixed = s.slide_id === cover || i === 0 ? "cover" : here.some((x) => x.type === "toc") ? "contents" : here.some((x) => x.id === box) ? "disclosures" : null;
+    const fixed = s.slide_id === cover || i === 0 ? "cover" : here.some((x) => x.type === "toc") ? "contents" : here.some((x) => x.id === box) || s.legal ? "disclosures" : null;
     return { id: s.slide_id, title: s.section || `Page ${i + 1}`, fixed, fields: here.map((x) => x.id) };
   });
 }
@@ -49,10 +49,11 @@ export function difference(pages: ReportPage[], off: number[] | undefined, inser
 /** The report's pages and the client's inserts in the order they come out. An insert whose page is gone comes last, before the disclosures. */
 export function inOrder(pages: ReportPage[], inserts: Insert[]): ({ page: ReportPage } | { insert: Insert; lost: boolean })[] {
   const lost = inserts.filter((i) => !pages.some((p) => p.id === i.after)).map((insert) => ({ insert, lost: true }));
-  const end = pages.findIndex((p) => p.fixed === "disclosures");
+  let end = pages.length; // where the disclosures at the back start; a disclaimer at the front isn't the end
+  while (end > 0 && pages[end - 1].fixed === "disclosures") end -= 1;
   const out: ({ page: ReportPage } | { insert: Insert; lost: boolean })[] = [];
   pages.forEach((page, i) => { if (i === end) out.push(...lost); out.push({ page }, ...inserts.filter((x) => x.after === page.id).map((insert) => ({ insert, lost: false }))); });
-  return end < 0 ? [...out, ...lost] : out;
+  return end === pages.length ? [...out, ...lost] : out;
 }
 /** How ready a report is for a client once some pages are off: data that only those pages show isn't needed. */
 export function readyWithout(item: RecItem, pages: ReportPage[], off: number[] | undefined): RecItem {

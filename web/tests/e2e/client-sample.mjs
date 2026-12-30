@@ -25,7 +25,7 @@ try {
   const out = page.getByRole("region", { name: "What to start from" });
   const first = page.getByRole("region", { name: "Standard or custom" });
   await check("standard or custom comes first; then only the pages that need a look", async () => {
-    await pick("Compare a client's sample").click();
+    await pick("They sent a sample").click();
     await page.getByRole("button", { name: /^Custodian statement/ }).click();
     await first.getByText("This is partly like our Accounting report").waitFor();
     assert.match(await first.innerText(), /4 of their 6 pages look like pages in it\. The rest can be inserted for this client/);
@@ -85,7 +85,7 @@ try {
     await row.getByText("Without Fees and charges, with Tax lots still held and Sector weights").waitFor();
     await shot("insert-ours");
     await row.getByRole("button", { name: "Remove the insert Sector weights" }).click();
-    await page.getByRole("radio", { name: /From a client's sample/ }).click(); // the comparison is still there
+    await page.getByRole("button", { name: "They sent a sample" }).click(); // the comparison is still there
   });
 
   await check("a page they can do without: they stay on the standard report, with the pages they didn't ask for switched off", async () => {
@@ -102,7 +102,7 @@ try {
   });
 
   await check("a custom report is put together: our pages and theirs between our cover, contents and disclosures", async () => {
-    await page.getByRole("radio", { name: /From a client's sample/ }).click();
+    await page.getByRole("button", { name: "They sent a sample" }).click();
     await pick("Compare another").click();
     await page.getByRole("button", { name: /^Private markets report/ }).click();
     await first.getByText("This looks like a custom report").waitFor();
@@ -149,8 +149,8 @@ try {
 
   await check("their report, once every part is decided, starts for that one client", async () => {
     page.once("dialog", (d) => void d.accept());
-    await page.getByRole("button", { name: /Guided journeys/ }).first().click();
-    await page.getByRole("radio", { name: /From a client's sample/ }).click();
+    await page.getByRole("button", { name: "Clients", exact: true }).click();
+    await page.getByRole("button", { name: "They sent a sample" }).click();
     const mine = page.getByRole("region", { name: "Their report" }); // still there, as it was left
     await mine.locator(".cr-pages > li", { hasText: "Commitments and capital calls" }).locator("select").first().selectOption("stays");
     await pick("Open their report").click();
@@ -173,7 +173,7 @@ try {
   });
 
   await check("no sample: a custom report from our slides, and what this client has no data for", async () => {
-    await pick("Compare a client's sample").click();
+    await pick("They sent a sample").click();
     await pick("Make a custom report from our slides").click();
     const mine = page.getByRole("region", { name: "Their report" });
     assert.ok(await pick("Open their report").isDisabled());
@@ -197,12 +197,16 @@ try {
   });
 
   await check("a page with two tables: both get their guess, and neither undoes the other", async () => {
-    await pick("Compare a client's sample").click();
+    await pick("They sent a sample").click();
     await page.getByRole("button", { name: /^Equity review/ }).click();
     await pick("Make it custom").click();
     await page.getByRole("button", { name: /Attribution: contributors and detractors/ }).click();
     await pick("Use theirs").click();
-    for (let n = 0; n < 9 && !(await out.count()); n++) await pick("Use ours").click(); // whatever else needs a look
+    for (let n = 0; n < 9; n++) { // whatever else needs a look
+      await out.or(pick("Use ours")).first().waitFor();
+      if (await out.count()) break;
+      await pick("Use ours").click();
+    }
     await pick("Put their report together").click();
     const row = page.getByRole("region", { name: "Their report" }).locator(".cr-pages > li", { hasText: "Attribution" });
     await row.getByRole("button", { name: "It's right, use it" }).nth(1).waitFor();
@@ -215,8 +219,8 @@ try {
   });
 
   await check("pages switched off: seen and changed where you see who gets a report, and counted when a change goes out", async () => {
-    await pick("See who gets a report").click();
-    await page.getByRole("button", { name: "Quarterly investment report", exact: true }).click();
+    await pick("Choose a report").click();
+    await page.getByRole("button", { name: "See who gets Quarterly investment report" }).click();
     await page.getByRole("button", { name: "40 clients", exact: true }).click();
     await page.getByText("40 of 5,000 clients · pages switched off or inserted").waitFor();
     assert.match(await page.locator(".rc tbody tr").first().innerText(), /Without (Fund comparison|Market commentary)/);

@@ -19,7 +19,10 @@ refused. Every value is recorded in a trace (what, which kind, from what), which
 each run keeps. SQL reads parameters as `:name`; the report only sees those that a `fields:` rule names.
 
 Configured values come from the run; when the run doesn't give one, the `example` is used and the trace says so.
-The run may not set a looked-up or computed parameter: those are owned by their rule.
+The run may not set a looked-up or computed parameter: those are owned by their rule. The exception is a lookup with
+`choose_from: {table, value, label}`: the lookup gives what is on record, and a run for a client may choose another
+(the choice wins; the trace says so). Two optional keys say how a parameter reads to people: `label`, and `set_by`
+(client: the same in all their reports; report: per client and report; run: the schedule).
 
 This module is outside the pure engine: lookups query a data source. Formulas themselves are pure.
 """
@@ -55,6 +58,11 @@ class Param:
     formula: fx.Formula | None = None
     sql: str | None = None
     error: str | None = None  # a definition problem, found before anything runs
+
+    @property
+    def set_by(self) -> str | None:
+        """Who decides it: client, report (one client's copy of one report) or run. None: worked out by its rule."""
+        return self.spec.get("set_by") or ("run" if self.kind == "configured" else "client" if "choose_from" in self.spec else None)
 
     @property
     def how(self) -> str:
@@ -290,6 +298,10 @@ def resolve_params(spec: dict | str | None, config: dict | None = None, sources:
                                  "description": p.description, "value": None, "status": "ok"}
         if p.sql:
             entry["sql"] = p.sql
+        if not strict:  # for people: what it is called, who sets it, what else it could be
+            entry.update({k: v for k, v in (("label", p.spec.get("label")), ("set_by", p.set_by)) if v})
+            if "choose_from" in p.spec:
+                entry["options"] = choices(p, srcs)
         trace.append(entry)
         if p.error:
             fail(entry, p.error)
@@ -312,7 +324,10 @@ def resolve_params(spec: dict | str | None, config: dict | None = None, sources:
                 if v is None and p.spec.get("required", origin == "missing"):
                     raise ParamError("no value: the run must supply it" + (" (it has no example)" if origin == "missing" else ""))
                 entry["origin"] = origin
-            elif n in config:
+            elif "choose_from" in p.spec and config.get(n) not in (None, ""):
+                v = config[n]
+                entry["origin"] = "chosen"
+            elif n in config and "choose_from" not in p.spec:
                 raise ParamError(f"is {KIND_LABEL[p.kind]} by its rule; the run can't set it")
             elif p.kind == "computed":
                 v = p.formula.evaluate(values)
@@ -338,6 +353,21 @@ def resolve_params(spec: dict | str | None, config: dict | None = None, sources:
         values[n] = v
         entry["value"] = plain(v)
     return values, trace
+
+
+def choices(p: Param, srcs: dict) -> list[dict]:
+    """What may be chosen for a parameter: [{value, label}], from its list or its `choose_from` table."""
+    if isinstance(p.spec.get("input"), list):
+        return [{"value": v, "label": str(v).capitalize()} for v in p.spec["input"]]
+    cf = p.spec.get("choose_from")
+    if not isinstance(cf, dict):
+        return []
+    try:
+        table, value, label = (_ident(cf.get(k), f"choose_from {k}") for k in ("table", "value", "label"))
+        rows = srcs[cf.get("source", "workbook")].run(f'SELECT DISTINCT "{value}" AS v, "{label}" AS l FROM "{table}" ORDER BY l', {})
+    except Exception:  # noqa: BLE001 - without the table there is nothing to offer; the lookup itself still says what is wrong
+        return []
+    return [{"value": plain(r["v"]), "label": str(r["l"])} for r in rows]
 
 
 def _for(p: Param, values: dict) -> str:

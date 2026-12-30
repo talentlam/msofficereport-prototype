@@ -19,7 +19,7 @@ def test_recommendations_follow_the_clients_data():
     needs = {n["field"]: n for n in perf["readiness"]["needs"]}
     assert needs["client.name"]["ok"] and needs["client.name"]["sources"] == ["portfolios"]
     assert needs["returns"]["sources"] == ["returns"] and needs["returns"]["fix"] == ["client settings"]
-    assert needs["performance_chart"]["fix"] == ["performance"]
+    assert needs["performance_chart"]["fix"] == ["client settings"]
     cpf = I.recommend("CPF")["items"]
     assert cpf[0]["readiness"]["percent"] >= cpf[-1]["readiness"]["percent"]
 

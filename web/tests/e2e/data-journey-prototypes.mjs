@@ -22,8 +22,8 @@ const editYaml = async (f) => {
 };
 try {
   await page.goto(URL);
-  await page.getByRole("button", { name: "Load sample" }).first().click();
-  await page.getByRole("button", { name: /Data/ }).first().click();
+  await page.getByRole("button", { name: "Load the sample deck" }).click();
+  await page.getByRole("button", { name: "Step 2: Data" }).click();
   await page.waitForSelector(".jr-node", { timeout: 20000 });
 
   await check("1 · graph: lookups and queries are steps in layers; a contract field traces back to the inputs", async () => {
@@ -38,7 +38,7 @@ try {
   });
 
   await check("1 · graph: a step nothing defines is shown, and the first suggestion defines it from the right table", async () => {
-    await editYaml((y) => y.replace(/  benchmark_id:\n    lookup:.*\n    description:.*\n/, ""));
+    await editYaml((y) => y.replace(/  benchmark_id:\n(    .*\n)+/, ""));
     await tab(1);
     await page.waitForSelector(".dg-banner");
     await page.getByRole("button", { name: "Define…" }).click();
