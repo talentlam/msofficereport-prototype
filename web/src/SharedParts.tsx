@@ -1,9 +1,9 @@
 /** Pieces used by every shared-pages screen: finding a client, who a change reaches, trying it, before and after. */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { b64ToFile, download, getJson, PPTX } from "./api";
 import { Badge } from "./components";
 import { useSlideImages } from "./slideRender";
-import { changesText, pagesText, Client, day, Deck, Group, Impact, plural, TryResult, verdict } from "./sharedModel";
+import { changesText, pagesText, Client, day, Deck, Group, Impact, plural, popupPlace, TryResult, verdict } from "./sharedModel";
 import type { SharedStore } from "./useShared";
 
 export function ClientSearch({ value, onPick, label, report, placeholder = "Choose a client", main }: { value: Client | null; onPick: (c: Client) => void; label: string; report?: string; placeholder?: string; main?: boolean }) {
@@ -11,6 +11,14 @@ export function ClientSearch({ value, onPick, label, report, placeholder = "Choo
   const [q, setQ] = useState("");
   const [res, setRes] = useState<{ total: number; items: Client[] } | null>(null);
   const box = useRef<HTMLSpanElement>(null);
+  const [at, setAt] = useState<ReturnType<typeof popupPlace> | null>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const fit = () => { if (box.current) setAt(popupPlace(box.current.getBoundingClientRect(), Math.min(290, window.innerWidth - 16), { width: document.documentElement.clientWidth, height: window.innerHeight })); };
+    fit();
+    window.addEventListener("resize", fit); window.addEventListener("scroll", fit, true);
+    return () => { window.removeEventListener("resize", fit); window.removeEventListener("scroll", fit, true); };
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     let live = true;
@@ -26,10 +34,10 @@ export function ClientSearch({ value, onPick, label, report, placeholder = "Choo
   return (
     <span className="sp-search" ref={box} onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}>
       <button className={main ? "" : "secondary sp-pick"} aria-label={label} aria-expanded={open} onClick={() => { setOpen(!open); setQ(""); }}>{value ? value.name : placeholder} <span aria-hidden>▾</span></button>
-      {open && <span className="sp-pop">
+      {open && at && <span className={`sp-pop ${at.up ? "up" : ""}`} style={{ left: at.left, maxHeight: at.maxHeight }}>
         <input autoFocus placeholder="Type a name" aria-label={`${label}: search`} value={q} onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && res?.items[0]) { onPick(res.items[0]); setOpen(false); } }} />
-        {(res?.items ?? []).map((c) => <button key={c.id} className="sp-opt" onClick={() => { onPick(c); setOpen(false); }}><b>{c.name}</b><small>{[c.type, c.region ?? "region not filled in", (c.portfolios?.length ?? 0) > 1 && plural(c.portfolios!.length, "portfolio")].filter(Boolean).join(" · ")}</small></button>)}
+        <span className="sp-opts">{(res?.items ?? []).map((c) => <button key={c.id} className="sp-opt" onClick={() => { onPick(c); setOpen(false); }}><b>{c.name}</b><small>{[c.type, c.region ?? "region not filled in", (c.portfolios?.length ?? 0) > 1 && plural(c.portfolios!.length, "portfolio")].filter(Boolean).join(" · ")}</small></button>)}</span>
         {res && <small className="muted">{res.total === 0 ? "No client by that name" : res.total > 8 ? `${res.total.toLocaleString("en-US")} clients; type to narrow` : ""}</small>}
       </span>}
     </span>

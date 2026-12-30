@@ -48,6 +48,13 @@ export function suggestStart(today: string): string {
     if (daysBetween(today, s) >= 14) return s;
   }
 }
+/** Where a popup goes so that all of it is in the window: in line with its button, moved sideways as far as needed, below it
+ *  or, where there is clearly more room, above it, and never taller than that room. */
+export function popupPlace(button: { left: number; top: number; bottom: number }, width: number, window: { width: number; height: number }, gap = 8): { left: number; up: boolean; maxHeight: number } {
+  const left = Math.max(gap, Math.min(button.left, window.width - width - gap)) - button.left;
+  const below = window.height - button.bottom - 4 - gap, above = button.top - 4 - gap, up = below < 300 && above > below;
+  return { left, up, maxHeight: Math.max(120, Math.min(480, up ? above : below)) };
+}
 export function plural(n: number, one: string, many = one + "s"): string { return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`; }
 
 export function inForce(p: Page, on: string): Version | null {
