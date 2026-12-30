@@ -414,7 +414,8 @@ Asked for by the product owner: the choice of cover says which are shared and wh
 - Inherited "shrink to fit" isn't copied: LibreOffice would shrink again what PowerPoint shows full size.
 - Text on a coloured shape gets its colour from the shape's style; writing the default text colour onto it turns white text black.
 - `draw_cover` now paints a white background and hides the layout, or an own cover's background would show behind a shared one.
-- One cover for every client of the report. **Not built:** a cover per client on a standard report, uploading a *shared* cover from PowerPoint.
+- **Decided (product owner):** a standard report has one cover, the same for every client; only the names and dates on it change. Don't add a cover per
+  client: a client who needs another cover gets a custom report. **Not built:** uploading a *shared* cover from PowerPoint.
 
 ## Disclaimers at the front, the back or both (`shared.legal_page`, `shared.detect`)
 Product owner: "Some reports might have disclaimers in the back and some in the front."
@@ -469,7 +470,7 @@ Pinned by `tests/test_fontlib.py`, `tests/test_library.py` and `tests/test_blob.
    needs an M365 tenant), Aspose.Slides (commercial), or LibreOffice in a Vercel Sandbox/Gotenberg worker.
 7. PINNED until the PowerPoint workflow is settled (product owner, Dec 2026): the same process for Word, then Excel, behind the
    same contract and payload (GitHub issue 9; formats compared in `docs/PLAN.md`, "Word and Excel").
-   - Settle first for PowerPoint: a cover per client on a standard report; client settings, inserts and releases kept on the
+   - Settle first for PowerPoint: client settings, inserts and releases kept on the
      server instead of the browser; sign-in for approvals; a trial with real users and real decks.
    - Carries over: the data contract, parameters and client settings, effective dates, shared disclosures, standard / inserts / custom.
    - Rethink, because it leans on slides: "pages switched off" and "inserts" are slide ids today. In Word they'd be sections (text
