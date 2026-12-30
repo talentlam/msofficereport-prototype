@@ -280,11 +280,20 @@ Detection fix: a table whose data rows all look the same is one "detail" kind, e
 
 ## Guided journeys (prototypes) and the report inventory
 The full review, the 10 iterations and the recommendation are in `docs/UX-REVIEW.md`. Three prototypes sit under
-**Guided journeys** in the menu: A · Checklist, B · Connection map, C · Assistant plan. Each works from a
-report (the deck open in the editor) or for a client (the demo inventory).
+Clients (one client) and Overview (the open report): step by step, with the connection map and assistant plan as "Other ways to see this".
 
-- **Four starts:** "From a report" (who gets it; no client, no open deck), "From a client's sample", "For a client", "The open report" (the deck in
-  the editor and its data; it used to be called "From a report"). The first is `web/src/ReportClients.tsx` on
+- **Where to start (asked for by the product owner):** by what is being changed, not by tool. Home, Clients, Reports, Shared pages are always in
+  the menu; a report's steps only while one is open. "Load the sample deck" stays on Home. Don't add a start button to Home without
+  asking which of the three it belongs to.
+- **A client's settings are the report's parameters.** The parameter list is the report's, the values are the client's: `params:` says
+  `label`, `set_by` and `choose_from` (`docs/PARAMETERS.md`). `otpl/client_settings.py` `board()` lays out each setting, the pages that use it and what a tried
+  value changes, page by page (the journey's steps, no render). Kept values are in the browser, `details[id].settings`:
+  `benchmark_id` for all their reports, `activity-statement:frequency` for one (`estate.run_params`, mirrored in `clientModel.runSettings`: change both).
+  Trying is always apart from keeping. Everything that makes a deck for a client uses `run_params`. A kept value is used the next time their reports run; **not built:** a start date for it, approval, saving on the server.
+  - A setting's name in the UI comes from the server a moment later; a dropdown shows the draft at once (`at` in `ClientSettings.tsx`), or a
+    second click lands on the old value.
+
+- **Who gets a report** (Reports) is `web/src/ReportClients.tsx` on
   `POST /api/reports/usage` and `/api/reports/clients` (`estate.usage`, `estate.receivers`): counting, breakdown and paging
   happen on the server. They are POST because details and assignments are kept in the browser and sent along.
   A breakdown counts what the other filters leave, so a number is what clicking it shows. Clients who moved to a version of
@@ -295,9 +304,9 @@ report (the deck open in the editor) or for a client (the demo inventory).
   a slide can later be lent to another report. New, so no client receives them yet.
 - **Client request flow** (`docs/ONBOARDING-FLOW.md`; the product owner said to build the comparison): read the
   client's sample, match it page by page to our reports, start from the closest, build only what's new. **Step 1 is
-  built** ("From a client's sample"): `otpl/compare.py` (matching, `suggest`), `otpl/api_requests.py` (`/api/requests/*`),
+  built** ("They sent a sample"): `otpl/compare.py` (matching, `suggest`), `otpl/api_requests.py` (`/api/requests/*`),
   `otpl/sample_requests.py` (made-up samples), UI `web/src/Compare.tsx`, `compareModel.ts`. **Not built:** the
-  stop on typed values, one door for requests, library reports instead of the demo ones.
+  stop on typed values, library reports instead of the demo ones.
   - **First decision** (`firstLook`, `decideKind` in `compareModel.ts`): close enough to a standard report, or custom, decided
     before any page. The product owner's three kinds: **standard** (some pages may be turned off; that is not a kind of its own), **standard with inserts**, **custom** with the standard cover, contents and disclosures. Use these words.
   - The comparison lives in `App` state: it survives opening a report, not a reload. The sample is never stored.
@@ -325,8 +334,6 @@ report (the deck open in the editor) or for a client (the demo inventory).
 - **Gotchas:**
   - A report opened from the inventory has `inventory-data.xlsx` as its workbook. The report path offers new
     clients only then, because the sample workbook doesn't have them.
-  - The home page's "for a client" preference is cleared when a report is opened, or coming back would snap to
-    the client start.
 - **Not real yet:** assigning, scheduling and "Approve" are prototype buttons. Nothing is saved. The next step
   is to move the inventory onto the library (versions and client pins).
 

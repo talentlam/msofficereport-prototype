@@ -88,7 +88,8 @@ Rules of the road:
 - **Names** are letters, digits and `_` (SQL reads them as `:name`; no dots).
 - **Input types:** `text`, `date` (YYYY-MM-DD), `number`, `bool`, or a list of choices (matched ignoring case).
   A bare value (`portfolio_id: GBP`) is a configured text parameter with that example: older bindings still work.
-- **The run sets configured parameters only.** Setting a looked-up or computed one is an error: the rule owns it.
+- **The run sets configured parameters**, and a looked-up one only if it says what can be chosen (`choose_from`, below).
+  Setting any other looked-up or computed one is an error: the rule owns it.
   Names the run sends that the bindings don't declare are kept as given (configured).
 - **Order** comes from the dependencies, not the order in the file: a lookup may use a computed value and the other
   way round. A loop is refused with its path (`a → b → c → a`).
@@ -96,6 +97,12 @@ Rules of the road:
   SQL: the project's "no business calculations in the presentation layer" rule.
 - **Dates stay dates.** How they look is the placeholder's format (`{{period.end|date:%B %d, %Y}}`), not a
   formula: there is no TEXT() function.
+- **For people:** `label: Benchmark` is the name shown; `set_by: client | report | run` says who decides it: the client's record, the
+  report itself, or the schedule. Both are optional and change no value.
+- **A looked-up value a client may choose otherwise:** `choose_from: {table: benchmarks, value: benchmark_id, label: name, shows: benchmark}`.
+  The lookup still gives the value on record; a value sent by the run wins and is traced as "chosen". `value` and `label` are columns
+  of the table. `shows` (optional) is the column other tables hold its name in: a page that reads the name from there, not through the
+  parameter, won't follow the choice, and the client's page says so.
 - **Lookups must find one row.** Two rows means the validity dates overlap: an error naming the values used.
 - **Any other lookup query:** `lookup: {query: "SELECT x FROM t WHERE id = :portfolio_id"}` (first column of the
   one row it returns; `source:` picks a data source as in `fields:`).
@@ -150,6 +157,9 @@ connection: a callable `(lookup spec, {argument: value}) -> value` passed to `re
 query, parameter, fixed, typed in the Form), 5 render (runs it for real). Click anything for its trace: from the run
 settings, through every lookup and query, into the JSON. A problem shows where it happens and on everything
 downstream, in words.
+
+Opened for a client, it runs with that client's settings (kept on their page under Clients) and says whose they are. The same
+values seen from the client, with the pages each one decides, are **Clients → Their settings** (`otpl/client_settings.py`).
 
 **Parameters** is step 2 in detail:
 

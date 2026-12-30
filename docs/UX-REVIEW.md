@@ -1,5 +1,9 @@
 # UX review: from a report to its data (and from a client to reports)
 
+> **Since then:** the starts described here were merged into Home, Clients, Reports and Shared pages, by what is being changed, and
+> the client's path gained "Their settings". Prototype A is the default; B and C are "Other ways to see this" below it.
+> See section 14a and 14b of `docs/FEATURES.md`. The rest of this page is the review as it was written.
+
 The app has gained many features: slots, placeholders, the data contract, parameters, SQL bindings, the data
 journey, the library and production runs. This review asks whether a business user can still follow the path
 

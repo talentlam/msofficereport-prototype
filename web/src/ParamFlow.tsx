@@ -14,7 +14,7 @@ const COLS = [
 
 const ORIGIN: Record<string, string> = { run: "from the run", example: "example value", formula: "formula", lookup: "lookup", missing: "no value" };
 
-export function ParamFlow({ bindings, dataWb }: { bindings: string; dataWb: File | null }) {
+export function ParamFlow({ bindings, dataWb, base }: { bindings: string; dataWb: File | null; base?: Record<string, string> }) {
   const [tryWith, setTryWith] = useState<Record<string, string>>({});
   const [res, setRes] = useState<{ params: Json[]; problems: Json[]; ok: boolean } | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -23,13 +23,13 @@ export function ParamFlow({ bindings, dataWb }: { bindings: string; dataWb: File
   useEffect(() => {
     let live = true;
     const t = setTimeout(() => {
-      const config = Object.fromEntries(Object.entries(tryWith).filter(([, v]) => v !== ""));
+      const config = Object.fromEntries(Object.entries({ ...base, ...tryWith }).filter(([, v]) => v !== ""));
       postForm("/api/params/resolve", { bindings, params: JSON.stringify(config), data: dataWb ?? undefined })
         .then((r) => { if (live) { setRes(r); setErr(null); } })
         .catch((e) => { if (live) setErr(String((e as Error).message ?? e)); });
     }, 300);
     return () => { live = false; clearTimeout(t); };
-  }, [bindings, dataWb, JSON.stringify(tryWith)]);
+  }, [bindings, dataWb, JSON.stringify([base, tryWith])]);
 
   const params: Json[] = res?.params ?? [];
   const byName = useMemo(() => Object.fromEntries(params.map((p) => [p.name, p])), [params]);
@@ -80,13 +80,13 @@ export function ParamFlow({ bindings, dataWb }: { bindings: string; dataWb: File
           <b>Try with</b>
           {configured.map((p) => {
             const v = tryWith[p.name] ?? "";
-            const ph = p.example === null || p.example === undefined ? "" : String(p.example);
+            const ph = base?.[p.name] ?? (p.example === null || p.example === undefined ? "" : String(p.example));
             const set = (x: string) => setTryWith({ ...tryWith, [p.name]: x });
             return (
               <label key={p.name} className="inline">{p.name}{" "}
                 {Array.isArray(p.input) ? (
                   <select value={v} onChange={(e) => set(e.target.value)} aria-label={`Try ${p.name}`}>
-                    <option value="">{ph ? `${ph} (example)` : "—"}</option>
+                    <option value="">{ph ? `${ph}${base?.[p.name] ? "" : " (example)"}` : "—"}</option>
                     {p.input.map((o: string) => <option key={o} value={o}>{o}</option>)}
                   </select>
                 ) : (
@@ -96,7 +96,7 @@ export function ParamFlow({ bindings, dataWb }: { bindings: string; dataWb: File
               </label>
             );
           })}
-          {Object.keys(tryWith).length > 0 && <button className="link" onClick={() => setTryWith({})}>back to examples</button>}
+          {Object.keys(tryWith).length > 0 && <button className="link" onClick={() => setTryWith({})}>{base?.portfolio_id ? "back to theirs" : "back to examples"}</button>}
           {!dataWb && <span className="muted">Lookups need the data workbook (load the sample or upload one).</span>}
         </div>
       )}

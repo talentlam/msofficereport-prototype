@@ -9,10 +9,11 @@ import { draftsFor, type Graph, kindWord, lineage, type Step, type Target, upstr
 
 type Filter = "all" | "attention" | "steps";
 
-export function DagPull({ manifest, bindings, setBindings, dataWb, payload }: {
+export function DagPull({ base, manifest, bindings, setBindings, dataWb, payload }: { base?: Settings;
   manifest: Json; bindings: string; setBindings: (b: string) => void; dataWb: File | null; payload: Json;
 }) {
-  const [settings, setSettings] = useState<Settings>({});
+  const [tried, setSettings] = useState<Settings>({});
+  const settings = useMemo(() => ({ ...base, ...tried }), [base, tried]);
   const { graph, catalog, err, busy } = useGraph(manifest, bindings, dataWb, payload, settings);
   const [sel, setSel] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");

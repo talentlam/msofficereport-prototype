@@ -1,5 +1,7 @@
 # When a client asks for a report: reuse one of ours, or start from their sample?
 
+> **Since then:** both are under **Clients**: a client's page starts from our reports, with "They sent a sample" beside it.
+
 ## 1. Pros and cons, written before building anything
 Two ways exist in the app today, and they don't know about each other.
 

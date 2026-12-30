@@ -9,7 +9,7 @@ export type JNode = {
   value?: unknown; origin?: string; how?: string; sql?: string; status: string; error?: string | null; note?: string | null;
   depends?: string[]; lookup?: string | null; reads?: string[]; rows?: number | null; feeds?: string[]; source?: string;
   output?: unknown; required?: boolean; from_settings?: string[]; reaches?: string[]; description?: string;
-  input?: unknown; example?: unknown; shape?: string; rule?: { kind: string; field?: string; column?: string } | null;
+  input?: unknown; label?: string; set_by?: "client" | "report" | "run"; options?: { value: string; label: string }[]; example?: unknown; shape?: string; rule?: { kind: string; field?: string; column?: string } | null;
 };
 export type JEdge = { from: string; to: string };
 

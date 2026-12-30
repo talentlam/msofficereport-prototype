@@ -10,7 +10,8 @@ export type Doc = { pages: Page[] };
 export type FieldDef = { label: string; about: "client" | "report"; words: string; values: string[] };
 export type Client = { id: string; name: string; region: string | null; type: string | null; holds: string[]; reports: string[]; like: string; new: boolean;
   off?: Record<string, number[]>; // pages switched off for them, by report
-  inserts?: Record<string, Insert[]> }; // pages of their own put into a standard report, by report
+  inserts?: Record<string, Insert[]>; // pages of their own put into a standard report, by report
+  settings?: Record<string, string> }; // chosen for them instead of what is on record: {parameter: value} or {"report:parameter": value}
 export type Group = { key: string; report: string; report_name: string; clients: number; sample: { id: string; name: string }[]; like?: string;
   changes: { what: string; how: string; name: string }[]; pages: string[]; off?: number[]; inserts?: string[] };
 export type Impact = { on: string; clients: number; decks: number; all_clients: number; reports: { slug: string; name: string; kind: string; clients: number }[];

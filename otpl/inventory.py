@@ -44,15 +44,21 @@ CLIENTS: list[dict[str, Any]] = [
     {"id": "CPF", "client": "Contoso Pension Fund", "name": "Contoso Liability-Driven Portfolio", "segment": "Pension", "new": True,
      "like": "GGP", "benchmark": "BM-GROWTH", "tables": ["portfolios", "allocation", "holdings", "performance", "returns", "bonds"]},
     {"id": "FCT", "client": "Fabrikam Charitable Trust", "name": "Fabrikam Endowment Portfolio", "segment": "Foundation", "new": True,
-     "like": "GBP", "benchmark": None, "tables": ["portfolios", "allocation", "transactions", "commentary", "ledger", "lots", "tax_lots", "fees", *(t for t in PACK_TABLES if t.startswith("e") and t != "equity_facts")]},
+     "like": "GBP", "benchmark": None, "tables": ["portfolios", "allocation", "performance", "returns", "transactions", "commentary", "ledger", "lots", "tax_lots", "fees", *(t for t in PACK_TABLES if t.startswith("e") and t != "equity_facts")]},
 ]
 
 
 def client(cid: str) -> dict:
-    for c in CLIENTS:
-        if c["id"] == cid:
-            return c
-    raise KeyError(f"no client '{cid}' (one of: {', '.join(c['id'] for c in CLIENTS)})")
+    """A demo client by id: {id, client, name, segment, new, like}. The made-up ones have a borrowed portfolio."""
+    from . import estate
+
+    known = next((c for c in CLIENTS if c["id"] == cid), None)
+    if known:
+        return known
+    c = estate.client(cid)
+    if c is None:
+        raise KeyError(f"no client '{cid}'")
+    return {"id": cid, "client": c["name"], "name": next(x["name"] for x in CLIENTS if x["id"] == c["like"]), "segment": c["type"], "new": False, "like": c["like"]}
 
 
 @functools.lru_cache(maxsize=1)
@@ -70,9 +76,14 @@ def bindings(slug: str | None = None) -> str:
     from . import packs
     from .sample import SAMPLE_BINDINGS
 
-    if slug in PACKS:
-        return packs.bindings(slug)
-    return SAMPLE_BINDINGS.split("  disclosures:\n")[0]
+    text = packs.bindings(slug) if slug in PACKS else SAMPLE_BINDINGS.split("  disclosures:\n")[0]
+    return re.sub(r"example: quarterly\b", f"example: {frequency(slug)}", text, count=1)
+
+
+def frequency(slug: str | None) -> str:
+    """How often a report goes out unless a client asks otherwise: a monthly statement covers a month."""
+    cadence = next((r["cadence"] for r in REPORTS if r["slug"] == slug), "Quarterly")
+    return cadence.lower().replace("-", "")
 
 
 def shared_pages(m: dict, name: str, cover: str) -> dict:
@@ -164,14 +175,24 @@ def _no_rows(out: Any) -> bool:
         set(r) <= {"row_type"} or r.get("row_type") in ("total", "subtotal") for r in sample))
 
 
-@functools.lru_cache(maxsize=64)
-def readiness(slug: str, cid: str) -> dict:
-    """How much of this report the client's data fills: {ready, total, percent, gaps: [{field, label, why, tables}]}."""
+def readiness(slug: str, cid: str, settings: dict | None = None) -> dict:
+    """How much of this report the client's data fills: {ready, total, percent, gaps: [{field, label, why, tables}]}.
+    `settings`: what was chosen for them (otpl/estate.py run_params)."""
+    from .estate import client as estate_client, run_params
+
+    c = {**(estate_client(cid) or {"id": cid}), "settings": settings or {}}
+    return _readiness(slug, tuple(sorted(run_params(c, slug).items())))
+
+
+@functools.lru_cache(maxsize=256)
+def _readiness(slug: str, params: tuple) -> dict:
+    from .estate import has_rows
     from .pipeline import journey
 
     r = report(slug)
     m = Manifest.model_validate(r["manifest"])
-    j = journey(m, bindings(slug), workbook(), params={"portfolio_id": cid})
+    j = journey(m, bindings(slug), workbook(), params=dict(params))
+    pid = dict(params)["portfolio_id"]
     fields = [n for n in j["nodes"] if n["id"].startswith("f:") and n.get("required", True)]
     gaps, needs = [], []
     for n in fields:
@@ -180,7 +201,8 @@ def readiness(slug: str, cid: str) -> dict:
         ok = n.get("status") == "ok" and not _no_rows(n.get("output"))
         sources = tables or (["client settings"] if rule.get("kind") == "param" else ["typed in"])
         # what to fix: a failure caused by a missing client setting (the benchmark) is fixed there, not in its table
-        fix = ["client settings"] if not ok and "benchmark" in str(n.get("error") or "").lower() else sources
+        # (and, when its table has nothing for them either, there too: both are asked for at once)
+        fix = ["client settings", *(t for t in tables if not has_rows(t, pid))] if not ok and "benchmark" in str(n.get("error") or "").lower() else sources
         needs.append({"field": n["name"], "label": _label(n["name"], m), "kind": n.get("kind"), "sources": sources,
                       "fix": fix, "ok": ok})
         if ok:
@@ -212,13 +234,16 @@ def inventory() -> dict:
     return {"reports": reports, "clients": [{k: c[k] for k in ("id", "client", "name", "segment", "new")} for c in CLIENTS]}
 
 
-def recommend(cid: str) -> dict:
+def recommend(cid: str, settings: dict | None = None) -> dict:
     """Every inventory report ranked for this client: data readiness first, then what similar clients receive."""
+    from .estate import client as estate_client
+
     c = client(cid)
+    gets = (estate_client(cid) or {}).get("reports") or []
     peers = {p["id"]: p for p in CLIENTS if p["id"] != cid}
     items = []
     for spec in REPORTS:
-        rd = readiness(spec["slug"], cid)
+        rd = readiness(spec["slug"], cid, settings)
         same = [peers[p]["client"] for p in spec["used_by"] if p in peers and peers[p]["segment"] == c["segment"]]
         others = [peers[p]["client"] for p in spec["used_by"] if p in peers and peers[p]["segment"] != c["segment"]]
         reasons = []
@@ -236,6 +261,6 @@ def recommend(cid: str) -> dict:
         verdict = "ready" if rd["percent"] == 100 else "gaps" if rd["percent"] >= 60 else "missing"
         items.append({"slug": spec["slug"], "name": spec["name"], "purpose": spec["purpose"], "cadence": spec["cadence"],
                       "readiness": rd, "peers_same": same, "peers_other": others, "reasons": reasons,
-                      "score": round(score, 3), "verdict": verdict, "current": cid in spec["used_by"]})
+                      "score": round(score, 3), "verdict": verdict, "current": cid in spec["used_by"] or spec["slug"] in gets})
     items.sort(key=lambda x: (-x["score"], x["name"]))
     return {"client": {k: c[k] for k in ("id", "client", "name", "segment", "new")}, "items": items}

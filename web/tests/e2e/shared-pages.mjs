@@ -64,6 +64,7 @@ try {
     }),
 
     check("a standard report changed for one client becomes that client's own report; everyone else keeps theirs", async (page) => {
+      await page.getByRole("button", { name: "Choose a report" }).click();
       await page.getByRole("button", { name: "Open Quarterly investment report" }).click();
       await page.getByText("5,000 clients receive it").waitFor();
       await page.locator('input[value="Top 10 holdings"]').first().fill("Largest holdings");
@@ -99,8 +100,8 @@ try {
     }),
 
     check("setting up a client: a missing detail holds the decks back until it is filled in", async (page) => {
-      await page.getByRole("button", { name: "Set up reports for a client" }).click();
-      await page.getByLabel("Client").first().selectOption("CPF");
+      await page.getByRole("button", { name: "New clients" }).click();
+      await page.getByRole("button", { name: /^Contoso Pension Fund/ }).click();
       await page.getByRole("button", { name: /Use these/ }).click();
       const region = page.getByLabel("Region");
       await region.waitFor();
@@ -108,7 +109,7 @@ try {
       await region.selectOption("UK");
       await page.getByText("UK and EU clients").waitFor(); // the rule decides at once, in view
       await page.getByRole("button", { name: /^Next: / }).click();
-      await page.getByRole("button", { name: "Open in the editor" }).first().waitFor();
+      await page.getByRole("button", { name: /^Open .* for Contoso/ }).first().waitFor();
     }),
   ]);
 

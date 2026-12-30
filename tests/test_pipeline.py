@@ -2,6 +2,7 @@
 with every value traced back to the run settings it comes from; and /api/run, the same pipeline for real."""
 from __future__ import annotations
 
+import re
 import base64
 import io
 import json
@@ -186,9 +187,7 @@ def test_mapping_a_field_to_a_parameter_and_the_endpoint():
 
 
 # ---- steps added from the Data journey prototypes (bindings_edit.set_param, POST /api/bindings/param)
-DROP_BENCHMARK = SAMPLE_BINDINGS.replace(
-    "  benchmark_id:\n    lookup: {table: portfolio_benchmarks, match: {portfolio_id: portfolio_id}, in_force_on: as_of, column: benchmark_id}\n"
-    "    description: The benchmark in force for this portfolio on the report date\n", "")
+DROP_BENCHMARK = re.sub(r"  benchmark_id:\n(    .*\n)+", "", SAMPLE_BINDINGS, count=1)
 
 
 def test_a_step_that_feeds_other_steps_but_not_the_report_can_be_added():

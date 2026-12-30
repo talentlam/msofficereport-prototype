@@ -213,7 +213,7 @@ def test_flow_shows_sql_and_report_use():
     assert f["as_of"]["used_by"]["report"] == ["period.end"] and "transactions" in f["as_of"]["used_by"]["sql"]
     assert f["as_of"]["used_by"]["params"] == ["start_date", "ytd_start", "benchmark_id"]
     assert f["start_date"]["used_by"] == {"sql": ["transactions"], "report": [], "params": []}
-    assert f["benchmark_id"]["used_by"]["sql"] == ["returns"]
+    assert f["benchmark_id"]["used_by"]["sql"] == ["performance_chart", "returns"]
     assert f["portfolio_id"]["kind"] == "configured" and len(f["portfolio_id"]["used_by"]["sql"]) > 10
 
 

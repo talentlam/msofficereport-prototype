@@ -4,7 +4,7 @@ import { getJson, Json, postForm, postJson } from "./api";
 import { Badge } from "./components";
 import { ClientSearch } from "./SharedParts";
 import { CoverThumb } from "./SharedArea";
-import { Client, day, inForce, Origin, ownReports, plural, Release, scheduled, suggestStart } from "./sharedModel";
+import { Client, day, inForce, Origin, plural, Release, scheduled, suggestStart } from "./sharedModel";
 import type { SharedStore, Viewer } from "./useShared";
 import { ClientPages } from "./ClientPages";
 import { difference, standardOf, type ReportPage } from "./pagesModel";
@@ -25,7 +25,7 @@ export function useResolved(manifest: Json, store: SharedStore, viewer: Viewer, 
 }
 
 /** Always in view while working on a report: what it is, who gets it, and whose deck (on which day) the previews show. */
-export function ReportBar({ origin, edited, store, viewer, setClient, setOn, release, versions, goRelease, openVersion, leave, seeClients, pages, setMine }: { origin: Origin; edited: boolean; store: SharedStore; viewer: Viewer;
+export function ReportBar({ origin, edited, store, viewer, setClient, setOn, release, versions, goRelease, openVersion, leave, seeClients, toClient, pages, setMine }: { toClient: (id: string) => void; origin: Origin; edited: boolean; store: SharedStore; viewer: Viewer;
   setClient: (c: Client) => void; setOn: (d: string) => void; release: boolean; versions: Release[]; goRelease: () => void; openVersion: (v: number) => void; leave: () => void; seeClients: (key: string) => void; pages: ReportPage[]; setMine: (d: Partial<Client>) => void }) {
   const [picking, setPicking] = useState(false);
   const std = standardOf(origin), c = viewer.client;
@@ -43,29 +43,11 @@ export function ReportBar({ origin, edited, store, viewer, setClient, setOn, rel
         <span>Preview for</span><ClientSearch label="Preview for" value={viewer.client} onPick={setClient} report={origin.slug ?? undefined} />
         <label className="inline">going out on <input type="date" aria-label="Going out on" value={viewer.on} onChange={(e) => e.target.value && setOn(e.target.value)} /></label>
         <button className={edited || origin.kind === "new" ? "" : "secondary"} onClick={goRelease}>{own ? "Start sending it" : origin.kind === "new" ? "Choose who receives it" : edited ? "Release the changes" : "Who gets it"}</button>
-        {std && c && <span>{diff ? <b>{diff.replace(/^./, (x) => x.toUpperCase())}</b> : "All pages"} <button className="link small" aria-expanded={picking} onClick={() => setPicking(!picking)}>{picking ? "Done" : "Change pages"}</button></span>}
+        {std && c && <span>{diff ? <b>{diff.replace(/^./, (x) => x.toUpperCase())}</b> : "All pages"} <button className="link small" aria-expanded={picking} onClick={() => setPicking(!picking)}>{picking ? "Done" : "Change pages"}</button> <button className="link small" onClick={() => toClient(c.id)}>Their settings</button></span>}
       </div>}
       {!release && picking && std && c && <ClientPages client={c.id} report={std} pages={pages} off={off} inserts={inserts} who={c.name} set={(d) => setMine({ ...(d.off && { off: { ...c.off, [std]: d.off } }), ...(d.inserts && { inserts: { ...c.inserts, [std]: d.inserts } }) })} />}
     </section>
   );
-}
-
-/** The way in to a report clients already get: what it is and how many a change would reach. */
-export function LiveReports({ open, openOwn, releases, today, seeClients }: { open: (slug: string) => void; openOwn: (key: string) => void; seeClients: (key: string) => void; releases: Record<string, Release[]>; today: string }) {
-  const [list, setList] = useState<Json[]>([]);
-  useEffect(() => { let live = true; getJson("/api/estate").then((r) => { if (live) setList(r.reports); }).catch(() => {}); return () => { live = false; }; }, []);
-  if (!list.length) return null;
-  const last = (k: string) => [...(releases[k] ?? [])].sort((a, b) => b.v - a.v)[0];
-  const own = ownReports(releases);
-  const rows = [...list.map((r) => ({ key: r.slug as string, name: r.name as string, kind: r.kind as string, clients: r.clients as number, next: last(r.slug), go: () => open(r.slug) })),
-    ...own.map(({ key: k, r }) => ({ key: k, name: r.report!.name, kind: r.report!.kind as string, clients: r.clients, next: r, go: () => openOwn(k) }))].sort((a, b) => b.clients - a.clients);
-  return (<section className="card"><h2>Change a report clients already get</h2>
-    <p className="muted">Clients keep today's version until you release yours, on a day you choose.</p>
-    <table className="grid sp-live"><thead><tr><th>Report</th><th>Who gets it</th><th>Coming up</th><th></th></tr></thead><tbody>
-      {rows.map((r) => <tr key={r.key}><td><b>{r.name}</b></td><td><button className="link" aria-label={`See who gets ${r.name}`} onClick={() => seeClients(r.key)}>{plural(r.clients, "client")}</button> <Badge tone={r.kind === "standard" ? "info" : "neutral"}>{r.kind === "standard" ? "Standard" : "Custom"}</Badge></td>
-        <td className="small">{r.next && r.next.effective > today ? `Version ${r.next.v} starts ${day(r.next.effective)}` : ""}</td>
-        <td><button className="secondary small" aria-label={`Open ${r.name}`} onClick={r.go}>Open</button></td></tr>)}</tbody></table>
-    <p className="muted small">Made-up reports and clients. To change a cover or a disclosure in every report at once, use Shared pages.</p></section>);
 }
 
 type Found = { cover: { slide: number; slide_id: number; fields: Record<string, string>; not_carried: string[] } | null; contents: { slide: number; slide_id: number; automatic: boolean } | null;

@@ -13,7 +13,7 @@ Everything the prototype does today, and how to use each feature. For the archit
 4. Render                  → payload (JSON / Excel / SQL) → validate → fill → paginate → .pptx + report
 ```
 
-In the web UI, click **Load sample** to walk these four steps with a ready-made monthly review deck.
+In the web UI, click **Load the sample deck** on Home to walk these four steps with a ready-made monthly review deck.
 
 ---
 
@@ -671,15 +671,32 @@ The library (§13b) stores its metadata in Postgres when hosted. Template files 
 
 Locally, nothing is needed: the library uses SQLite at `.otpl/library.db` and files under `.otpl/objects/`.
 
-## 14b. Guided journeys (prototypes): from a report to its data, or from a client to reports
-**Guided journeys** in the menu (under Prototypes) walks a business user from a report to the data it needs (the
-mapping file) to where that data comes from. Pick where you start:
-- **From a report:** no client and no open deck needed. Pick one of the reports (each shows how many clients get it) to see
+## 14a. Where to start: one client, one report, or every report
+**Home** asks what you are changing. The same places are at the top of the menu on every screen:
+
+| You want to | Go to | Usually |
+|---|---|---|
+| Set up a client, or change what one gets | **Clients** (also: "They sent a sample") | Client onboarding, account managers |
+| Change a report for everyone who gets it, see who that is, or add a report from a PowerPoint | **Reports** | Report builders |
+| Change a cover or disclosure everywhere | **Shared pages** | Compliance, brand |
+
+**Load the sample deck** is there to look around. A report's own steps (Overview, Template, Data, Render, Release, Compare
+versions) are in the menu only while a report is open.
+
+## 14b. The two paths: a client, and a report
+Both have five steps and look alike. A client's changes less: which reports, their settings and pages, never the report itself.
+- **Their settings (step 2 of a client's path):** a report's parameters are the same for everyone; the values are the client's.
+  On the left: portfolio, benchmark, report date, region, client type, what they invest in. On the right: the pages of their reports, with the ones
+  that use the setting you point at. **Choose another benchmark** (or how often a report comes) and the pages that change say what changes ("11 figures",
+  "24 rows, was 11"); the others stay grey. **See … before and after** shows the slides side by side. Nothing is kept until **Keep for …**; **Put it back** undoes it.
+  API: `POST /api/clients/{id}/settings`.
+- **The data journey follows the client:** opened for a client (**See every step of …**, or **Preview for** in the bar), it runs with their settings
+  and says so. Values tried there can be kept for them too.
+- **Who gets a report (Reports):** no client and no open deck needed. Pick one of the reports (each shows how many clients get it) to see
   who they are: how many, by client type and region (click one to narrow the list), and a searchable list with what
   else each client gets. **See their deck** opens the report with that client's data. **Set it up for another client**
-  continues with that client, with the report ticked. Also on the home page (**See who gets a report**, or a report's client
-  count) and from an open report (its client count).
-- **From a client's sample:** add the PowerPoint a client sent (or try a made-up one). **The first decision** comes
+  continues with that client, with the report ticked. Also from an open report (its client count).
+- **They sent a sample (Clients):** add the PowerPoint a client sent (or try a made-up one). **The first decision** comes
   first: is one of our reports close enough, or is this a custom report? Then each page
   that isn't a clear match is shown beside the closest of our pages, with the columns both show and the ones not found on ours. For each: **Use ours**, **Use
   theirs** or **Leave out**. The clear matches are settled for you and can be changed. Any of our
@@ -708,18 +725,16 @@ mapping file) to where that data comes from. Pick where you start:
   data we have, matches it column by column and shows the first row for that client. Confirm it, choose something else, leave a
   column blank, pick only some rows, or say that a part stays as typed or comes off the page. Until each part is decided, only
   that client's deck is held back. Values are written the way theirs were ($, %, dates), with thousands and millions in full. **4 · Release** lists who has inserts and which need a look.
-- **The open report:** the deck in the editor and its data.
-- **For a client:** reports from the inventory, recommended by how much of each the client's data fills and
-  which similar clients receive it. The home page's **Set up reports for a client** goes straight here.
+- **An open report (Overview):** what is in it, the data it needs, where each field comes from and what each client sets, a check for one client, release.
+- **A client:** reports from the inventory, recommended by how much of each the client's data fills and
+  which similar clients receive it; then their settings, the data gaps, their deck, and the start.
 
-For a client or the open report, compare three ways of guiding:
-- **A · Checklist:** five steps, each opening the screen that does the work. For a client: pick the client,
-  choose reports (recommended ones ticked), close the gaps (grouped by what to fix, with the owner and a
-  copyable request), preview, assign.
-- **B · Connection map:** slides or reports → the mapping file → data sources. Red lines show what's missing
+**Other ways to see this, being tried out** (at the bottom of either path):
+- **Step by step** (the default): the five steps, each with the screen that does the work.
+- **Connection map:** slides or reports → the mapping file → data sources. Red lines show what's missing
   for the chosen client; "Only what's missing" is on by default. Point at a box to trace it, click to keep the
   trace.
-- **C · Assistant plan:** type what you need ("Set up quarterly reporting for Fabrikam Charitable Trust", "Why
+- **Assistant plan:** type what you need ("Set up quarterly reporting for Fabrikam Charitable Trust", "Why
   isn't Contoso Pension Fund's performance review ready?", "What does this report need?"). Simple rules read it
   today. The plan lists tasks with an owner (You, Assistant, Data team); nothing changes until you approve.
 
@@ -746,7 +761,7 @@ can't be edited there; the contents page is made from the report's sections.
   name and date into placeholders, and points out any paragraph the shared disclosures don't have ("Keep it" drafts it).
 - **4 · Release:** who gets the report, try it on their decks, start date. A change to a standard report goes to
   everyone (optionally a few clients first) or to some clients, who then get a custom report of their own.
-- **Onboarding a client** (Guided journeys): "Confirm the client's details" shows the disclosures they get and why.
+- **Onboarding a client** (Clients): "Their settings" shows the disclosures they get and why.
 
 API: `/api/shared`, `/api/shared/change`, `resolve`, `impact`, `reach`, `count`, `try`, `detect`, `page`;
 `/api/clients`, `/api/estate`, `/api/reports/usage` and `/api/reports/clients` (who gets a report; made-up clients). Renders take `shared` = `{client, on, trial, doc, report, details}`; a client's `off` = `{report: [slide ids]}`. Limits: §16.

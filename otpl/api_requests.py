@@ -159,7 +159,7 @@ async def assemble_ep(name: str = Form(..., description="What the report is call
     except (KeyError, ValueError, TypeError) as exc:
         raise HTTPException(400, str(exc)) from exc
     spec = yaml.safe_load(r["bindings"])
-    data = E.fill(spec, c.get("like") or c["id"])
+    data = E.fill(spec, E.run_params(c))
     if isinstance(data.get("client"), dict):
         data["client"]["name"] = c["name"]
     out = {"manifest": r["manifest"], "bindings": r["bindings"], "payload": data, "data_b64": base64.b64encode(workbook()).decode(), "todo": r["todo"],

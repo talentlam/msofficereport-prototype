@@ -220,8 +220,13 @@ def rule(part: dict, link: dict, has: list[str]) -> dict:
     if unknown := [v for v in _used(link) if v not in has]:
         raise ValueError(f"{table} has no column {', '.join(unknown)}")
     order = next((f"ORDER BY {_q(c)}" for c in ("sort", "rank") if c in has), "")
-    base = f"WITH d AS (SELECT *, ROW_NUMBER() OVER ({order}) AS \"_n\" FROM {_q(table)} WHERE portfolio_id = :portfolio_id)"
+    base = f"WITH d AS (SELECT *, ROW_NUMBER() OVER ({order}) AS \"_n\" FROM {_q(table)} WHERE {theirs(has)})"
     return _filled(part, link, base, lambda c: c, '"_n"', None)
+
+
+def theirs(has: list[str]) -> str:
+    """The rows of a table that are this client's; where it holds several benchmarks, only those of theirs."""
+    return "portfolio_id = :portfolio_id" + (" AND (benchmark_id IS NULL OR benchmark_id = :benchmark_id)" if "benchmark_id" in has else "")
 
 
 def usable(field: dict) -> bool:

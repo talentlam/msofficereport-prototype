@@ -1,14 +1,18 @@
-/** Guided journeys (prototypes to review): three ways to walk a business user from a report to the data it
- *  needs and where that data comes from (the mapping file is the link), from either start:
- *  - "From a report": the deck open in the editor (usually the sample), and its data journey.
- *  - "For a client": the report inventory, ranked for a client by how much of each report their data fills.
- *  A · Checklist, B · Connection map, C · Assistant plan. Everything here reads public /api endpoints. */
+/** The two onboarding paths and what leads into them:
+ *  - a client ("client"): choose their reports, their settings, close data gaps, check their deck, start sending.
+ *  - the open report ("report"): what's in it, the data it needs, where that comes from, check it for a client, release.
+ *  The same five steps from either side; a client changes less. Also "uses" (every report and who gets it) and "sample"
+ *  (a deck a client sent, beside our reports). Two other views of a path are kept as prototypes: a connection map and an
+ *  assistant plan. Everything here reads public /api endpoints. */
 import { useEffect, useMemo, useState } from "react";
 import { getJson, Json } from "./api";
 import { Badge } from "./components";
 import { useGraph } from "./DagShared";
 import { defaultChoice, fieldLabel, gapsAcross, Need, needsFromJourney, ownerOf, parseBrief, RecItem, slidesOf, SlideInfo, Source, sourceLabel, sourcesOf } from "./guidedModel";
 
+import { type Choice, runSettings } from "./clientModel";
+import { ClientSettings } from "./ClientSettings";
+import { ClientSearch } from "./SharedParts";
 import { ClientDetails, type Resolved, WhyList } from "./ReportShared";
 import { type Client as ClientFacts, day, plural, suggestStart } from "./sharedModel";
 import type { SharedStore } from "./useShared";
@@ -21,8 +25,9 @@ import type { Compared } from "./compareModel";
 import { postJson } from "./api";
 
 type Go = (step: string, sub?: string) => void;
-export type GuidedProps = { prefer?: { start: Start; report?: string; n: number } | null; manifest: Json; analysis: Json; bindings: string; dataWb: File | null; payload: Json; deckName?: string;
-  loadSample: () => Promise<void>; openReport: (slug: string, clientName?: string, clientId?: string) => Promise<void>; openOwn: (key: string) => void; compared: Compared | null; setCompared: (c: Compared | null) => void; makeOwn: (r: OwnReport) => Promise<void>; go: Go; store: SharedStore;
+export type GuidedProps = { start: Start; cid: string; setCid: (id: string) => void; uses: string; setUses: (key: string) => void; /** whose deck the previews show, and which of our reports is open */ client: ClientFacts | null; slug?: string; newReport?: React.ReactNode;
+  setSettings: (id: string, s: Choice) => void; manifest: Json; analysis: Json; bindings: string; dataWb: File | null; payload: Json; deckName?: string;
+  openReport: (slug: string, clientName?: string, clientId?: string, to?: "journey") => Promise<void>; openOwn: (key: string) => void; compared: Compared | null; setCompared: (c: Compared | null) => void; makeOwn: (r: OwnReport) => Promise<void>; go: Go; store: SharedStore;
   addWording: (c: ClientFacts, on: string, reports: string[]) => void };
 type Client = { id: string; client: string; name: string; segment: string; new: boolean };
 type Inventory = { reports: { slug: string; name: string; purpose: string; cadence: string; used_by: string[]; slides: string[]; pages: ReportPage[]; fields: number }[]; clients: Client[] };
@@ -30,7 +35,7 @@ type Proto = "A" | "B" | "C";
 /** Where you start: "uses" one of our reports and who gets it, "sample" a deck a client sent, compared with our reports, "client" a client and what they could get, "report" the open deck and its data. */
 export type Start = "uses" | "sample" | "client" | "report";
 
-function useStored<T extends string>(key: string, initial: T): [T, (v: T) => void] {
+export function useStored<T extends string>(key: string, initial: T): [T, (v: T) => void] {
   const [v, setV] = useState<T>(() => { try { return (localStorage.getItem(key) as T) || initial; } catch { return initial; } });
   return [v, (x: T) => { setV(x); try { localStorage.setItem(key, x); } catch { /* private mode */ } }];
 }
@@ -42,21 +47,24 @@ function useInventory() {
   return { inv, err };
 }
 
-function useRecommend(cid: string | null) {
+function useRecommend(cid: string | null, settings?: Choice) {
   const [res, setRes] = useState<{ client: Client; items: RecItem[] } | null>(null);
+  const [facts, setFacts] = useState<ClientFacts | null>(null);
   const [busy, setBusy] = useState(false);
+  const chosen = JSON.stringify(settings ?? {});
   useEffect(() => {
     if (!cid) return;
     let live = true; setBusy(true);
-    getJson(`/api/demo/recommend/${cid}`).then((r) => { if (live) setRes(r); }).catch(() => { if (live) setRes(null); }).finally(() => { if (live) setBusy(false); });
+    getJson(`/api/demo/recommend/${encodeURIComponent(cid)}?settings=${encodeURIComponent(chosen)}`).then((r) => { if (live) setRes(r); }).catch(() => { if (live) setRes(null); }).finally(() => { if (live) setBusy(false); });
     return () => { live = false; };
-  }, [cid]);
-  return { rec: res && res.client.id === cid ? res : null, busy };
+  }, [cid, chosen]);
+  useEffect(() => { let live = true; setFacts(null); if (cid) getJson(`/api/clients/${encodeURIComponent(cid)}`).then((x) => { if (live) setFacts(x); }).catch(() => {}); return () => { live = false; }; }, [cid]);
+  return { rec: res && res.client.id === cid ? res : null, busy, facts };
 }
 
-/** The open deck's needs: its fields, the slides they are on, where each comes from, filled or not for a client. */
-function useDeckNeeds(p: GuidedProps, cid: string) {
-  const settings = useMemo<Record<string, string>>(() => (cid ? { portfolio_id: cid } : ({} as Record<string, string>)), [cid]);
+/** The open deck's needs: its fields, the slides they are on, where each comes from, filled or not for the client previewed. */
+function useDeckNeeds(p: GuidedProps) {
+  const settings = useMemo(() => runSettings(p.client, p.slug), [p.client, p.slug]);
   const { res, busy, err } = useGraph(p.manifest ?? { slots: [], tokens: [] }, p.bindings, p.dataWb, p.payload, settings);
   const slides = useMemo(() => slidesOf(p.analysis), [p.analysis]);
   const needs = useMemo<Need[]>(() => {
@@ -64,8 +72,13 @@ function useDeckNeeds(p: GuidedProps, cid: string) {
     const fields = p.manifest.fields ?? {};
     return needsFromJourney(res.nodes ?? [], slides, (res.catalog?.tables ?? []).map((t: Json) => t.name), (f) => fields[f]?.description || undefined);
   }, [res, slides, p.manifest]);
-  return { needs, slides, sources: useMemo(() => sourcesOf(needs), [needs]), busy, err };
+  const asked = useMemo<Asked[]>(() => ((res?.nodes ?? []) as Json[]).filter((n) => n.type === "param" && (n.set_by === "client" || n.set_by === "report") && n.reaches?.length).map((n) => ({ name: n.name, label: n.label ?? n.name, by: n.set_by,
+    value: n.options?.find((o: Json) => o.value === n.value)?.label ?? String(n.value ?? ""),
+    pages: slides.filter((x) => x.fields.some((f) => n.reaches.includes(f) || n.reaches.includes(`f:${f}`))).map((x) => x.title) })), [res, slides]);
+  return { needs, slides, asked, sources: useMemo(() => sourcesOf(needs), [needs]), busy, err };
 }
+/** What each client sets for this report, and the pages it decides. */
+type Asked = { name: string; label: string; by: "client" | "report"; value: string; pages: string[] };
 
 const KIND_WORD: Record<string, string> = { scalar: "value", table: "table", chart: "chart", rich_text: "text", text: "text", image: "picture" };
 function kindCounts(needs: Need[]): string {
@@ -85,84 +98,71 @@ function OwnerChip({ who }: { who: string }) {
 // ------------------------------------------------------------------------------------------------ the page
 export function GuidedStep(p: GuidedProps) {
   const [proto, setProto] = useStored<Proto>("otpl.gj.proto", "A");
-  const [startPref, setStart] = useStored<Start>("otpl.gj.start", "report");
-  const [uses, setUses] = useStored<string>("otpl.gj.uses", "");
-  useEffect(() => { if (p.prefer) { setStart(p.prefer.start); if (p.prefer.start === "uses") setUses(p.prefer.report ?? ""); } }, [p.prefer]); // eslint-disable-line react-hooks/exhaustive-deps
-  const start: Start = startPref === "report" && !p.manifest ? "uses" : startPref;
-  const [cid, setCid] = useStored<string>("otpl.gj.client", "");
-  const [tryCid, setTryCid] = useStored<string>("otpl.gj.try", "GBP");
+  const { start, cid, setCid } = p;
   const { inv, err } = useInventory();
-  const { rec, busy } = useRecommend(start === "client" && cid ? cid : null);
-  const tryOk = fromInventory(p) || !inv || inv.clients.some((x) => x.id === tryCid && !x.new);
-  const deck = useDeckNeeds(p, tryOk ? tryCid : "GBP");
-  const open = (slug: string, id: string) => { setTryCid(id); setStart("report"); void p.openReport(slug, clientName(inv, id), id); };
+  const { rec, busy, facts: base } = useRecommend(start === "client" && cid ? cid : null, p.store.details[cid]?.settings);
+  const deck = useDeckNeeds(p);
+  const [jump, setJump] = useState<{ key: string; n: number } | null>(null);
+  const open = (slug: string, id: string) => void p.openReport(slug, rec?.client.id === id ? rec.client.client : clientName(inv, id), id);
   /** From a report to setting it up for one more client: that report is ticked, the rest of the path is the client's. */
-  const setUp = (slug: string, id: string, mine?: { off: number[]; inserts: Insert[] }) => {
+  const setUp = async (slug: string, id: string, mine?: { off: number[]; inserts: Insert[] }) => {
     if (mine) p.store.setDetails(id, { off: { ...p.store.details[id]?.off, [slug]: mine.off }, inserts: { ...p.store.details[id]?.inserts, [slug]: mine.inserts } });
     try {
-      const k = `otpl.gj.chosen.${id}`, had = (localStorage.getItem(k) ?? "").split(",").filter(Boolean);
+      const k = `otpl.gj.chosen.${id}`, was = localStorage.getItem(k);
+      const had = was !== null ? was.split(",").filter(Boolean) : p.store.details[id]?.reports ?? (await getJson(`/api/clients/${id}`)).reports ?? [];
       localStorage.setItem(k, [...new Set([...had, slug])].join(",")); localStorage.setItem("otpl.gj.confirmed", "");
     } catch { /* private mode: they tick it themselves */ }
-    setProto("A"); setCid(id); setStart("client");
+    setProto("A"); setJump({ key: "reports", n: Date.now() }); setCid(id); p.go("clients");
   };
-  const ctx: Ctx = { p, inv, rec, busy, deck, cid, setCid, tryCid: tryOk ? tryCid : "GBP", setTryCid, start, open };
+  const ctx: Ctx = { p, inv, rec, busy, base, deck, cid, setCid, who: p.client?.name ?? "the example client", start, open, jump, toSettings: () => { setProto("A"); setJump({ key: "settings", n: Date.now() }); } };
+  const few = (inv?.clients ?? []).map((c) => ({ id: c.id, name: c.client }));
+  const known = rec && !few.some((c) => c.id === rec.client.id) ? [...few, { id: rec.client.id, name: rec.client.client }] : few;
+  const path = (<>
+    {proto === "A" && <Checklist {...ctx} />}
+    {proto === "B" && <ConnectionMap {...ctx} />}
+    {proto === "C" && <AssistantPlan {...ctx} />}
+    <div className="gj-other small"><span className="muted">Other ways to see this, being tried out:</span>
+      <span role="tablist" aria-label="Other views">{([["A", "Step by step"], ["B", "Connection map"], ["C", "Assistant plan"]] as const).map(([k, l]) => (
+        <button key={k} role="tab" aria-selected={proto === k} className={proto === k ? "tab on" : "tab"} onClick={() => setProto(k)}>{l}</button>))}</span></div>
+    {proto !== "A" && <ReviewNotes proto={proto} />}</>);
 
   return (
     <section className="card gj">
-      <div className="card-head">
-        <div>
-          <h2>Guided journeys <Badge tone="info">prototypes to review</Badge></h2>
-          <p className="muted small gj-lede">{start === "uses" ? <>Start from one of our reports: see <b>which clients get it</b>, look at any of their decks, or set it up for one more.</> : start === "sample" ? <>Start from what a client sent: compare it <b>page by page</b> with our reports, and build only what we don't have.</> : <>Three ways to walk from <b>a report</b> to <b>the data it needs</b> (the mapping file) to <b>where that data comes from</b>. Pick where you start, then compare the three.</>}</p>
-        </div>
-      </div>
-      <div className="gj-bar">
-        <div className="gj-start" role="radiogroup" aria-label="Where you start">
-          <button role="radio" aria-checked={start === "uses"} className={start === "uses" ? "on" : ""} onClick={() => { if (start === "uses") setUses(""); setStart("uses"); }}>
-            <b>From a report</b><small>see which clients get it</small></button>
-          <button role="radio" aria-checked={start === "sample"} className={start === "sample" ? "on" : ""} onClick={() => setStart("sample")}>
-            <b>From a client's sample</b><small>compare it with our reports</small></button>
-          <button role="radio" aria-checked={start === "client"} className={start === "client" ? "on" : ""} onClick={() => setStart("client")}>
-            <b>For a client</b><small>reports recommended from the inventory</small></button>
-          <button role="radio" aria-checked={start === "report"} className={start === "report" ? "on" : ""} onClick={() => setStart("report")} disabled={!p.manifest}
-            title={p.manifest ? undefined : "Open a report first (Load sample or Upload .pptx)"}>
-            <b>The open report</b><small>{p.manifest ? <>{p.deckName ?? "the deck in the editor"}: its data</> : "open a deck first"}</small></button>
-          {!p.manifest && start === "client" && <button className="secondary" onClick={p.loadSample}>Load the sample report</button>}
-        </div>
-        {start !== "uses" && start !== "sample" && <div className="tabs" role="tablist" aria-label="Prototype">
-          {([["A", "A · Checklist"], ["B", "B · Connection map"], ["C", "C · Assistant plan"]] as const).map(([k, l]) => (
-            <button key={k} role="tab" aria-selected={proto === k} className={proto === k ? "tab on" : "tab"} onClick={() => setProto(k)}>{l}</button>
-          ))}
-        </div>}
-      </div>
-      {err && <p className="bad small">The report inventory is not available: {err}</p>}
-      {start === "uses" ? <ReportClients store={p.store} picked={uses} pick={setUses} canSetUp={(inv?.clients ?? []).map((c) => ({ id: c.id, name: c.client }))} setUp={setUp}
-        pages={(slug) => inv?.reports.find((r) => r.slug === slug)?.pages ?? []} open={(slug, c) => void p.openReport(slug, c?.name, c?.id)} openOwn={p.openOwn} />
-        : start === "sample" ? <CompareStep value={p.compared} set={p.setCompared} clients={(inv?.clients ?? []).map((c) => ({ id: c.id, name: c.client }))} cid={cid} setCid={setCid} setUp={setUp}
-          reportName={(slug) => inv?.reports.find((r) => r.slug === slug)?.name ?? slug} makeOwn={p.makeOwn} /> : <>
-        {proto === "A" && <Checklist {...ctx} />}
-        {proto === "B" && <ConnectionMap {...ctx} />}
-        {proto === "C" && <AssistantPlan {...ctx} />}
-        <ReviewNotes proto={proto} /></>}
+      {err && <p className="bad small">The reports are not available: {err}</p>}
+      {start === "uses" && <><div className="card-head"><div><h2>Reports</h2><p className="muted small gj-lede">Open one to change it for every client who gets it, or see who they are. Clients keep today's version until you release yours, on a day you choose.</p></div>{p.newReport}</div>
+        <ReportClients store={p.store} picked={p.uses} pick={p.setUses} canSetUp={few} setUp={(s, id) => void setUp(s, id)}
+          pages={(slug) => inv?.reports.find((r) => r.slug === slug)?.pages ?? []} open={(slug, c) => void p.openReport(slug, c?.name, c?.id)} openOwn={p.openOwn} toClient={(id) => { setCid(id); p.go("clients"); }} /></>}
+      {start === "sample" && <><button className="link rc-back" onClick={() => { setCid(""); p.go("clients"); }}>‹ All clients</button><div className="card-head"><div><h2>What a client sent</h2>
+        <p className="muted small gj-lede">Compare it <b>page by page</b> with our reports, and build only what we don't have.</p></div></div>
+        <CompareStep value={p.compared} set={p.setCompared} clients={known} cid={cid} setCid={setCid} setUp={(s, id, m) => void setUp(s, id, m)}
+          reportName={(slug) => inv?.reports.find((r) => r.slug === slug)?.name ?? slug} makeOwn={p.makeOwn} /></>}
+      {start === "client" && !cid && <PickClient inv={inv} pick={(id) => { setJump(null); setCid(id); }} sample={() => p.go("sample")} />}
+      {start === "client" && cid && <>
+        <button className="link rc-back" onClick={() => setCid("")}>‹ All clients</button>
+        <div className="card-head"><div><h2>{rec?.client.client ?? "…"} {rec?.client.new && !base?.reports?.length && <Badge tone="info">new client</Badge>}</h2>
+          {rec && <p className="muted small gj-lede">{[rec.client.segment, p.store.details[cid]?.region ?? base?.region ?? "region not filled in", rec.client.name].filter(Boolean).join(" · ")}</p>}</div>
+          <button className="secondary" onClick={() => p.go("sample")}>They sent a sample</button></div>
+        {path}</>}
+      {start === "report" && <><div className="card-head"><div><h2>Overview of {p.deckName ?? "this report"}</h2><p className="muted small gj-lede">From the deck to the data it needs, to the first client who gets it. Change it here and it changes for every client.</p></div></div>{path}</>}
     </section>
   );
 }
 
-type Ctx = { p: GuidedProps; inv: Inventory | null; rec: { client: Client; items: RecItem[] } | null; busy: boolean;
-  deck: ReturnType<typeof useDeckNeeds>; cid: string; setCid: (v: string) => void; tryCid: string; setTryCid: (v: string) => void; start: Start; open: (slug: string, clientId: string) => void };
-
-function ClientPick({ inv, value, onChange, label = "Client", existingOnly }: { inv: Inventory | null; value: string; onChange: (v: string) => void; label?: string; existingOnly?: boolean }) {
-  const list = (inv?.clients ?? []).filter((c) => !existingOnly || !c.new);
-  return (
-    <label className="gj-client">{label}{" "}
-      <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>
-        {!value && <option value="">Choose a client…</option>}
-        {list.map((c) => <option key={c.id} value={c.id}>{c.client}{c.new ? " (new)" : ""}</option>)}
-      </select>
-    </label>
-  );
+/** Where work on a client begins: find them. New ones, who don't receive anything yet, are listed. */
+function PickClient({ inv, pick, sample }: { inv: Inventory | null; pick: (id: string) => void; sample: () => void }) {
+  const fresh = (inv?.clients ?? []).filter((c) => c.new);
+  return (<><div className="card-head"><div><h2>Clients</h2><p className="muted small gj-lede">Set up a new client, or change what one gets: their reports, their benchmark and other settings, the pages they see.</p></div></div>
+    <div className="row"><ClientSearch main label="Client" value={null} placeholder="Find a client" onPick={(c) => pick(c.id)} /></div>
+    {fresh.length > 0 && <><h3>New, not receiving anything yet</h3>
+      <ul className="gj-new">{fresh.map((c) => <li key={c.id}><button className="secondary" onClick={() => pick(c.id)}><b>{c.client}</b><small>{c.segment}</small></button></li>)}</ul></>}
+    <h3>They sent the report they want?</h3>
+    <p className="small">We compare it page by page with our reports first, so you only build what we don't have. <button className="link" onClick={sample}>Compare a client's sample</button></p>
+    <p className="muted small">Made-up clients.</p></>);
 }
-/** A report opened from the inventory comes with the inventory's workbook (every client, new ones included). */
-function fromInventory(p: GuidedProps) { return p.dataWb?.name === "inventory-data.xlsx"; }
+
+type Ctx = { p: GuidedProps; inv: Inventory | null; rec: { client: Client; items: RecItem[] } | null; busy: boolean;
+  deck: ReturnType<typeof useDeckNeeds>; cid: string; setCid: (v: string) => void; who: string; base: ClientFacts | null; start: Start; open: (slug: string, clientId: string) => void; jump: { key: string; n: number } | null; toSettings: () => void };
+
 function clientName(inv: Inventory | null, id: string) { return inv?.clients.find((c) => c.id === id)?.client ?? id; }
 
 // ------------------------------------------------------------------------------------------------ A · Checklist
@@ -170,14 +170,17 @@ type Milestone = { stay?: boolean; // filling it in doesn't close it: the result
   key: string; title: string; what: string; done: boolean; summary: React.ReactNode; body: React.ReactNode };
 
 function Checklist(c: Ctx) {
-  return c.start === "report" ? <MilestoneList key="report" items={reportMilestones(c)} /> : <ClientChecklist {...c} />;
+  return c.start === "report" ? <MilestoneList key="report" items={reportMilestones(c)} jump={c.jump} /> : <ClientChecklist {...c} />;
 }
 function ClientChecklist(c: Ctx) {
-  return <MilestoneList key="client" items={clientMilestones(c)} />;
+  const items = clientMilestones(c);
+  if (!c.rec || !c.base) return <p className="muted">Checking the data…</p>; // what's done depends on the client
+  return <MilestoneList key={c.cid} items={items} jump={c.jump} first={c.base.reports?.length ? "settings" : undefined} />;
 }
-function MilestoneList({ items }: { items: Milestone[] }) {
+function MilestoneList({ items, jump, first }: { items: Milestone[]; jump: Ctx["jump"]; first?: string }) {
   const firstOpen = items.findIndex((m) => !m.done);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(first ?? null);
+  useEffect(() => { if (jump && items.some((m) => m.key === jump.key)) setOpen(jump.key); }, [jump]); // eslint-disable-line react-hooks/exhaustive-deps
   const openKey = open ?? items[firstOpen === -1 ? items.length - 1 : firstOpen]?.key;
   const done = items.filter((m) => m.done).length;
   return (
@@ -211,7 +214,7 @@ function reportMilestones(c: Ctx): Milestone[] {
   const settings = needs.filter((n) => n.sources[0] === "client settings");
   const gaps = needs.filter((n) => !n.ok);
   const unplaced = needs.filter((n) => (n.slides ?? []).length === 0);
-  const who = clientName(c.inv, c.tryCid);
+  const who = c.who;
   return [
     { key: "report", title: "What's in the report", what: "The slides and the parts that change each period.", done: !!p.manifest,
       summary: <span className="muted small">{deck.slides.length} slides · {needs.length} parts change</span>,
@@ -236,23 +239,24 @@ function reportMilestones(c: Ctx): Milestone[] {
           ? <p className="small"><b>{typed.length} fields are typed in by hand</b> each run ({typed.map((n) => n.label).join(", ")}). Connect them to a table so the run fills them.</p>
           : <p className="small good">Every field is connected. A run for any client fills the whole report.</p>}
         {unplaced.length > 0 && <p className="muted small">Not on any slide (used by the cover, contents or a rule): {unplaced.map((n) => n.label).join(", ")}.</p>}
+        {deck.asked.length > 0 && <div className="gj-asked"><h4>What each client sets</h4><p className="small muted">The report is the same for everyone. These differ, and come from the client's own settings.</p>
+          <ul>{deck.asked.map((a) => <li key={a.name}><b>{a.label}</b> <span className="muted small">{a.pages.length === deck.slides.filter((x) => x.fields.length).length ? "every page with data" : a.pages.join(", ")}</span></li>)}</ul></div>}
         <div className="row"><button onClick={() => p.go("data", "journey")}>See the data journey</button><button className="secondary" onClick={() => p.go("data", "map")}>Connect field by field</button></div>
       </> },
-    { key: "try", title: "Try it for a client", what: "Run the connections for one client and see what comes back.", done: needs.length > 0 && gaps.length === 0,
+    { key: "try", title: "Check it for a client", what: "Their settings and their data in this report.", done: needs.length > 0 && gaps.length === 0,
       summary: <>{deck.busy ? <span className="muted small">checking…</span> : <Meter pct={needs.length ? Math.round(100 * (needs.length - gaps.length) / needs.length) : 0} />}</>,
       body: <>
-        <div className="row"><ClientPick inv={c.inv} value={c.tryCid} onChange={c.setTryCid} label="Try it for" existingOnly={!fromInventory(p)} />
-          {!fromInventory(p) && <span className="muted small">This deck's data workbook has the existing clients. New clients' data comes with a report opened <button className="link" onClick={() => c.p.go("guided-client")}>for a client</button>.</span>}</div>
+        {deck.asked.length > 0 && <p className="small"><b>{who}</b>: {deck.asked.map((a) => `${a.label.toLowerCase()} ${a.value || "not set up"}`).join(", ")}. {p.client && <button className="link" onClick={() => { c.toSettings(); c.setCid(p.client!.id); p.go("clients"); }}>Change their settings</button>} <span className="muted">Pick another client under “Preview for”.</span></p>}
         {gaps.length === 0
           ? <p className="small good">Everything comes back filled for {who}.</p>
           : <GapList gaps={gaps} who={who} />}
         <div className="row"><button onClick={() => p.go("render")}>Preview the deck</button></div>
       </> },
-    { key: "save", title: "Save and assign", what: "Save it to the library and say which clients receive it.", done: false,
-      summary: <span className="muted small">library</span>,
+    { key: "save", title: "Release it", what: "Choose who receives it, try it on their decks, pick the day it starts.", done: false,
+      summary: null,
       body: <>
-        <p className="small">Saving keeps a version you can test changes against. Pin the clients that receive it so the next new client gets it recommended.</p>
-        <div className="row"><button onClick={() => p.go("library")}>Open the library</button></div>
+        <p className="small">Clients keep today's version until that day.</p>
+        <div className="row"><button onClick={() => p.go("release")}>Choose who gets it</button><button className="secondary" onClick={() => p.go("library")}>Save a version in the library</button></div>
       </> },
   ];
 }
@@ -260,9 +264,12 @@ function reportMilestones(c: Ctx): Milestone[] {
 function clientMilestones(c: Ctx): Milestone[] {
   const { rec, inv } = c;
   const items = rec?.items ?? [];
-  const [chosen, setChosen] = useChosen(rec);
+  const now = c.p.store.details[c.cid]?.reports ?? c.base?.reports ?? []; // what they receive today
+  const [chosen, setChosen] = useChosen(rec, now, !!c.base);
   const [confirmedFor, setConfirmedFor] = useStored<string>("otpl.gj.confirmed", "");
-  const confirmed = !!rec && confirmedFor === rec.client.id;
+  const [checkedFor, setCheckedFor] = useStored<string>("otpl.gj.checked", "");
+  const same = now.length > 0 && items.every((i) => now.includes(i.slug) === chosen.has(i.slug));
+  const confirmed = !!rec && (confirmedFor === rec.client.id || same);
   const setConfirmed = (v: boolean) => setConfirmedFor(v && rec ? rec.client.id : "");
   const pagesFor = (slug: string) => inv?.reports.find((r) => r.slug === slug)?.pages ?? [];
   const offOf = c.p.store.details[rec?.client.id ?? ""]?.off ?? {};
@@ -271,57 +278,50 @@ function clientMilestones(c: Ctx): Milestone[] {
   const sel = items.filter((i) => chosen.has(i.slug)).map((i) => readyWithout(i, pagesFor(i.slug), offOf[i.slug]));
   const gaps = gapsAcross(sel);
   const waiting = sel.flatMap((i) => (insOf[i.slug] ?? []).filter((x) => !x.ready).map((x) => `${x.title} (${i.name})`));
-  const [assigned, setAssigned] = useState(false);
   const [first, setFirst] = useState(suggestStart(c.p.store.today)); // the first decks: shared pages are the ones in force that day
   const cl = rec?.client;
   const facts = useFacts(c.p.store, cl?.id ?? "", sel.map((i) => i.slug), first);
   const missing = facts.c ? [!facts.c.region && "region", !facts.c.type && "client type", !facts.c.holds?.length && "what they invest in"].filter(Boolean) as string[] : [];
-  const like = cl && !cl.new ? null : inv?.clients.find((x) => rec?.items.some((i) => i.peers_same.includes(x.client)));
+  const keep = (x: Choice) => { if (cl) c.p.setSettings(cl.id, x); };
+  const unset = gaps.some((g) => g.source === "client settings");
   return [
-    { key: "client", title: "Pick the client", what: "Who the reports are for.", done: !!cl,
-      summary: cl ? <span className="small"><b>{cl.client}</b> · {cl.segment}</span> : null,
-      body: <>
-        <div className="row"><ClientPick inv={inv} value={c.cid} onChange={c.setCid} /></div>
-        {cl && <p className="small">{cl.name} · {cl.segment}{cl.new ? <> · <Badge tone="info">new client</Badge></> : null}{like ? <> · similar clients: <b>{like.client}</b></> : null}</p>}
-      </> },
-    { key: "reports", title: "Choose reports", what: "Recommended from the inventory. Switch off a page this client doesn't want, or insert one of their own.", done: confirmed && sel.length > 0,
-      summary: c.busy ? <span className="muted small">checking the data…</span> : <span className="muted small">{sel.length} of {items.length} chosen</span>,
+    { key: "reports", title: "Choose their reports", what: "Our standard reports, the ones their data can fill first. Switch off a page they don't want, or insert one of their own.", done: confirmed && sel.length > 0,
+      summary: c.busy ? <span className="muted small">checking the data…</span> : <span className="muted small">{sel.length > 2 ? `${sel.length} of ${items.length} chosen` : sel.map((i) => i.name).join(", ")}</span>,
       body: <>
         <RecList client={cl?.id ?? ""} who={cl?.client ?? ""} pagesFor={pagesFor} off={offOf} inserts={insOf} set={(slug, d) => { if (cl) c.p.store.setDetails(cl.id, { ...(d.off && { off: { ...offOf, [slug]: d.off } }), ...(d.inserts && { inserts: { ...insOf, [slug]: d.inserts } }) }); }} items={items} chosen={chosen} setChosen={(x) => { setChosen(x); setConfirmed(false); }} />
         <div className="row"><button disabled={!sel.length} onClick={() => setConfirmed(true)}>{confirmed ? "Chosen ✓" : `Use these ${sel.length} report${sel.length === 1 ? "" : "s"}`}</button>
-          <span className="muted small">Ticked to start: every report that's ready, and ones similar clients get that are mostly there.</span></div>
+          <span className="muted small">{now.length ? "Ticked: what they receive today." : "Ticked to start: every report that's ready, and ones similar clients get that are mostly there."}</span></div>
       </>,
     },
-    { key: "details", stay: true, title: "Confirm the client's details", what: "Three facts decide which disclosures they get. Nothing to pick by hand.", done: confirmed && !!facts.c && missing.length === 0,
-      summary: !facts.c ? null : missing.length ? <Badge tone="warn">{missing.join(", ")} missing</Badge> : <span className="muted small">{plural(facts.pages.length, "disclosure")}</span>,
-      body: facts.c ? <>
-        <ClientDetails c={facts.c} store={c.p.store} set={(d) => c.p.store.setDetails(facts.c!.id, d)} />
-        <div className="sp-field"><label>First decks go out on <input type="date" min={c.p.store.today} value={first} onChange={(e) => e.target.value && setFirst(e.target.value)} /></label></div>
-        {facts.r && <><p className="small"><b>{cl?.client} will get {plural(facts.r.disclosures.length, "disclosure")}</b>{facts.r.unknown.length > 0 && <>; {facts.r.unknown.length} can't be decided until the details are filled in</>}. The cover and contents fill themselves.</p><WhyList r={facts.r} /></>}
-        <p className="muted small">They need extra wording? <button className="link" onClick={() => c.p.addWording(facts.c!, first, sel.map((i) => i.slug))}>Add a disclosure for {cl?.client} only</button></p>
-      </> : <p className="muted small">Pick a client first.</p> },
+    { key: "settings", stay: true, title: "Their settings", what: "Benchmark, how often, who they are: see which pages each one decides, and try another.", done: confirmed && !!facts.c && missing.length === 0 && !unset,
+      summary: !facts.c ? null : missing.length || unset ? <Badge tone="warn">{[...missing, ...(unset ? ["benchmark"] : [])].join(", ")} missing</Badge> : null,
+      body: facts.c ? <ClientSettings c={facts.c} store={c.p.store} reports={sel.map((i) => i.slug)} keep={keep} on={first} seeJourney={(slug) => void c.p.openReport(slug, cl?.client, cl?.id, "journey")}
+        facts={<><ClientDetails c={facts.c} store={c.p.store} set={(d) => c.p.store.setDetails(facts.c!.id, d)} />
+          {facts.r && <details className="small" open={!now.length}><summary>These decide their disclosures: {cl?.client} gets {facts.r.disclosures.length}{facts.r.unknown.length > 0 && <>; {facts.r.unknown.length} can't be decided until they're filled in</>}</summary><WhyList r={facts.r} />
+            <p className="muted small">They need extra wording? <button className="link" onClick={() => c.p.addWording(facts.c!, first, sel.map((i) => i.slug))}>Add a disclosure for {cl?.client} only</button></p></details>}</>} />
+        : <p className="muted small">Reading their details…</p> },
     { key: "gaps", title: "Close the data gaps", what: "Fix each missing source once; every report that uses it fills.", done: confirmed && sel.length > 0 && gaps.length === 0 && waiting.length === 0,
       summary: <span className="muted small">{gaps.length || waiting.length ? `${gaps.length + waiting.length} to fix` : sel.length ? "none" : ""}</span>,
-      body: <>{waiting.length > 0 && <p className="sp-warn"><b>{plural(waiting.length, "insert")} still {waiting.length === 1 ? "shows" : "show"} what was typed in the client's file:</b> {waiting.join(", ")}. Decks with {waiting.length === 1 ? "it" : "them"} are held back. Say what fills {waiting.length === 1 ? "it" : "them"} under Choose reports, Change pages.</p>}{gaps.length === 0 ? (waiting.length ? null : <p className="small good">Nothing missing: the chosen reports fill completely for {cl?.client}.</p>) : <SourceGaps gaps={gaps} who={cl?.client ?? ""} />}</>,
+      body: <>{waiting.length > 0 && <p className="sp-warn"><b>{plural(waiting.length, "insert")} still {waiting.length === 1 ? "shows" : "show"} what was typed in the client's file:</b> {waiting.join(", ")}. Decks with {waiting.length === 1 ? "it" : "them"} are held back. Say what fills {waiting.length === 1 ? "it" : "them"} under Choose their reports, Change pages.</p>}{gaps.length === 0 ? (waiting.length ? null : <p className="small good">Nothing missing: the chosen reports fill completely for {cl?.client}.</p>) : <SourceGaps gaps={gaps} who={cl?.client ?? ""} toSettings={c.toSettings} />}</>,
     },
-    { key: "preview", title: "Preview the first deck", what: "Open a report with this client's data and check it.", done: false,
+    { key: "preview", title: "Check their deck", what: "Open a report with their settings and data.", done: checkedFor === cl?.id || same,
       summary: null,
       body: <>
         <ul className="gj-plain">{sel.map((i) => (
           <li key={i.slug}><b>{i.name}</b>{diff(i.slug) && <span className="small"> {diff(i.slug)}</span>} <Meter pct={i.readiness.percent} />{" "}
-            <button className="link" onClick={() => c.open(i.slug, c.cid)}>Open in the editor</button></li>
+            <button className="link" aria-label={`Open ${i.name} for ${cl?.client}`} onClick={() => { if (cl) setCheckedFor(cl.id); c.open(i.slug, c.cid); }}>Open their deck</button></li>
         ))}</ul>
         {sel.length === 0 && <p className="muted small">Choose at least one report first.</p>}
       </> },
-    { key: "assign", title: "Assign and schedule", what: "Each period the reports run for this client automatically.", done: assigned,
-      summary: assigned ? <Badge tone="good">{`from ${day(first)}`}</Badge> : null,
-      body: <>
-        <p className="small">{sel.length ? <>Assign <b>{sel.map((i) => `${i.name}${diff(i.slug) ? ` ${diff(i.slug)}` : ""} (${i.cadence.toLowerCase()})`).join(", ")}</b> to {cl?.client}.</> : "Choose reports first."}
-          {gaps.length > 0 && <> Reports with gaps still run: missing parts show their set text until the data arrives.</>}
-          {sel.length > 0 && <> First decks go out on <b>{day(first)}</b>, then every period.</>}</p>
+    { key: "assign", title: "Start sending", what: "Each period the reports run for this client automatically.", done: same,
+      summary: same ? <span className="muted small">{plural(now.length, "report")} going out</span> : null,
+      body: same ? <p className="small">{cl?.client} receives <b>{sel.map((i) => `${i.name}${diff(i.slug) ? ` ${diff(i.slug)}` : ""}`).join(", ")}</b>. Their settings are used the next time each report runs.</p> : <>
+        <p className="small">{sel.length ? <>{cl?.client} will receive <b>{sel.map((i) => `${i.name}${diff(i.slug) ? ` ${diff(i.slug)}` : ""} (${i.cadence.toLowerCase()})`).join(", ")}</b>.</> : "Choose reports first."}
+          {gaps.length > 0 && <> Reports with gaps still run: missing parts show their set text until the data arrives.</>}</p>
+        <div className="sp-field"><label>First decks go out on <input type="date" min={c.p.store.today} value={first} onChange={(e) => e.target.value && setFirst(e.target.value)} /></label> <span className="muted small">then every period</span></div>
         {missing.length > 0 && <p className="sp-warn">Fill in {missing.join(" and ")} first: without it nobody can say which disclosures {cl?.client} needs, so the decks would be held back.</p>}
-        <div className="row"><button disabled={!sel.length || assigned || missing.length > 0} onClick={() => { setAssigned(true); if (facts.c) c.p.store.setDetails(facts.c.id, { reports: [...new Set([...(facts.c.reports ?? []), ...sel.map((i) => i.slug)])] }); }}>{assigned ? "Assigned (prototype)" : `Assign ${sel.length} report${sel.length === 1 ? "" : "s"}`}</button>
-          <span className="muted small">Prototype: nothing is saved.</span></div>
+        <div className="row"><button disabled={!sel.length || missing.length > 0 || !facts.c} onClick={() => { if (facts.c) c.p.store.setDetails(facts.c.id, { reports: [...now.filter((x) => !items.some((i) => i.slug === x)), ...sel.map((i) => i.slug)] }); }}>{now.length ? "Change what they receive" : `Start sending ${plural(sel.length, "report")} on ${day(first)}`}</button>
+          <span className="muted small">Prototype: kept in this browser only.</span></div>
       </> },
   ];
 }
@@ -347,14 +347,15 @@ function useFacts(store: SharedStore, id: string, reports: string[], on: string)
   return { c, r, pages: r?.disclosures ?? [] };
 }
 
-/** The chosen reports for a client (remembered per browser): the recommended ones to start with. */
-function useChosen(rec: { client: Client; items: RecItem[] } | null): [Set<string>, (s: Set<string>) => void] {
+/** The chosen reports for a client (remembered per browser): what they get today, or the recommended ones for a new client. */
+function useChosen(rec: { client: Client; items: RecItem[] } | null, now: string[], known: boolean): [Set<string>, (s: Set<string>) => void] {
   const [chosen, setChosenState] = useState<Set<string>>(new Set());
-  const key = rec?.client.id ?? "";
+  const key = known ? rec?.client.id ?? "" : "";
   useEffect(() => {
+    if (!key) return;
     let saved: string | null = null;
     try { saved = localStorage.getItem(`otpl.gj.chosen.${key}`); } catch { /* private mode */ }
-    setChosenState(new Set(saved !== null ? saved.split(",").filter(Boolean) : defaultChoice(rec?.items ?? [])));
+    setChosenState(new Set(saved !== null ? saved.split(",").filter(Boolean) : now.length ? now : defaultChoice(rec?.items ?? [])));
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const setChosen = (x: Set<string>) => { setChosenState(x); try { localStorage.setItem(`otpl.gj.chosen.${key}`, [...x].join(",")); } catch { /* private mode */ } };
   return [chosen, setChosen];
@@ -387,11 +388,11 @@ function RecList({ client, items: all, chosen, setChosen, who, pagesFor, off, in
         );
       })}
     </ul>
-    {rest.length > 0 && <button className="link small" onClick={() => setMore(!more)}>{more ? "Show only the recommended" : `Show ${rest.length} more report${rest.length === 1 ? "" : "s"} from the inventory (${rest.map((i) => `${i.name} ${i.readiness.percent}%`).join(", ")})`}</button>}
+    {rest.length > 0 && <button className="link small" onClick={() => setMore(!more)}>{more ? "Show only the recommended" : `Show ${rest.length} more report${rest.length === 1 ? "" : "s"} (${rest.map((i) => `${i.name} ${i.readiness.percent}%`).join(", ")})`}</button>}
   </>);
 }
 
-function SourceGaps({ gaps, who }: { gaps: ReturnType<typeof gapsAcross>; who: string }) {
+function SourceGaps({ gaps, who, toSettings }: { gaps: ReturnType<typeof gapsAcross>; who: string; toSettings?: () => void }) {
   const [copied, setCopied] = useState<string | null>(null);
   const request = (g: ReturnType<typeof gapsAcross>[number]) =>
     g.source === "client settings"
@@ -405,8 +406,8 @@ function SourceGaps({ gaps, who }: { gaps: ReturnType<typeof gapsAcross>; who: s
           <td><b>{sourceLabel(g.source)}</b><div className="muted small">{g.source === "client settings" ? "not set up yet" : `no rows for ${who}`}: {g.fields.join(", ")}</div></td>
           <td><OwnerChip who={g.owner} /></td>
           <td className="small">{g.reports.join(", ")}{g.unblocks.length > 0 && <div className="good small">Fixing this alone completes {g.unblocks.join(", ")}</div>}</td>
-          <td><button className="secondary small" onClick={() => { void navigator.clipboard?.writeText(request(g)).catch(() => undefined); setCopied(g.source); }}>
-            {copied === g.source ? "Copied" : g.owner === "You" ? "Copy to-do" : "Copy request"}</button></td>
+          <td>{g.source === "client settings" && toSettings ? <button className="small" onClick={toSettings}>Set it up</button> : <button className="secondary small" onClick={() => { void navigator.clipboard?.writeText(request(g)).catch(() => undefined); setCopied(g.source); }}>
+            {copied === g.source ? "Copied" : g.owner === "You" ? "Copy to-do" : "Copy request"}</button>}</td>
         </tr>
       ))}</tbody>
     </table>
@@ -465,7 +466,6 @@ function ConnectionMap(c: Ctx) {
   const [onlyMissing, setOnlyMissing] = useState(true);
   const full = c.start === "report" ? reportMap(c) : clientMap(c);
   const model = full && onlyMissing && full.mid.some((m) => m.tone === "bad") ? missingOnly(full) : full;
-  if (c.start === "client" && !c.cid) return <div className="row"><ClientPick inv={c.inv} value={c.cid} onChange={c.setCid} /><span className="muted small">Pick a client to see which reports fit and what data is missing.</span></div>;
   if (!model) return <p className="muted">{c.busy || c.deck.busy ? "Checking the data…" : "Nothing to show yet."}</p>;
   const { left, mid, right, leftTitle, header } = model;
   // which nodes light up: the focus and everything joined to it, both ways
@@ -524,7 +524,7 @@ function ConnectionMap(c: Ctx) {
         {fnode ? <MapDetail node={fnode} model={model} c={c} pin={() => setPinned(pinned === fnode.id ? null : fnode.id)} pinned={pinned === fnode.id} />
           : <>
             <p className="muted small">The middle column is the mapping file: every report part on the left becomes a field, and every field is filled from a source on the right. Red lines show where this client's data is missing.</p>
-            {model.fixes && model.fixes.length > 0 && <><h3>To fix, in order of impact</h3><SourceGaps gaps={model.fixes} who={model.who} /></>}
+            {model.fixes && model.fixes.length > 0 && <><h3>To fix, in order of impact</h3><SourceGaps gaps={model.fixes} who={model.who} toSettings={c.toSettings} /></>}
           </>}
       </div>
     </div>
@@ -551,7 +551,7 @@ function orderBy<T extends { refs: string[]; id: string }>(nodes: T[], prior: { 
 function reportMap(c: Ctx): MapModel | null {
   const { needs, slides, sources } = c.deck;
   if (!needs.length) return null;
-  const who = clientName(c.inv, c.tryCid);
+  const who = c.who;
   const left: MapNode[] = slides.filter((s) => s.fields.length).map((s) => ({ id: `s${s.index}`, label: `${s.index + 1} · ${s.title}`,
     refs: needs.filter((n) => (n.slides ?? []).includes(s.index)).map((n) => `f:${n.field}`),
     tone: needs.some((n) => (n.slides ?? []).includes(s.index) && !n.ok) ? "bad" : "good" }));
@@ -560,7 +560,7 @@ function reportMap(c: Ctx): MapModel | null {
   let right: MapNode[] = sources.map((s) => ({ id: `src:${s.id}`, label: s.label, sub: s.missing ? `${s.missing} missing` : `${s.fields.length} field${s.fields.length === 1 ? "" : "s"}`, tone: s.missing ? "bad" : "good", refs: [] }));
   right = orderBy(right, mid, (r) => mid.filter((m) => m.refs.includes(r.id)).map((m) => m.id));
   return { left, mid, right, leftTitle: "Report slides", who, needs,
-    header: <ClientPick inv={c.inv} value={c.tryCid} onChange={c.setTryCid} label="Check against" existingOnly={!fromInventory(c.p)} /> };
+    header: <span className="small">Checked for <b>{who}</b></span> };
 }
 
 function clientMap(c: Ctx): MapModel | null {
@@ -585,7 +585,7 @@ function clientMap(c: Ctx): MapModel | null {
   let right: MapNode[] = sourcesOf(needs).map((s) => ({ id: `src:${s.id}`, label: s.label, sub: s.missing ? `missing for ${who.split(" ")[0]}` : "has data", tone: s.missing ? "bad" : "good", refs: [] }));
   right = orderBy(right, mid, (r) => mid.filter((m) => m.refs.includes(r.id)).map((m) => m.id));
   return { left, mid, right, leftTitle: "Reports for this client", who, needs,
-    header: <><ClientPick inv={c.inv} value={c.cid} onChange={c.setCid} /><span className="muted small">{shown.length} recommended reports ({shown.filter((i) => i.verdict === "ready").map((i) => i.name).join(", ") || "none"} ready to send){others.length ? <>; not recommended yet: {others.map((i) => `${i.name} ${i.readiness.percent}%`).join(", ")}</> : null}</span></>,
+    header: <><span className="muted small">{shown.length} recommended reports ({shown.filter((i) => i.verdict === "ready").map((i) => i.name).join(", ") || "none"} ready to send){others.length ? <>; not recommended yet: {others.map((i) => `${i.name} ${i.readiness.percent}%`).join(", ")}</> : null}</span></>,
     fixes: gapsAcross(shown) };
 }
 
@@ -630,7 +630,7 @@ function AssistantPlan(c: Ctx) {
   const [log, setLog] = useState<string[]>([]);
   const [approved, setApproved] = useState<Set<string>>(new Set());
   const target = parsed?.clientId ?? null;
-  const { rec, busy } = useRecommend(target);
+  const { rec, busy } = useRecommend(target, target ? c.p.store.details[target]?.settings : undefined);
   useEffect(() => { setApproved(new Set()); }, [asked]);
   const ask = (t: string) => { setBrief(t); setAsked(t); setLog((l) => [`You asked: “${t}”`, ...l]); };
   const approve = (t: Task) => { setApproved(new Set([...approved, t.id])); setLog((l) => [`Approved: ${t.title}`, ...l]); t.action?.run(); };
@@ -669,7 +669,7 @@ function AssistantPlan(c: Ctx) {
     const mine = gaps.filter((g) => g.owner !== "Data team");
     for (const g of mine) {
       tasks.push({ id: `you:${g.source}`, who: "You", title: `Set up ${cl.client}'s client settings`,
-        detail: <span className="small">Fills {g.fields.join(", ")} in {g.reports.join(", ")}.</span>, action: { label: "Show me where", run: () => c.p.go("data", "params") } });
+        detail: <span className="small">Fills {g.fields.join(", ")} in {g.reports.join(", ")}.</span>, action: { label: "Show me where", run: () => { c.setCid(cl.id); c.toSettings(); c.p.go("clients"); } } });
       tasks.push({ id: `hide:${g.source}`, who: "Assistant", title: "Until then, show a set text where it's missing",
         detail: <span className="small">The deck still goes out; {g.fields.join(", ")} read{g.fields.length === 1 ? "s" : ""} “not set” instead of stopping the run.</span>, action: { label: "Show “not set”", run: () => undefined }, needsApproval: true });
     }

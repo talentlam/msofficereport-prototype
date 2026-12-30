@@ -232,12 +232,12 @@ def demo_inventory():
 
 
 @app.get("/api/demo/recommend/{client_id}")
-def demo_recommend(client_id: str):
+def demo_recommend(client_id: str, settings: str = Query("", description="What was chosen for them, as JSON: {parameter: value}")):
     """Every inventory report ranked for a client: how much of it the client's data fills, and who else receives it."""
     from .inventory import recommend
 
     try:
-        return recommend(client_id)
+        return recommend(client_id, _json(settings, "settings", {}))
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
 

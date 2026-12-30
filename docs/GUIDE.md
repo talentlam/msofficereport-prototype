@@ -87,7 +87,7 @@ Slide numbers change with the data: a long transactions list adds slides, and an
 
 ## 2. Upload it and check the components
 
-Open the app and click **Upload .pptx**. Or click **Load sample** first to explore a finished example.
+Open the app. On **Home**, under **One report**, click **New report from a PowerPoint**. Or click **Load the sample deck** first to explore a finished example.
 
 ![Start page](guide/01-start.png)
 

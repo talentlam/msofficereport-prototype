@@ -14,7 +14,7 @@ const PAGE = 25;
 const NOT_SET = "Not filled in";
 
 type Props = { store: SharedStore; picked: string; pick: (key: string) => void; canSetUp: { id: string; name: string }[]; setUp: (slug: string, clientId: string) => void;
-  pages: (slug: string) => ReportPage[]; open: (slug: string, c?: { id: string; name: string }) => void; openOwn: (key: string) => void };
+  pages: (slug: string) => ReportPage[]; open: (slug: string, c?: { id: string; name: string }) => void; openOwn: (key: string) => void; toClient: (id: string) => void };
 
 export function ReportClients(p: Props) {
   const { store } = p;
@@ -32,17 +32,21 @@ export function ReportClients(p: Props) {
   const r = rows.find((x) => x.key === p.picked);
   if (r) return <Receivers key={r.key} {...p} r={r} />;
   const used = rows.filter((x) => x.clients > 0), none = rows.filter((x) => !x.clients);
+  const next = (k: string) => (store.releases[k] ?? []).filter((x) => x.effective > store.today).sort((a, b) => (a.effective < b.effective ? -1 : 1))[0];
+  const soon = rows.some((x) => next(x.key));
   const table = (xs: Row[]) => (
-    <table className="grid rc-list"><thead><tr><th>Report</th><th>Who gets it</th></tr></thead><tbody>
-      {xs.map((x) => <tr key={x.key}><td><button className="link" onClick={() => p.pick(x.key)}><b>{x.name}</b></button><div className="muted small">{x.purpose}</div></td>
-        <td>{x.clients ? plural(x.clients, "client") : <span className="muted">Nobody yet</span>} <Badge tone={x.kind === "standard" ? "info" : "neutral"}>{x.kind === "standard" ? "Standard" : "Custom"}</Badge></td></tr>)}</tbody></table>);
+    <table className="grid rc-list"><thead><tr><th>Report</th><th>Who gets it</th>{soon && <th>Coming up</th>}<th /></tr></thead><tbody>
+      {xs.map((x) => <tr key={x.key}><td><b>{x.name}</b><div className="muted small">{x.purpose}</div></td>
+        <td><button className="link" aria-label={`See who gets ${x.name}`} onClick={() => p.pick(x.key)}>{x.clients ? plural(x.clients, "client") : "Nobody yet"}</button> <Badge tone={x.kind === "standard" ? "info" : "neutral"}>{x.kind === "standard" ? "Standard" : "Custom"}</Badge></td>
+        {soon && <td className="small">{next(x.key) ? `Version ${next(x.key).v} starts ${day(next(x.key).effective)}` : ""}</td>}
+        <td><button className="secondary small" aria-label={`Open ${x.name}`} onClick={() => (x.own ? p.openOwn(x.key) : p.open(x.key))}>Open</button></td></tr>)}</tbody></table>);
   return (<div>
-    <h3>Pick a report</h3>{table(used)}
+    {table(used)}
     {none.length > 0 && <><h3>No client gets these yet</h3>{table(none)}</>}
-    <p className="muted small">Made-up reports and clients.</p></div>);
+    <p className="muted small">Made-up reports and clients. To change a cover or a disclosure in every report at once, use Shared pages.</p></div>);
 }
 
-function Receivers({ r, store, pick, canSetUp, setUp, pages, open, openOwn }: Props & { r: Row }) {
+function Receivers({ r, store, pick, canSetUp, setUp, pages, open, openOwn, toClient }: Props & { r: Row }) {
   const [q, setQ] = useState("");
   const [type, setType] = useState("");
   const [region, setRegion] = useState("");
@@ -86,7 +90,7 @@ function Receivers({ r, store, pick, canSetUp, setUp, pages, open, openOwn }: Pr
       {!r.own && got.with_off > 0 && !fewer && <p className="small"><button className="link" onClick={() => narrow(() => setFewer(true))}>{plural(got.with_off, "client")}</button> {got.with_off === 1 ? "has" : "have"} pages switched off or inserted.</p>}
       {got.matching === 0 ? <p className="muted">No client matches.</p> : <div className="sp-scroll"><table className={`grid ${busy ? "rc-busy" : ""}`}><thead><tr><th>Client</th><th>Type</th><th>Region</th><th>Also gets</th>{!r.own && <th>Pages</th>}<th /></tr></thead><tbody>
         {got.items.map((c) => { const off = { ...c.off, ...store.details[c.id]?.off }, inserts = store.details[c.id]?.inserts ?? {}, diff = difference(pgs, off[r.key], inserts[r.key]); // what was just ticked, before the list is read again
-           return <Fragment key={c.id}><tr><td><b>{c.name}</b></td><td>{c.type ?? NOT_SET}</td>
+           return <Fragment key={c.id}><tr><td><button className="link" title="What they get, and their settings" onClick={() => toClient(c.id)}><b>{c.name}</b></button></td><td>{c.type ?? NOT_SET}</td>
           <td>{c.region ?? <select className="rc-unset" aria-label={`Region of ${c.name}`} title="It decides which disclosures they get. Their deck is held back until it's filled in." value="" onChange={(e) => store.setDetails(c.id, { region: e.target.value })}>
             <option value="">Not filled in</option>{store.fields.region?.values.map((v) => <option key={v}>{v}</option>)}</select>}</td>
           <td className="small">{c.also.join(", ") || <span className="muted">Nothing else</span>}</td>
