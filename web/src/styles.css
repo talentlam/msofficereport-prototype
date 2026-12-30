@@ -933,3 +933,4 @@ button.good { color: #fff; }
 .sp-check { flex: 1 1 100%; border: 1px solid var(--accent); border-radius: var(--radius); padding: 14px 16px; display: grid; grid-template-columns: minmax(260px, 1.1fr) 1fr; gap: 20px; } .sp-check h3 { margin: 0 0 4px; }
 .sp-check ul { list-style: none; margin: 10px 0 14px; padding: 0; } .sp-check li { padding: 8px 0; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; } .sp-check li .sp-line { flex: 1 1 160px; } .sp-check li select { width: auto; } .sp-check li small { flex: 1 1 100%; }
 @media (max-width: 900px) { .sp-check { grid-template-columns: 1fr; } }
+.sp-rows th.sp-also { font-weight: 400; color: var(--muted); } .sp-sub select { width: auto; }

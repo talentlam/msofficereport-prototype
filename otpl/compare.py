@@ -222,7 +222,7 @@ def compare(sample: bytes, doc: dict, on: str) -> dict:
 
     a = analyze(sample, "sample")
     found = detect(sample, Manifest.model_validate(a["manifest"]), doc, on)
-    aside = {found[k]["slide_id"]: k for k in ("cover", "contents", "disclosures") if found[k]}
+    aside = {found[k]["slide_id"]: k for k in ("cover", "contents", "disclosures") if found[k]} | {x["slide_id"]: "disclosures" for x in found["notices"]}
     pages = []
     for i, s in enumerate(Presentation(io.BytesIO(sample)).slides):
         p = read(s)

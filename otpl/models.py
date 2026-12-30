@@ -230,6 +230,7 @@ class SlideSpec(_Model):
     repeat: Optional[str] = Field(default=None, description="Payload path to a list; one slide per item, item available as {{item.*}}")
     section: Optional[str] = Field(default=None, description="Section title for the table of contents; its page numbers are worked out after pagination")
     header_footer: bool = Field(default=True, description="Shows the deck's header & footer (when one is defined); False opts this slide out")
+    legal: bool = Field(default=False, description="A page of legal wording, wherever it is in the deck (found by the analyzer): it can't be switched off for a client")
 
 
 class HeaderFooterSpec(_Model):

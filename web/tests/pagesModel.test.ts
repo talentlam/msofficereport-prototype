@@ -32,6 +32,14 @@ test("an insert comes after its page, and last when that page is gone", () => {
   const order = inOrder(pages, [ins("Lost", 77), ins("A", 3), ins("B", 3)]).map((x) => ("page" in x ? x.page.id : x.insert.title + (x.lost ? "!" : "")));
   assert.deepEqual(order, [1, 2, 3, "A", "B", 4, "Lost!", 5]);
 });
+test("a disclaimer at the front can't be switched off, and isn't where the report ends", () => {
+  const loc = (id: number) => ({ slide_id: id }), box = { id: "disclosures", type: "rich_text", locator: loc(4) };
+  const front = pagesOf({ slides: [{ slide_id: 1 }, { slide_id: 2, legal: true }, { slide_id: 3 }], slots: [] });
+  assert.deepEqual(front.map((p) => p.fixed), ["cover", "disclosures", null]);
+  const last = (ps: ReportPage[]) => inOrder(ps, [ins("Lost", 77)]).map((x) => ("page" in x ? x.page.id : "Lost"));
+  assert.deepEqual(last(front), [1, 2, 3, "Lost"]);
+  assert.deepEqual(last(pagesOf({ slides: [{ slide_id: 1 }, { slide_id: 2, legal: true }, { slide_id: 3 }, { slide_id: 4 }, { slide_id: 5, legal: true }], slots: [box] })), [1, 2, 3, "Lost", 4, 5]);
+});
 
 test("a page from their file is ready once every part on it is decided", () => {
   const part = (id: string, d: Partial<Part> = {}): Part => ({ id, kind: "table", name: "Table", columns: [{ name: "a", label: "A", typed: "1" }, { name: "b", label: "B", typed: "2" }], total: null, slot: {}, use: null, link: null, ...d });

@@ -110,13 +110,17 @@ def _pin(slide) -> None:
 
 
 def _place(ids: list[int], m: Manifest, after: Any) -> tuple[int, bool]:
-    """(where it goes, whether its place still exists). Without its page it goes last, before the disclosures."""
+    """(where it goes, whether its place still exists). Without its page it goes last, before the disclosures at the back
+    (a disclaimer at the front is not the end of the report)."""
     from .shared import fixed_pages
 
     if after in ids:
         return ids.index(after) + 1, True
     fixed = fixed_pages(m)
-    return next((i for i, s in enumerate(ids) if fixed.get(s) == "disclosures"), len(ids)), False
+    at = len(ids)
+    while at > 0 and fixed.get(ids[at - 1]) == "disclosures":
+        at -= 1
+    return at, False
 
 
 def lost_places(m: Manifest, inserts: list[dict]) -> list[str]:

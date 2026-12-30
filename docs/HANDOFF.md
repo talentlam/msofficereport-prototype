@@ -416,6 +416,16 @@ Asked for by the product owner: the choice of cover says which are shared and wh
 - `draw_cover` now paints a white background and hides the layout, or an own cover's background would show behind a shared one.
 - One cover for every client of the report. **Not built:** a cover per client on a standard report, uploading a *shared* cover from PowerPoint.
 
+## Disclaimers at the front, the back or both (`shared.legal_page`, `shared.detect`)
+Product owner: "Some reports might have disclaimers in the back and some in the front."
+- A page counts as legal wording by its heading, or when most of its sentences are legal and it has no table or chart. One line about past performance
+  under a summary, or a footer pointing to the disclosures, doesn't count. The analyzer keeps it on the page (`SlideSpec.legal`), so it can't be switched off.
+- `detect` returns `disclosures` (where the shared ones would go: the page already chosen, else a box named for them, else the page that says most) and
+  `notices` (the others). Only page 1 is assumed to be something (the cover); contents and legal pages are found by what is on them.
+- "The end of the report", where an insert that lost its place goes, is before the run of legal pages at the back, not before the first one.
+- `/api/template/edit` has `move_slide` and `remove_slide`; the cover stays first.
+- **Not built:** the shared disclosures in two places at once (short wording at the front, the full set at the back); headings in other languages.
+
 ## Keeping Blob usage low
 Blob bills advanced operations (put, list) at 2,000 a month on Hobby. The biggest consumer was the font sync: it
 listed `fonts/` on every POST to `/api/*`, at most every 30 s per instance. The UI fires `/api/format` and
@@ -457,8 +467,13 @@ Pinned by `tests/test_fontlib.py`, `tests/test_library.py` and `tests/test_blob.
    cross-checked in CI by tools/ooxml-validate = Microsoft's Open XML SDK). Still open: a hosted *renderer* for
    visual checks. Options: Microsoft Graph `GET /drive/items/{id}/content?format=pdf` (real PowerPoint engine,
    needs an M365 tenant), Aspose.Slides (commercial), or LibreOffice in a Vercel Sandbox/Gotenberg worker.
-7. Word adapter, then Excel adapter, behind the same contract/payload (GitHub work item: template editing and
-   authoring for Word and Excel).
+7. PINNED until the PowerPoint workflow is settled (product owner, Dec 2026): the same process for Word, then Excel, behind the
+   same contract and payload (GitHub issue 9; formats compared in `docs/PLAN.md`, "Word and Excel").
+   - Settle first for PowerPoint: a cover per client on a standard report; client settings, inserts and releases kept on the
+     server instead of the browser; sign-in for approvals; a trial with real users and real decks.
+   - Carries over: the data contract, parameters and client settings, effective dates, shared disclosures, standard / inserts / custom.
+   - Rethink, because it leans on slides: "pages switched off" and "inserts" are slide ids today. In Word they'd be sections (text
+     flows, so there are no fixed pages); in Excel, sheets. The sample comparison and the cover (one slide) need their own version too.
 8. In-place template editing: BUILT (otpl/template_edit.py, POST /api/template/edit, ShapeEditor.tsx; labels,
    make/hard-code placeholders, fixed <-> component, manifest.static_shapes). On-slide editor (SlideEditor.tsx,
    placeholders.ts): selection toolbar, Ctrl+K / {{, smart name/format suggestions, chips, rename everywhere,

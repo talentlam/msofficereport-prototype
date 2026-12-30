@@ -289,6 +289,8 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
         used_ids.add(sid)
         return sid
 
+    from .shared import legal_page
+
     # shapes marked fixed in the previous version, by slide position (slide ids can change between files)
     static: set[tuple[int, int]] = set()
     if base is not None:
@@ -410,6 +412,7 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
                                    "reason": "picture could be an image slot (e.g. client logo); name it slot:<id> to bind it", "confidence": 0.3})
             info["slot_id"] = sid
             sinfo["shapes"].append(info)
+        sinfo["legal"] = bool(slides_out) and legal_page(slide, prs.slide_height) is not None
         slides_out.append(sinfo)
 
     # fonts used by slots/text
@@ -445,7 +448,7 @@ def analyze(pptx_bytes: bytes, template_name: str = "template", base: Manifest |
 
     manifest = Manifest(template=template_name, tokens=sorted(tokens), optional_tokens=sorted(p for p, d in tokens.items() if d),
                         token_formats=token_formats,
-                        slides=[SlideSpec(slide_id=s["slide_id"]) for s in slides_out], slots=slots,
+                        slides=[SlideSpec(slide_id=s["slide_id"], legal=s["legal"]) for s in slides_out], slots=slots,
                         static_shapes=static_out)
     mapping = None
     if base is not None:
@@ -544,7 +547,7 @@ def carry_over(base: Manifest, cand: Manifest, cand_slides: list[dict], table_ro
     for s in cand_slides:
         prev = base_by_sid.get(s["slide_id"]) if same_file else base_slides_by_pos.get(s["index"])
         slides.append(SlideSpec(slide_id=s["slide_id"], include_if=prev.include_if if prev else None, repeat=prev.repeat if prev else None,
-                                section=prev.section if prev else None, header_footer=prev.header_footer if prev else True))
+                                section=prev.section if prev else None, header_footer=prev.header_footer if prev else True, legal=s.get("legal", False)))
     shared = _carry_shared(base.shared, renamed, out_slots, slides, base.slides)
     # a shared cover asks for values of its own (the client's name, the period) that the deck's text doesn't mention
     tokens = sorted({*cand.tokens, *(t for line in (shared.cover.fields.values() if shared and shared.cover else ())

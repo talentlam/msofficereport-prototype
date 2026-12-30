@@ -759,6 +759,9 @@ can't be edited there; the contents page is made from the report's sections.
   name. It never goes out without the statement by accident, and it doesn't hold up other clients.
 - **Uploading a deck:** the app recognises its cover and disclosures, offers the shared ones, turns the typed client
   name and date into placeholders, and points out any paragraph the shared disclosures don't have ("Keep it" drafts it).
+- **Disclaimers at the front, the back or both:** they are found by what they say, wherever they are; an executive summary on page 2 stays a normal
+  page. The shared disclosures go on one of those pages, and **Where** moves them to the front or the back. Any other page of legal wording is listed as
+  *Only in this report*: it stays as typed, can be taken out, and can't be switched off for one client.
 - **4 · Release:** who gets the report, try it on their decks, start date. A change to a standard report goes to
   everyone (optionally a few clients first) or to some clients, who then get a custom report of their own.
 - **The cover of a report** (Template, Shared pages, **Change**): one of the *shared covers*, which Brand keeps up to date for every report that uses them,

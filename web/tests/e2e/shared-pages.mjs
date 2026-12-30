@@ -105,6 +105,25 @@ try {
       await card.locator("tr", { hasText: "Cover" }).first().getByText("Shared", { exact: true }).waitFor();
     }),
 
+    check("a disclaimer at the front and disclosures at the back: both are found, and the shared ones go where you say", async (page) => {
+      const zip = await require("jszip").loadAsync(await (await page.request.get(new globalThis.URL("api/sample/template_v1.pptx", URL).href)).body());
+      const third = "ppt/slides/slide3.xml", xml = await zip.file(third).async("string");
+      zip.file(third, xml.replace(/<a:t>[^<]*<\/a:t>/, "<a:t>Disclaimer</a:t>"));
+      await page.locator('input[type="file"][accept=".pptx"]').first().setInputFiles({ name: "both.pptx", mimeType: "application/octet-stream", buffer: await zip.generateAsync({ type: "nodebuffer" }) });
+      const card = page.locator(".sp-card"), front = card.locator("tr", { hasText: "Also at the front" });
+      await front.getByText("Disclaimer", { exact: true }).waitFor();
+      await card.getByRole("button", { name: "Use the shared disclosures" }).click();
+      const where = card.getByLabel("Where the disclosures go");
+      await where.waitFor();
+      assert.equal(await where.inputValue(), "back");
+      if (SHOTS) await card.screenshot({ path: `${SHOTS}/both-disclaimers.png` });
+      await where.selectOption("front");
+      await page.waitForFunction(() => document.querySelector('[aria-label="Where the disclosures go"]')?.value === "front");
+      await card.locator("tr", { hasText: "See which and why" }).getByText("slide 2", { exact: true }).waitFor();
+      await card.getByRole("button", { name: /^Take out slide \d+, Disclaimer/ }).click();
+      await card.getByRole("button", { name: /^Take out slide/ }).waitFor({ state: "detached" });
+    }),
+
     check("a new report: its own cover and disclosures become the shared ones, and it starts for one client", async (page) => {
       await page.getByRole("button", { name: "Load the sample deck" }).click();
       await page.getByRole("button", { name: "Use the shared ones" }).click();

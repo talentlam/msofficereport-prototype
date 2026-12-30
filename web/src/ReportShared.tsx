@@ -52,7 +52,9 @@ export function ReportBar({ origin, edited, store, viewer, setClient, setOn, rel
 }
 
 type Found = { cover: { uploaded?: boolean; slide: number; slide_id: number; fields: Record<string, string>; not_carried: string[] } | null; contents: { slide: number; slide_id: number; automatic: boolean } | null;
-  disclosures: { slide: number; slide_id: number; slot: string | null; shape_id: number | null; own: { text: string; match: string | null; score: number }[] } | null; shows: string[] };
+  disclosures: Legal | null; notices: Legal[]; shows: string[] };
+/** A page of legal wording: at the front, at the back or anywhere between. */
+type Legal = { slide: number; slide_id: number; slot: string | null; shape_id: number | null; title: string; own: { text: string; match: string | null; score: number }[] };
 
 const hasToken = (x?: string) => !!x && x.includes("{{");
 /** A cover's typed client name and date would be the same for everybody: they become placeholders that fill in per client. */
@@ -94,8 +96,8 @@ export function SharedCard({ manifest, setManifest, file, store, viewer, resolve
     if (ok) setPicking(false);
     return ok;
   };
-  const useShared = async (what: { cover?: string; disclosures?: boolean }) => {
-    const d = what.disclosures ? found?.disclosures : null;
+  const useShared = async (what: { cover?: string; disclosures?: Legal | null }) => {
+    const d = what.disclosures;
     let m = what.cover && found?.cover ? withCover(manifest, what.cover) : manifest;
     if (!d) { if (what.cover) await takeCover(what.cover); return; }
     m = { ...m, shared: { ...(m.shared ?? {}), disclosures: { slot: d.slot ?? "disclosures" } } };
@@ -111,6 +113,8 @@ export function SharedCard({ manifest, setManifest, file, store, viewer, resolve
   const cover = sp.cover && store.doc.pages.find((p) => p.id === sp.cover.page);
   const slideNo = (id: number) => (manifest.slides ?? []).findIndex((s: Json) => s.slide_id === id) + 1;
   const discSlide = sp.disclosures && manifest.slots.find((s: Json) => s.id === sp.disclosures.slot)?.locator.slide_id;
+  const pageCount = (manifest.slides ?? []).length, discAt = discSlide ? slideNo(discSlide) : 0;
+  const move = (id: number, to: number) => editTemplate(`The disclosures are now ${to === 1 ? "at the front, after the cover" : "at the back"}`, [{ op: "move_slide", slide_id: id, to }]);
   if (!found && !manifest.shared) return null;
   return (
     <section className="card sp-card">
@@ -118,7 +122,7 @@ export function SharedCard({ manifest, setManifest, file, store, viewer, resolve
       {offer && <div className="sp-offer">
         <p><b>This deck has its own {[ownCover && !sp.cover && "cover", found!.disclosures && !sp.disclosures && "disclosures"].filter(Boolean).join(" and ")}.</b> Use the shared ones and they stay up to date by themselves, for every client.</p>
         {ownCover && !sp.cover && typed.client && !hasToken(typed.client) && <p className="small">“{typed.client}” is typed on this cover. On the shared one, each client sees their own name and period.</p>}
-        <div className="row"><button onClick={() => void useShared({ cover: ownCover && !sp.cover ? covers[0]?.id : undefined, disclosures: !!found!.disclosures && !sp.disclosures })}>Use the shared ones</button>
+        <div className="row"><button onClick={() => void useShared({ cover: ownCover && !sp.cover ? covers[0]?.id : undefined, disclosures: sp.disclosures ? null : found!.disclosures })}>Use the shared ones</button>
           <button className="secondary" onClick={() => setDismissed(true)}>Keep this deck's own</button></div>
       </div>}
       {extra.length > 0 && found?.disclosures && !dismissed && <div className="sp-warn sp-extra"><b>{plural(extra.length, "paragraph")} in this deck {extra.length === 1 ? "isn't" : "aren't"} in the shared disclosures.</b> With the shared ones {extra.length === 1 ? "it is" : "they are"} left out, unless you keep {extra.length === 1 ? "it" : "them"} as a disclosure for {viewer.client?.name ?? "the clients you choose"}.
@@ -145,7 +149,12 @@ export function SharedCard({ manifest, setManifest, file, store, viewer, resolve
           {resolved && resolved.unknown.length > 0 && <span className="small sp-amber"> {`${resolved.unknown.length} more`} may apply: {viewer.client ? resolved.unknown[0].why : "choose a client above"}</span>}</> : found?.disclosures ? <><b>This report's own</b> <Badge>Only in this report</Badge></> : "None found"}</td>
           <td className="small muted">{sp.disclosures ? `slide ${slideNo(discSlide)}` : found?.disclosures ? `slide ${found.disclosures.slide}` : ""}</td>
           <td>{sp.disclosures ? <><button className="link" onClick={() => setWhy(!why)}>{why ? "Close" : "See which and why"}</button> <button className="link" onClick={() => put({ disclosures: null })}>Use this report's own</button></>
-            : found?.disclosures ? <button className="link" onClick={() => void useShared({ disclosures: true })}>Use the shared disclosures</button> : null}</td></tr>
+            : found?.disclosures ? <button className="link" onClick={() => void useShared({ disclosures: found.disclosures })}>Use the shared disclosures</button> : null}</td></tr>
+        {sp.disclosures && !why && <tr className="sp-sub"><td /><td colSpan={3} className="small">Where: <select aria-label="Where the disclosures go" value={discAt === 2 ? "front" : discAt === pageCount ? "back" : ""} onChange={(e) => void move(discSlide, e.target.value === "front" ? 1 : pageCount)}>
+          {discAt !== 2 && discAt !== pageCount && <option value="">on slide {discAt}</option>}<option value="front">at the front, after the cover</option><option value="back">at the back, last</option></select></td></tr>}
+        {(found?.notices ?? []).map((n) => <tr key={n.slide_id}><th className="sp-also">{n.slide <= 3 ? "Also at the front" : "Also legal wording"}</th>
+          <td><b>{n.title.length > 44 ? `${n.title.slice(0, 42)}…` : n.title}</b> <Badge>Only in this report</Badge><div className="muted small">Stays as typed, the same for every client.</div></td><td className="small muted">slide {n.slide}</td>
+          <td>{!sp.disclosures && <button className="link" onClick={() => void useShared({ disclosures: n })}>Use the shared ones here</button>} <button className="link" aria-label={`Take out slide ${n.slide}, ${n.title}`} onClick={() => void editTemplate(`Took out slide ${n.slide}, “${n.title}”. Ctrl+Z brings it back`, [{ op: "remove_slide", slide_id: n.slide_id }])}>Take this page out</button></td></tr>)}
         {why && resolved && sp.disclosures && <tr><td colSpan={4}><WhyList r={resolved} openPage={openPage} /></td></tr>}
       </tbody></table>
     </section>
